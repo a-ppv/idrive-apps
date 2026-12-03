@@ -169,7 +169,8 @@ Every client's layers on a target are drawn in that target's scene.
   pop-ups (0x321: calls, apps' pop-ups such as Traffic Camera Information,
   the xOffroad and M Drift widgets), and comes back `hud_yield_ms` (1500)
   after they go; never for route guidance. A layer with `yield` 0 keeps it
-  shown over them. `hud_yield_slots = 0x322` gives way to the lists alone.
+  shown over them. On the standard HUD, `hud_yield_slots = 0x322` gives way
+  to the lists alone (it keeps `hud` on 0x323, "The HUD").
   `map` gives way the same way
   while the cluster shows BMW's assisted driving view (slot 0x111), as the
   stock map does, and comes back `map_yield_ms` (1500) after it goes;

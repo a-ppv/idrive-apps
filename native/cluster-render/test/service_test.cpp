@@ -1073,7 +1073,7 @@ static void hud_yield_choice()
     Rig r;
     TargetSpec h;
     h.name = "hud"; h.slot = 0x323; h.scene_id = 0x01000400; h.width = 800; h.height = 480; h.linger_ms = 3000;
-    h.yield_slots = {0x322};   /* as cluster-render.conf ships it */
+    h.yield_slots = {0x321, 0x322};   /* as cluster-render.conf ships it */
     h.yield_ms = 1500;
     r.sc.targets.push_back(h);
     r.start();

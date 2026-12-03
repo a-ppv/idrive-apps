@@ -4716,7 +4716,7 @@ struct AutoRig {
         TargetSpec hud;
         hud.name = "hud"; hud.slot = kHudSlot; hud.scene_id = kPanelScene; hud.width = 800; hud.height = 480;
         hud.linger_ms = 3000;
-        hud.yield_slots = {0x322};
+        hud.yield_slots = {0x321, 0x322};
         if (alt) {
             hud.alt_slot = 0x373; hud.alt_width = 480; hud.alt_height = 240;
             hud.alt_yield_slots = {0x371, 0x372};
@@ -4763,7 +4763,7 @@ static void hud_auto()
         if ((e.first >= 0x350 && e.first <= 0x352) || (e.first >= 0x371 && e.first <= 0x373))
             e.second = 1;
     }
-    const std::vector<uint64_t> standard_yield = {0x322}, f_yield = {0x371, 0x372};
+    const std::vector<uint64_t> standard_yield = {0x321, 0x322}, f_yield = {0x371, 0x372};
 
     std::string with, without;
     for (bool alt : {true, false}) {
@@ -4777,7 +4777,7 @@ static void hud_auto()
         r.run(20000);
         (alt ? with : without) = joined();
         if (alt)
-            ok("standard car: the HUD stays on 0x323 at 800x480 giving way to 0x322, never moved, no alternate left",
+            ok("standard car: the HUD stays on 0x323 at 800x480 giving way to 0x321,0x322, never moved, no alternate left",
                r.hud().slot == 0x323 && r.hud().width == 800 && r.hud().height == 480 &&
                    r.hud().yield_slots == standard_yield && r.moves == 0 && !r.hud().alt_slot && !r.hud().alt_from);
         if (alt) {
@@ -5071,7 +5071,8 @@ int main()
         ok("yield: the HUD map asked for and shown", shown_again());
         calls.clear();
         row(0x321, 1, 0x01000600, 0);          /* the pop-up's content listed, unmapped */
-        row(0x321, 1, 0, 0);
+        run(3000);
+        row(0x321, 1, 0, 0);                   /* the slot free */
         run(3000);
         ok("yield: a row in 0x321 listed unmapped, or the slot free, leaves the HUD map shown",
            m5.status(0).state == TargetState::Shown && joined().find("release hud") == std::string::npos);
