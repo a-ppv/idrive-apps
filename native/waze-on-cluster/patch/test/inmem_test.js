@@ -211,14 +211,15 @@ test('a proven patch is turned off at 2; a healthy start between clears the coun
     await plan();
 }, true);
 
-test('in memory, a healthy run clears the count only when it ended in order; a crash restart counts, an end with no record is unknown', () => {
+test('in memory, a healthy run clears the count unless a crash ended it: a restart record counts, a crash in recmgr\'s table makes it an end with no record', () => {
     const c = { fails: 0, unknown: 0 }, mem = { confirmed: true, inmem: true };
     const t = (count, arm, end) => { const r = recovery.tally(count, arm, end); return [r.fails, r.unknown]; };
     assert.deepStrictEqual(t(c, mem, { crash: false, orderly: true }), [0, 0], 'healthy, ended in order: cleared');
     assert.deepStrictEqual(t({ fails: 1, unknown: 1 }, mem, { crash: false, orderly: true }), [0, 0], 'a count before it cleared too');
     assert.deepStrictEqual(t(c, mem, { crash: true, orderly: false }), [1, 0], 'healthy, then a restart for a crash (a reset that beat the shutdown mark): one failure');
-    assert.deepStrictEqual(t(c, mem, { crash: false, orderly: false }), [0, 1], 'healthy, then no record at all: unknown');
-    assert.deepStrictEqual(t({ fails: 0, unknown: 1 }, mem, { crash: false, orderly: false }), [1, 0], 'the second such end in a row: one failure');
+    assert.deepStrictEqual(t({ fails: 1, unknown: 1 }, mem, { crash: false, orderly: false, mark: null }), [0, 0], 'healthy, then no record at all: cleared');
+    assert.deepStrictEqual(t(c, mem, { crash: false, orderly: false, mark: null, failure: true }), [0, 1], 'healthy, no record, a crash in recmgr\'s table: unknown');
+    assert.deepStrictEqual(t({ fails: 0, unknown: 1 }, mem, { crash: false, orderly: false, mark: null, failure: true }), [1, 0], 'the second such end in a row: one failure');
     assert.deepStrictEqual(t(c, { confirmed: true }, { crash: true, orderly: false }), [0, 0], 'a disk patch (aapd) keeps its rule: healthy clears');
     assert.deepStrictEqual(t(c, { confirmed: true }, { crash: false, orderly: false }), [0, 0], 'a disk patch: healthy clears with no record too');
 });

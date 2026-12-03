@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A patch stays on through normal drives and the Store's restarts: a start in which CarPlay or Android Auto ran its patch healthy for a minute counts as a good start, with or without a shutdown record and whatever the head unit's clock read, unless a crash restarted the head unit, and a restart the Store asks for never counts. Restart loops are still caught: crashes, restart records, and starts that reset before the patch ran a healthy minute.
+
 ## 0.14.26
 
 The HUD map fits the F Series HUD (480x240) once the cluster renderer finds it: the map is placed again for the HUD size the renderer reports when it reconnects.

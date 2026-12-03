@@ -37,26 +37,26 @@
  * the failed patched boots and crashes since the last healthy boot;
  * unknown, the patched boots in a row since then that ended with no
  * record; arm, this boot's record ({boot, at, patch, crashes, ran,
- * confirmed, seen, lastAt, crashKey, clean}), written before a patched
- * binary starts; prev,
+ * confirmed, crashKey, clean}), written before a patched binary starts; prev,
  * the last boot counted; starts ({boot, n}), the starts made this boot;
  * ended ({boot, run}), the last run whose end was handled; log, the newest
  * LOG_MAX lines of how each boot was counted, crashes and restores, for
  * Save logs. At the next boot the armed boot counts only on evidence
  * (tally): a crash of the service, or a restart recmgr or crashhandler
- * recorded. A healthy boot clears the count, an orderly one (a switch-off,
- * a restart asked for) or one the service never ran in keeps it, and two
- * boots in a row with no record at all count one, unless the head unit
- * was off OFF_MS after it (offOf). A proven patch is restored at 2 failed boots
- * or crashes with no healthy boot between, an unproven one at 1
+ * recorded. A healthy boot clears the count unless a crash ended it, an
+ * orderly one (a switch-off, a restart asked for) or one the service never
+ * ran in keeps it, and two boots in a row that ended before a healthy run
+ * with no record at all count one. A proven patch is restored at 2 failed
+ * boots or crashes with no healthy boot between, an unproven one at 1
  * (THRESHOLD).
  *
  * shutdown_mark.sh (a var-opt-ro.service drop-in) records at each NSM
  * shutdown, before /var/opt goes read-only, whether each service was
  * running, failed or stopped, "crash" when recmgr or crashhandler asked
  * for that restart, and the boot's uptime. An orderly reboot stops the
- * watcher while the system is stopping (arm.clean); patchd records a
- * restart the user asked for in restart-requested.
+ * watcher while the system is stopping (arm.clean); patchd, and the Store's
+ * updater for the deploy tool, record a restart the user asked for in
+ * restart-requested.
  *
  * The restore writes the backup whole, verified against the SHA-256 its
  * record took (or, with no record, the shipped file's SHA-256), over a
@@ -109,7 +109,8 @@ var AA_START_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
 
 /* What is watched and restored, per service. state: the counter; mark:
  * written by shutdown_mark.sh; restart: patchd's record of a restart the
- * user asked for; pending: patchd's marker of a change waiting for the next
+ * user asked for; deployRestart: the deploy tool's (the Store's restart
+ * writes it, mgu-store deploy/README.md "Safe mode"); pending: patchd's marker of a change waiting for the next
  * start; killed: the run (InvocationID) patchd kills to activate a change,
  * whose end is not a crash; running: the patched binary, kept hard-linked
  * while restoring so replacing the target by rename does not leave an
@@ -127,6 +128,7 @@ var AA_START_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
  * Result=signal. */
 function targets(o) {
     var dir = path.dirname(o.state), shm = path.dirname(o.sock), restart = path.join(dir, 'restart-requested');
+    var deployRestart = path.join(path.dirname(dir), 'mgu-deploy', 'restart-requested');
     var sin = o.sin || '/var/opt/public/sin', restartInfo = [path.join(sin, 'recmgr', 'restartInfo.xml'), path.join(sin, 'crashhandler', 'restartInfo.xml')];
     var t = {
         carplay: {
@@ -151,7 +153,7 @@ function targets(o) {
                 var cpp = require('./carplay_patch.js'), h = sha256(cur);
                 return Object.keys(cpp.SHIPPED).some(function (id) { return cpp.SHIPPED[id].sha256 === h; });
             },
-            backups: [o.carplay + '.woc-orig'], state: o.state, stateLock: path.join(shm, path.basename(o.state) + '.lock'), mark: path.join(dir, 'shutdown'), restart: restart, restartInfo: restartInfo,
+            backups: [o.carplay + '.woc-orig'], state: o.state, stateLock: path.join(shm, path.basename(o.state) + '.lock'), mark: path.join(dir, 'shutdown'), restart: restart, deployRestart: deployRestart, restartInfo: restartInfo,
             pending: path.join(shm, 'activation-pending'), killed: path.join(shm, 'carplay-killed'), running: o.carplay + '.woc-running',
             killedRun: function (i) { return i.state === 'inactive' && i.result === 'success' && i.code === CLD_KILLED && i.status === '9'; },
         },
@@ -175,7 +177,7 @@ function targets(o) {
             },
             stock: function (i, cur) { return aapdStock(i).indexOf(sha256(cur)) >= 0; },
             backups: [o.aapd + '.woc-orig', o.aapdConf + '.woc-orig'], state: path.join(dir, 'aa-boot-recovery.json'), stateLock: path.join(shm, 'aa-boot-recovery.json.lock'),
-            mark: path.join(dir, 'shutdown-aapd'), restart: restart, restartInfo: restartInfo,
+            mark: path.join(dir, 'shutdown-aapd'), restart: restart, deployRestart: deployRestart, restartInfo: restartInfo,
             pending: path.join(shm, 'aa-pending'), killed: path.join(shm, 'aapd-killed'), running: o.aapd + '.woc-running',
             killedRun: function (i) { return (i.state === 'failed' || i.state === 'inactive') && i.result === 'signal' && i.code === CLD_KILLED && i.status === '9'; },
             /* Android Auto must not stay down: a crash of the patched aapd
@@ -281,19 +283,9 @@ var THRESHOLD = { proven: 2, unknown: 2, unproven: 1 };
  * phone's CarPlay or Android Auto session, which an attached phone opens
  * within it. */
 var HEALTHY_MS = parseInt(process.env.WOC_RECOVERY_HEALTHY_MS, 10) || 60000;
-/* While the patched service runs healthy, the watcher records when it
- * last saw it so (arm.seen, the wall clock), this often. */
-var SEEN_MS = parseInt(process.env.WOC_RECOVERY_SEEN_MS, 10) || 60000;
-/* A start that ended with no record, its patched service last seen healthy
- * at least this long before the next start began, ended as a parked car's
- * does. A loop's reset comes at most SEEN_MS after the last seen time, and
- * its next start seconds after the reset (offOf). */
-var OFF_MS = parseInt(process.env.WOC_RECOVERY_OFF_MS, 10) || (SEEN_MS + 2 * 60000);
-/* The time the head unit keeps from its last shutdown, which it can start
- * on before it gets the real time, is no later than this after the last
- * time a start before was seen or armed: a heartbeat, the shutdown after
- * it and the next boot's start-up (offOf). */
-var KEPT_MS = SEEN_MS + 60000;
+/* After its healthy minute, a run is looked at again this often: a run not
+ * yet seen as the patch's, a trial still to record proven. */
+var LOOK_MS = 60000;
 /* No wall clock before this is a set one: the head unit starts at its
  * software's build time until the time is set. */
 var CLOCK_FLOOR_MS = Date.UTC(2025, 0, 1);
@@ -411,11 +403,25 @@ function readRestartMtimes(t) {
  * which recmgr or crashhandler may start and delete its file. */
 function restartRecorded(t, arm, now, started, seenMtimes) {
     if (!arm.at) return false;
-    var times = readRestartMtimes(t);
-    if (seenMtimes && seenMtimes.length) times = times.concat(seenMtimes);
-    return times.some(function (at) {
+    return restartTimes(t, seenMtimes).some(function (at) {
         return at >= arm.at - FS_CLOCK_MS && at <= now + FS_CLOCK_MS && (started === null || at <= started + FS_CLOCK_MS);
     });
+}
+
+/* A restart record of recmgr or crashhandler written at or after the arm
+ * that restartRecorded cannot place in the armed boot: ahead of the clock
+ * or of this boot's start, as a clock not yet set, or set to the time kept
+ * from the last shutdown, reads them. recmgr and crashhandler delete their
+ * record when they start, so one written after the arm asked for a
+ * restart in that boot or this one. */
+function restartUndated(t, arm, seenMtimes) {
+    if (!arm.at) return false;
+    return restartTimes(t, seenMtimes).some(function (at) { return at >= arm.at - FS_CLOCK_MS; });
+}
+
+function restartTimes(t, seenMtimes) {
+    var times = readRestartMtimes(t);
+    return seenMtimes && seenMtimes.length ? times.concat(seenMtimes) : times;
 }
 
 /* Whether t's other service was armed in boot and crashed in it: a crash
@@ -434,61 +440,43 @@ function otherCrashed(t, boot) {
  * crash, evidence of a restart recmgr or crashhandler asked for (the mark
  * says so, or, with no mark, their record of that boot); orderly, a
  * switch-off or a restart asked for (a mark without crash from a boot that
- * lasted the healthy window, patchd's restart-requested, the watcher
- * stopped while the system stopped), or a parked car's end (parked); off,
- * the time off in ms or null (offOf); mark, the mark as written; asked, a
- * restart asked for; neverRan, the service never ran in it (stopped at the
- * shutdown, never started by systemd nor seen running, no crash);
- * explained, the other service's patch crashed in it. A mark without crash
- * from a shorter boot is none of these: it may be a crash restart whose
- * record was missed, so it counts as a boot with no record.
+ * lasted the healthy window, patchd's or the deploy tool's
+ * restart-requested, the watcher stopped while the system stopped); mark,
+ * the mark as written; asked, a restart asked for; neverRan, the service
+ * never ran in it (stopped at the shutdown, never started by systemd nor
+ * seen running, no crash); explained, the other service's patch crashed in
+ * it. A mark without crash from a shorter boot is none of these: it may be
+ * a crash restart whose record was missed, so it counts as a boot with no
+ * record.
  *
- * parked: no mark and no restart record, the time off OFF_MS or more, and
- * recmgr's crash table (its newest key, crashKey(), read only then) no
- * newer than at the arm. A key that cannot be read, now or at the arm,
- * tells nothing (untold): not parked. */
+ * failure: a boot whose service ran healthy and that ended with no mark and
+ * no restart record, in which recmgr's crash table (its newest key,
+ * crashKey(), read only then) grew since the arm. A key that cannot be
+ * read, now or at the arm, tells nothing (untold). undated: such a boot
+ * with a restart record restartRecorded cannot place (restartUndated). */
 function endOf(t, arm, now, started, crashKey, seenMtimes) {
     var m = markOf(t, arm.boot), long = !!m && m.up !== null && m.up * 1000 >= HEALTHY_MS;
-    var asked = readText(t.restart).trim() === arm.boot, crash = m ? m.crash : restartRecorded(t, arm, now, started, seenMtimes);
-    var off = m || crash ? null : offOf(arm, now, started), key = null, failure = false, untold = false;
-    if (off !== null && off >= OFF_MS) {
+    var asked = readText(t.restart).trim() === arm.boot || readText(t.deployRestart).trim() === arm.boot;
+    var crash = m ? m.crash : restartRecorded(t, arm, now, started, seenMtimes);
+    var key = null, failure = false, untold = false, undated = false;
+    if (!m && !crash && arm.confirmed) {
+        undated = restartUndated(t, arm, seenMtimes);
         key = typeof arm.crashKey === 'number' ? crashKey() : null;
         untold = typeof key !== 'number';
         failure = !untold && key > arm.crashKey;
     }
-    var parked = off !== null && off >= OFF_MS && !untold && !failure;
     return {
         state: m ? m.state : null,
         crash: crash,
-        orderly: arm.clean || asked || (!!m && !m.crash && long) || parked,
+        orderly: arm.clean || asked || (!!m && !m.crash && long),
         neverRan: !!m && m.state === 'stopped' && !m.ran && !arm.ran && !arm.crashes,
         explained: otherCrashed(t, arm.boot),
         mark: m ? m.text : null,
         asked: asked,
-        off: off,
-        parked: parked,
         failure: failure,
+        undated: undated,
         untold: untold,
     };
-}
-
-/* How long the head unit was off after the armed boot arm: from the last
- * time the watcher saw its patched service healthy (arm.seen) to this
- * boot's start (started), in ms, both by the wall clock; null when that
- * cannot be told. A clock not yet set reads before CLOCK_FLOOR_MS, and one
- * set back to an earlier time (the time kept from an earlier shutdown,
- * before the real time comes) reads too early: either makes the time off
- * shorter or negative, never longer, so a wrong clock now only takes the
- * start for a short one. A seen before the boot's arm, or before
- * CLOCK_FLOOR_MS, was stamped by a clock not set yet: null. So is a boot
- * armed less than KEPT_MS after the start before it was last seen or
- * armed (lastAt): it may have run on the time kept from its last shutdown
- * throughout, and its seen would then be as early as that shutdown. */
-function offOf(arm, now, started) {
-    if (!arm.seen || !arm.at || started === null || arm.seen < CLOCK_FLOOR_MS || arm.at < CLOCK_FLOOR_MS || arm.seen < arm.at) return null;
-    if (!arm.lastAt || arm.at - arm.lastAt < KEPT_MS) return null;
-    if (started < arm.seen || started > now + FS_CLOCK_MS) return null;
-    return started - arm.seen;
 }
 
 /* recmgr's newest crash key in db (default RECMGR_DB), or null when it
@@ -510,22 +498,23 @@ function recmgrCrashKey(db) {
  * healthy boot clears the count; a boot the service never ran in counts
  * nothing; a crash restart counts one, unless the other service's patch
  * crashed in it (it counts there); an orderly end counts nothing. A boot
- * that ended with no record (a power cut, a 12 V disconnect, a dealer
- * tool, or a restart whose records were lost) is unknown: two in a row
- * count one, so a loop that leaves no record is still caught; one after
- * which the head unit was off OFF_MS is an orderly end (endOf). */
+ * that ended before a healthy run with no record (a power cut, a 12 V
+ * disconnect, a dealer tool, or a restart whose records were lost) is
+ * unknown: two in a row count one, so a loop that leaves no record is
+ * still caught. */
 function tally(count, arm, end) {
     var crashes = arm.crashes || (end.state === 'failed' ? 1 : 0);
     if (crashes) return { fails: count.fails + crashes, unknown: 0, own: true, why: 'saw ' + crashes + ' crash' + (crashes === 1 ? '' : 'es') + ' of the service' };
-    /* A start armed in memory clears the count only when it ran healthy and
-     * ended in order (a switch-off or restart with its shutdown mark, a
-     * restart asked for, or no record and the head unit off OFF_MS after
-     * it): a restart for a crash counts even after a healthy run, and a
-     * healthy run that ended with no record and a short time off (a reset
-     * that beat the shutdown mark) counts as a boot with no record, two in a
-     * row one failure. */
-    if (arm.confirmed && !(arm.inmem && (end.crash || !end.orderly))) {
-        return { fails: 0, unknown: 0, why: end.parked ? 'ran healthy; no record, then off ' + Math.round(end.off / 60000) + ' min' : 'ran healthy' };
+    /* A start armed in memory that ran healthy clears the count unless a
+     * crash ended it: a restart recmgr or crashhandler recorded, or, with no
+     * mark, a restart record the clock cannot place or a crash in recmgr's
+     * table since the arm (then it counts as a boot with no record). Nothing else tells a switch-off from a
+     * reset: many head units leave no record when they are switched off, and
+     * their clock at the next start can be any time. A loop resets the head
+     * unit before its patched service has run a healthy minute, or leaves a
+     * record. */
+    if (arm.confirmed && !(arm.inmem && (end.crash || end.failure || end.undated))) {
+        return { fails: 0, unknown: 0, why: end.mark === null && !end.crash && !end.undated && !end.orderly ? 'ran healthy; ended with no record' : 'ran healthy' };
     }
     if (end.neverRan) return { fails: count.fails, unknown: count.unknown, why: 'ended before the service ran' };
     if (end.explained) return { fails: count.fails, unknown: 0, why: 'ended for the other service\'s crash' };
@@ -777,7 +766,7 @@ function startTarget(t, cb) {
 /* ---- the counter ---- */
 
 function newArm(id, patch, inMem, at) {
-    var a = { boot: id, at: at, patch: patch, crashes: 0, ran: false, confirmed: false, seen: 0, clean: false };
+    var a = { boot: id, at: at, patch: patch, crashes: 0, ran: false, confirmed: false, clean: false };
     if (inMem) a.inmem = true;
     return a;
 }
@@ -787,7 +776,7 @@ function newArm(id, patch, inMem, at) {
 function normArm(a) {
     if (!a || typeof a !== 'object') return null;
     return { boot: a.boot, at: a.at || 0, patch: a.patch || 'unknown', crashes: a.crashes || 0, ran: !!a.ran, confirmed: !!(a.confirmed || a.state === 'confirmed'),
-        seen: typeof a.seen === 'number' ? a.seen : 0, lastAt: typeof a.lastAt === 'number' ? a.lastAt : 0, crashKey: typeof a.crashKey === 'number' ? a.crashKey : null,
+        crashKey: typeof a.crashKey === 'number' ? a.crashKey : null,
         clean: !!(a.clean || a.state === 'clean'), own: !!a.own, inmem: !!a.inmem };
 }
 
@@ -809,8 +798,7 @@ function note(st, bootId, what) {
 function endText(arm, end) {
     return 'boot ' + String(arm.boot).slice(0, 8) + ' ' + (end.mark !== null ? 'mark "' + end.mark.replace(/^\S+ /, '') + '"' : 'no shutdown mark' + (end.crash ? ', a restart record' : '')) +
         (end.asked ? ', restart asked for' : '') + (end.failure ? ', a crash in recmgr\'s table' : '') +
-        (end.untold ? ', recmgr\'s table unreadable' : '') +
-        (end.off !== null ? ', off ' + Math.round(end.off / 60000) + ' min after last seen' : '') +
+        (end.untold ? ', recmgr\'s table unreadable' : '') + (end.undated ? ', a restart record the clock cannot place' : '') +
         '; ' + (arm.crashes ? arm.crashes + ' crash' + (arm.crashes === 1 ? '' : 'es') : arm.confirmed ? 'healthy' : arm.ran ? 'ran' : 'never seen running') +
         (arm.clean ? ', stopped in order' : '');
 }
@@ -864,9 +852,8 @@ function Recovery(opts) {
     this._run = '';             /* the active run, for the healthy timer */
     this._lastProbe = -Infinity;
     this._activeSince = null;   /* start of the current continuous-active run */
-    this._settled = null;       /* the run whose healthy minute is done; only seen times follow */
-    this._seenAt = -Infinity;   /* when the run was last looked at for a seen time (this._now) */
-    this._seenFailing = false;  /* the last seen time could not be saved */
+    this._settled = null;       /* the run whose healthy minute is done */
+    this._lookedAt = -Infinity; /* when the run was last looked at after its healthy minute (this._now) */
     this._trialRun = null;      /* the run a trial was settled for as the patch's */
     this._startAt = null;       /* when the scheduled start is due */
     this._proveAt = -Infinity;  /* when a patch on trial is next recorded proven */
@@ -1019,7 +1006,9 @@ Recovery.prototype._needsClock = function () {
 
 /* Wait up to CLOCK_WAIT_MS for the wall clock to pass CLOCK_FLOOR_MS:
  * on a cold boot timemanager sets the clock in parallel with the boot step,
- * often a second or two after the step starts. */
+ * often a second or two after the step starts. The previous start's restart
+ * records are told by their times against the arm's and this boot's start
+ * (restartRecorded), and the arm takes its time from that clock. */
 Recovery.prototype._waitClock = function (cb) {
     var self = this;
     if (!this._bootStep || this._wall() >= CLOCK_FLOOR_MS || !this._needsClock()) { cb(); return; }
@@ -1138,7 +1127,6 @@ Recovery.prototype._decide = function (cb) {
     var dirty = tallied;
     if (!st.arm) {
         st.arm = newArm(this.bootId, kind, inMem, this._wall());
-        st.arm.lastAt = st.prev ? Math.max(st.prev.seen, st.prev.at) : 0;
         st.arm.crashKey = this._crashKey();
         dirty = true;
     }
@@ -1234,7 +1222,7 @@ Recovery.prototype.whenRestored = function (cb) {
  * carplay.service drop-in, SuccessExitStatus=SIGKILL) is no crash; unless
  * patchd killed it, which starts it itself, the service is started again
  * like after a crash. A run continuously active for HEALTHY_MS confirms the
- * boot, and every SEEN_MS after records when it was last seen (_healthy).
+ * boot, which it looks at again every LOOK_MS after (_healthy).
  * cb(result) for tests; result.action is 'skip' | 'watch' | 'confirmed' |
  * 'crash' | 'killed' | 'exited' | 'started' | 'start-skipped'. */
 Recovery.prototype._probeInterval = function () {
@@ -1260,7 +1248,7 @@ Recovery.prototype._onProbe = function (info, now, cb) {
         else if (self._pendingRun === null) self._pendingRun = info.run || '-';
     }
     if (info.state === 'active') {
-        if (info.run !== self._run) { self._run = info.run; self._activeSince = now; self._seenAt = -Infinity; self._ran(); }
+        if (info.run !== self._run) { self._run = info.run; self._activeSince = now; self._lookedAt = -Infinity; self._ran(); }
         self._pid = info.pid;
         self._downProbes = 0;
     } else {
@@ -1314,47 +1302,29 @@ Recovery.prototype._ran = function () {
 };
 
 /* A run's healthy minute confirms this boot's arm once and records a
- * patch on trial that the run runs proven (_trial); from then on the arm
- * records, every SEEN_MS, when the run was last seen healthy (arm.seen, by
- * the wall clock once it reads after the arm), for the time the head unit
- * was off after it (offOf). A patch in memory is confirmed and seen only
- * from a run of it (_runsTarget): a run of the file a change waiting for
- * the next start replaced, or a start the patch was not applied to, shows
- * nothing of the patch. Once the run is settled the state is read only
- * every SEEN_MS, and a seen time written only while the run is one of the
- * patch. */
+ * patch on trial that the run runs proven (_trial). A patch in memory is
+ * confirmed only from a run of it (_runsTarget): a run of the file a change
+ * waiting for the next start replaced, or a start the patch was not
+ * applied to, shows nothing of the patch. Once the run is settled the
+ * state is read again only every LOOK_MS. */
 Recovery.prototype._healthy = function (now) {
     if (this._activeSince === null || now - this._activeSince < this.healthyMs) return 'watch';
-    if (this._settled === this._run && now - this._seenAt < SEEN_MS) return 'watch';
-    var st = this._load(), action = 'watch', settled = st.read, save = false;
+    if (this._settled === this._run && now - this._lookedAt < LOOK_MS) return 'watch';
+    var st = this._load(), action = 'watch', settled = st.read;
     /* aapd: a healthy run makes its next start after an end quick again. */
     if (this.target.startDelays && this._startsThisBoot() > 0) {
         this._starts = 0;
         st.starts = { boot: this.bootId, n: 0 };
         settled = this._save(st) && settled;
     }
-    var armed = this._armed(st), ofPatch = armed && (!st.arm.inmem || this._runsTarget()), wall = this._wall();
+    var armed = this._armed(st), ofPatch = armed && (!st.arm.inmem || this._runsTarget());
     if (ofPatch && !st.arm.confirmed) {
         st.arm.confirmed = true;
-        save = true;
         this._log(this.target.name + ' healthy');
         action = 'confirmed';
+        settled = this._save(st) && settled;
     }
-    var seen = false;
-    if (now - this._seenAt >= SEEN_MS) {
-        this._seenAt = now;
-        if (ofPatch && wall >= st.arm.at && wall >= CLOCK_FLOOR_MS) { st.arm.seen = wall; save = seen = true; }
-    }
-    if (save) {
-        /* A seen time that cannot be saved is logged once until one is. */
-        var ok = this._save(st, seen && this._seenFailing);
-        if (seen) {
-            if (!ok && !this._seenFailing) this._log(this.target.name + ': its seen time cannot be saved; tried again every ' + SEEN_MS / 1000 + ' s');
-            if (ok && this._seenFailing) this._log(this.target.name + ': its seen time is saved again');
-            this._seenFailing = !ok;
-        }
-        settled = ok;
-    }
+    if (now - this._lookedAt >= LOOK_MS) this._lookedAt = now;
     /* A trial is settled once per run, at the first look that reads it as the patch's. */
     if ((this._settled !== this._run || (ofPatch && this._trialRun !== this._run)) && this._trial(now, st)) settled = false;
     if (settled) {

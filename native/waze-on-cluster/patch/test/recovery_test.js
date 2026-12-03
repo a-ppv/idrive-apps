@@ -643,6 +643,25 @@ test('a restart the user asked for is not a failure: patchd\'s record, or the wa
     assert.strictEqual(w.state('carplay').fails, 0);
 });
 
+test('the Store\'s restarts (the deploy tool\'s restart-requested) never count, also within the healthy minute', async () => {
+    for (const end of ['shortOff', 'powerCut']) {
+        const w = makeWorld();
+        w.install('carplay', 'unproven');
+        const asked = path.join(w.dir, 'mgu-deploy', 'restart-requested');
+        fs.mkdirSync(path.dirname(asked));
+        assert.strictEqual(w.T.carplay.deployRestart, asked);
+        for (const b of ['A', 'B', 'C', 'D']) {
+            const { step } = await bootUp(w, b);
+            assert.strictEqual(step.action, 'armed', end + ' ' + b);
+            fs.writeFileSync(asked, b + '\n');   /* the updater, before it asks NSM for the restart */
+            END[end](w, b);
+        }
+        await bootUp(w, 'E');
+        assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], end + ': restarts asked for: nothing counted');
+        assert(/restart asked for/.test(w.state('carplay').log.slice(-1)[0]), w.state('carplay').log.slice(-1)[0]);
+    }
+});
+
 test('a boot that ends with no record is unknown: one restores nothing, two in a row count one failure', async () => {
     for (const [kind, at] of [['unproven', 3], ['proven', 5]]) {
         const w = makeWorld();
@@ -717,7 +736,7 @@ test('with no shutdown mark, a restart record recmgr or crashhandler wrote after
     }
 });
 
-test('a healthy boot clears the counter; a crash restart after a healthy minute of the patch in memory, or its own crash, still counts', async () => {
+test('a healthy boot clears the counter, also one that ended with no record; a crash restart after a healthy minute of the patch in memory, or its own crash, still counts', async () => {
     const w = makeWorld();
     w.runs = true;
     w.install('carplay', 'proven');
@@ -753,21 +772,19 @@ test('a healthy boot clears the counter; a crash restart after a healthy minute 
     const y = makeWorld();
     y.runs = true;
     y.install('carplay', 'proven');
-    for (const [boot, next, want] of [['A', 'B', [0, 1]], ['B', 'C', [1, 0]]]) {
+    for (const [boot, next] of [['A', 'B'], ['B', 'C']]) {
         const yb = await bootUp(y, boot);
         y.now.advance(61000);
         assert.strictEqual((await tick(yb.watcher)).action, 'confirmed', boot);
         END.powerCut(y);
         await bootUp(y, next);
-        assert.deepStrictEqual([y.state('carplay').fails, y.state('carplay').unknown], want,
-            boot + ': healthy, then no record at all: ' + (want[0] ? 'the second in a row counts one failure' : 'unknown'));
+        assert.deepStrictEqual([y.state('carplay').fails, y.state('carplay').unknown], [0, 0], boot + ': healthy, then no record at all: nothing counted');
     }
 });
 
 /* One boot of the patch in memory: armed, carplay up for runMs without a
- * break (the watcher ticking at the healthy minute, then every minute, so
- * it records when it last saw carplay healthy), then ended as end does. The
- * boot step's action. */
+ * break (the watcher ticking at the healthy minute, then every minute),
+ * then ended as end does. The boot step's action. */
 async function runFor(w, boot, runMs, end) {
     const { step, watcher } = await bootUp(w, boot);
     if (step.action !== 'armed') return step.action;
@@ -795,144 +812,89 @@ async function trips(w, kind, runMs, end, offMs, max) {
     return 0;
 }
 
-test('short trips that end with no record and 3 minutes or more off never turn the patch off; a shorter time off still counts', async () => {
+test('trips that run healthy and end with no record never turn the patch off, whatever the time off or the clock', async () => {
     for (const kind of ['proven', 'unproven']) {
-        const w = makeWorld();
-        w.runs = true;
-        assert.strictEqual(await trips(w, kind, 2 * 60000, END.powerCut, 3 * 3600000, 8), 0, kind + ': 2-minute trips, 3 hours off');
-        assert.strictEqual((await bootUp(w, 'last')).step.action, 'armed', kind + ': still on');
-        assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], kind + ': nothing counted');
-        assert(/no record, then off 18\d min/.test(w.state('carplay').log.slice(-1)[0]), w.state('carplay').log.slice(-1)[0]);
-        const x = makeWorld();
-        x.runs = true;
-        assert.strictEqual(await trips(x, kind, 2 * 60000, END.powerCut, 2 * 60000, 8), kind === 'proven' ? 5 : 3, kind + ': 2 minutes off: a start with no record');
-        /* a start never seen (unlocked and locked within a minute), then a
-         * trip: the trip's park counts by the brief start's arm */
+        for (const [what, offMs, wallBase] of [['3 hours off', 3 * 3600000], ['30 s off', 30000], ['a clock before 2025', 30000, Date.UTC(2023, 7, 18)]]) {
+            const w = makeWorld({ wallBase });
+            w.runs = true;
+            assert.strictEqual(await trips(w, kind, 2 * 60000, END.powerCut, offMs, 8), 0, kind + ', ' + what + ': 2-minute trips');
+            assert.strictEqual((await bootUp(w, 'last')).step.action, 'armed', kind + ', ' + what + ': still on');
+            assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], kind + ', ' + what + ': nothing counted');
+            assert(/\(ran healthy; ended with no record\)$/.test(w.state('carplay').log.slice(-1)[0]), w.state('carplay').log.slice(-1)[0]);
+        }
+        /* a start never seen healthy (unlocked and locked within a minute),
+         * then a trip: the trip clears the brief start's count */
         const b = makeWorld();
         b.runs = true;
         b.install('carplay', kind);
         await runFor(b, 'A', 3 * 60000, END.powerCut);
-        offFor(b, 3 * 3600000);
         const ba = await bootUp(b, 'B');
         b.now.advance(30000);
         await tick(ba.watcher);
         END.powerCut(b);
-        offFor(b, 3 * 3600000);
         await runFor(b, 'C', 3 * 60000, END.powerCut);
-        offFor(b, 3 * 3600000);
+        assert.deepStrictEqual([b.state('carplay').fails, b.state('carplay').unknown], [0, 1], kind + ': the brief start: a start with no record');
         await bootUp(b, 'D');
-        assert.deepStrictEqual([b.state('carplay').fails, b.state('carplay').unknown], [0, 0], kind + ': after a brief start, a trip and a long park: parked');
+        assert.deepStrictEqual([b.state('carplay').fails, b.state('carplay').unknown], [0, 0], kind + ': then a healthy trip: cleared');
     }
 });
 
-test('a loop that resets the head unit 15 minutes into each start, leaving no record, is still turned off', async () => {
-    for (const [kind, at] of [['proven', 5], ['unproven', 3]]) {
-        const w = makeWorld();
-        w.runs = true;
-        assert.strictEqual(await trips(w, kind, 15 * 60000, END.powerCut, 30000, 6), at, kind);
-    }
-});
-
-test('a time off that cannot be told falls back to counting the start as one with no record', async () => {
-    /* each case: how the boot after a 2-minute start ended with no record
-     * starts; that boot then ends the same way; two in a row count one */
-    const cases = [
-        ['no boot time', (w) => { w.now.advance(3 * 3600000); w.bootAt = null; }],
-        ['this boot started before the start was last seen (the clock went back)', (w) => { w.now.advance(3 * 3600000); w.bootAt = w.now.wall() - 4 * 3600000; }],
-        ['this boot\'s start ahead of the clock', (w) => { w.now.advance(3 * 3600000); w.bootAt = w.now.wall() + 3600000; }],
-    ];
-    for (const [what, off] of cases) {
-        const w = makeWorld();
-        w.runs = true;
-        w.install('carplay', 'proven');
-        for (const b of ['A', 'B', 'C']) { await runFor(w, b, 2 * 60000, END.powerCut); offFor(w, 3 * 3600000); }
-        assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], what + ': B parked');
-        await runFor(w, 'D', 2 * 60000, END.powerCut);
-        off(w);
-        await bootUp(w, 'E');
-        assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 1], what + ': a start with no record');
-    }
-    /* a run that is not one of the patch is never seen: nothing to tell by */
+test('a run not of the patch is never confirmed: its starts that end with no record count', async () => {
     const n = makeWorld();
     n.runs = false;
     n.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(n, b, 2 * 60000, END.powerCut); offFor(n, 3 * 3600000); }
+    for (const b of ['A', 'B']) await runFor(n, b, 2 * 60000, END.powerCut);
     await bootUp(n, 'C');
-    assert.deepStrictEqual([n.state('carplay').fails, n.state('carplay').unknown, n.state('carplay').prev.seen, n.state('carplay').prev.confirmed], [1, 0, 0, false],
-        'a run of another file: neither confirmed nor seen, counted');
-    /* the clock not set (the software's build time) */
-    const c = makeWorld({ wallBase: Date.UTC(2023, 7, 18) });
-    c.runs = true;
-    assert.strictEqual(await trips(c, 'proven', 2 * 60000, END.powerCut, 3 * 3600000, 6), 5, 'a clock before 2025: starts with no record');
-    /* nor is the state read every tick for want of a set clock */
-    const u = makeWorld({ wallBase: Date.UTC(2023, 7, 18) });
-    u.runs = true;
-    u.install('carplay', 'proven');
-    const uw = (await bootUp(u, 'A')).watcher;
-    u.now.advance(61000);
-    await tick(uw);
-    let uloads = 0;
-    const uload = uw._load;
-    uw._load = function () { uloads++; return uload.call(this); };
-    for (let i = 0; i < 100; i++) { u.now.advance(1000); await tick(uw); }
-    assert.deepStrictEqual([uloads, u.state('carplay').arm.seen, u.state('carplay').arm.confirmed], [1, 0, true], 'a clock before 2025: confirmed, never seen, one read a minute');
-    /* a boot that ran throughout on a time kept from its last shutdown
-     * (about when the start before was last seen) */
-    const k = makeWorld();
-    k.runs = true;
-    k.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(k, b, 2 * 60000, END.powerCut); offFor(k, 3 * 3600000); }
-    await runFor(k, 'C', 2 * 60000, END.powerCut);
-    const seenC = k.state('carplay').arm.seen;
-    k.now.advance(3 * 3600000);
-    k.now.setWall(seenC + 30000);
-    k.bootAt = k.now.wall();
-    await runFor(k, 'D', 2 * 60000, END.powerCut);
-    assert.deepStrictEqual([k.state('carplay').fails, k.state('carplay').unknown], [0, 1], 'C, judged on the kept time: off 30 s, a start with no record');
-    k.now.advance(3 * 3600000);
-    k.now.setWall(seenC + 4 * 3600000);
-    k.bootAt = k.now.wall();
-    await bootUp(k, 'E');
-    assert.deepStrictEqual([k.state('carplay').fails, k.state('carplay').unknown], [1, 0], 'D, which ran on the kept time: counted');
+    assert.deepStrictEqual([n.state('carplay').fails, n.state('carplay').unknown, n.state('carplay').prev.confirmed], [1, 0, false],
+        'a run of another file: not confirmed, counted');
 });
 
-test('an off gap never makes a start healthy after the service\'s own crash, a restart record or a crash in recmgr\'s table', async () => {
-    /* its own crash after its last seen time */
+test('a healthy run never clears the count after the service\'s own crash, a restart record, one the clock cannot place, or a crash in recmgr\'s table', async () => {
+    /* its own crash after its healthy minute */
     const a = makeWorld();
     a.runs = true;
     a.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(a, b, 2 * 60000, END.powerCut); offFor(a, 3 * 3600000); }
+    for (const b of ['A', 'B']) await runFor(a, b, 2 * 60000, END.powerCut);
     const ab = await bootUp(a, 'C');
     a.now.advance(61000);
     await tick(ab.watcher);
     a.svc.carplay.crashes();
     await tick(ab.watcher);
     END.powerCut(a);
-    offFor(a, 3 * 3600000);
     await bootUp(a, 'D');
     assert.strictEqual(a.state('carplay').fails, 1, 'its own crash');
-    /* a restart record of recmgr, no mark */
-    const r = makeWorld({ wallBase: Date.now() - 24 * 3600000 });
-    r.runs = true;
-    r.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(r, b, 2 * 60000, END.powerCut); offFor(r, 3 * 3600000); }
-    await runFor(r, 'C', 2 * 60000, END.powerCut);
-    const info = path.join(r.dir, 'sin', 'recmgr', 'restartInfo.xml');
-    fs.writeFileSync(info, '<x/>');
-    fs.utimesSync(info, r.now.wall() / 1000, r.now.wall() / 1000);   /* the crash, in boot C */
-    offFor(r, 3 * 3600000);
-    await bootUp(r, 'D');
-    assert.strictEqual(r.state('carplay').fails, 1, 'a restart record');
+    /* a restart record of recmgr or crashhandler, no mark: placed in that
+     * boot by a set clock it counts as a crash restart; with the clock not
+     * yet set, or kept from before the record, as a start with no record */
+    for (const [who, clock, want] of [['recmgr', 'set', [1, 0]], ['crashhandler', 'set', [1, 0]], ['crashhandler', 'unset', [0, 1]], ['recmgr', 'kept', [0, 1]]]) {
+        const r = makeWorld({ wallBase: Date.now() - 24 * 3600000 });
+        r.runs = true;
+        r.install('carplay', 'proven');
+        await runFor(r, 'A', 2 * 60000, END.powerCut);
+        const rb = await bootUp(r, 'B');
+        assert.deepStrictEqual([r.state('carplay').fails, r.state('carplay').unknown], [0, 0], who + ' ' + clock + ': A ran healthy');
+        r.now.advance(61000);
+        assert.strictEqual((await tick(rb.watcher)).action, 'confirmed');
+        r.now.advance(30000);
+        const info = path.join(r.dir, 'sin', who, 'restartInfo.xml');
+        fs.writeFileSync(info, '<x/>');
+        fs.utimesSync(info, r.now.wall() / 1000, r.now.wall() / 1000);   /* the crash, in boot B */
+        END.powerCut(r);
+        if (clock === 'set') { r.now.advance(30000); r.bootAt = r.now.wall(); }
+        if (clock === 'unset') { r.now.setWall(Date.UTC(2023, 7, 18)); r.bootAt = r.now.wall() - 3000; }
+        if (clock === 'kept') { r.now.setWall(r.now.wall() - 60000); r.bootAt = r.now.wall() - 3000; }
+        await startBoot(r.recovery('carplay', 'C', { bootStep: true }));
+        assert.deepStrictEqual([r.state('carplay').fails, r.state('carplay').unknown], want, who + ', clock ' + clock);
+        if (clock !== 'set') assert(/a restart record the clock cannot place/.test(r.state('carplay').log.slice(-1)[0]), r.state('carplay').log.slice(-1)[0]);
+    }
     /* recmgr's crash table grew in that boot */
     const t = makeWorld();
     t.runs = true;
     t.crashKey = 3;
     t.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(t, b, 2 * 60000, END.powerCut); offFor(t, 3 * 3600000); }
-    await runFor(t, 'C', 2 * 60000, END.powerCut);
-    assert.strictEqual(t.state('carplay').unknown, 0, 'unchanged table: B parked');
+    for (const b of ['A', 'B', 'C']) await runFor(t, b, 2 * 60000, END.powerCut);
+    assert.strictEqual(t.state('carplay').unknown, 0, 'unchanged table: nothing counted');
     t.crashKey = 4;
-    offFor(t, 3 * 3600000);
     await bootUp(t, 'D');
     assert.strictEqual(t.state('carplay').unknown, 1, 'a crash in the table: a start with no record');
     assert(/a crash in recmgr's table/.test(t.state('carplay').log.slice(-1)[0]), t.state('carplay').log.slice(-1)[0]);
@@ -1002,7 +964,7 @@ async function coldBoot(w, name, bootId, realStartWall, stepAfterMs, opts) {
     return r;
 }
 
-test('cold boot where the clock is set 1 s after the boot step: parked trips keep the patch on (carplay and aapd)', async () => {
+test('cold boot where the clock is set 1 s after the boot step: the arm takes the set clock, healthy trips keep the patch on (carplay and aapd)', async () => {
     for (const name of ['carplay', 'aapd']) {
         for (const kind of ['proven', 'unproven']) {
             const w = makeWorld({ wallBase: Date.UTC(2026, 10, 29, 10, 0, 0) });
@@ -1021,9 +983,9 @@ test('cold boot where the clock is set 1 s after the boot step: parked trips kee
                     END.powerCut(w);
                     realT = w.now.wall() + 3 * 3600000;
                 }
-                assert.deepStrictEqual([w.state(name).fails, w.state(name).unknown], [0, 0], name + ' ' + kind + ': all parked');
+                assert.deepStrictEqual([w.state(name).fails, w.state(name).unknown], [0, 0], name + ' ' + kind + ': nothing counted');
                 assert(w.logs.some((l) => new RegExp(name + ': wall clock set after 1000 ms').test(l)), name + ' ' + kind + ': wait logged');
-                assert(/no record, then off 18\d min/.test(w.state(name).log.slice(-1)[0]), name + ' ' + kind + ': parked logged');
+                assert(/\(ran healthy; ended with no record\)$/.test(w.state(name).log.slice(-1)[0]), name + ' ' + kind + ': logged');
             };
             if (name === 'carplay') { w.install('carplay', kind); await run(); }
             else await withInmemAapd(w, kind, run);
@@ -1031,21 +993,20 @@ test('cold boot where the clock is set 1 s after the boot step: parked trips kee
     }
 });
 
-test('cold boot where the clock never sets within the wait: falls back to counting as no record (carplay and aapd)', async () => {
+test('cold boot where the clock never sets within the wait: the step goes on, and healthy trips keep the patch on (carplay and aapd)', async () => {
     for (const name of ['carplay', 'aapd']) {
-        for (const [kind, expectAt] of [['proven', 5], ['unproven', 3]]) {
+        for (const kind of ['proven', 'unproven']) {
             const w = makeWorld({ wallBase: Date.UTC(2023, 7, 18, 7, 36, 48) });
             w.runs = true;
             const run = async () => {
-                let restoredAt = 0;
                 for (let i = 1; i <= 6; i++) {
                     const { step, watcher } = await coldBoot(w, name, 'unset-' + i, Date.UTC(2026, 10, 29, 10, 0, 0) + i * 3 * 3600000, null);
-                    if (step.action === 'restored') { restoredAt = i; break; }
+                    assert.strictEqual(step.action, 'armed', name + ' ' + kind + ' boot ' + i);
                     w.now.advance(61000);
                     await tick(watcher);
                     END.powerCut(w);
                 }
-                assert.strictEqual(restoredAt, expectAt, name + ' ' + kind + ': turned off on boot ' + expectAt);
+                assert.deepStrictEqual([w.state(name).fails, w.state(name).unknown], [0, 0], name + ' ' + kind + ': nothing counted');
                 assert(w.logs.some((l) => new RegExp(name + ': wall clock still unset after ' + recovery.CLOCK_WAIT_MS + ' ms; continuing').test(l)), name + ' ' + kind + ': timeout logged');
             };
             if (name === 'carplay') { w.install('carplay', kind); await run(); }
@@ -1054,10 +1015,10 @@ test('cold boot where the clock never sets within the wait: falls back to counti
     }
 });
 
-test('bootloop resetting 15 s in before the clock is set (and after clock is set) still turns the patch off on the same boot (carplay and aapd)', async () => {
+test('a loop resetting 5 s into each start before the clock is set still turns the patch off on the same boot (carplay and aapd)', async () => {
     for (const name of ['carplay', 'aapd']) {
         for (const [kind, expectAt] of [['proven', 5], ['unproven', 3]]) {
-            /* Resets 15 s into each start before the clock ever sets. */
+            /* Resets 5 s into each start before the clock ever sets. */
             const w = makeWorld({ wallBase: Date.UTC(2023, 7, 18, 7, 36, 48) });
             w.runs = true;
             const runUnset = async () => {
@@ -1072,23 +1033,6 @@ test('bootloop resetting 15 s in before the clock is set (and after clock is set
             };
             if (name === 'carplay') { w.install('carplay', kind); await runUnset(); }
             else await withInmemAapd(w, kind, runUnset);
-
-            /* Resets 15 min in (healthy, clock set 1 s into step), rebooting 30 s later. */
-            const x = makeWorld({ wallBase: Date.UTC(2026, 10, 29, 10, 0, 0) });
-            x.runs = true;
-            const runFast = async () => {
-                let realT = Date.UTC(2026, 10, 29, 10, 0, 0), restoredAt = 0;
-                for (let i = 1; i <= 6; i++) {
-                    const { step, watcher } = await coldBoot(x, name, 'loop-fast-' + i, realT, 1000);
-                    if (step.action === 'restored') { restoredAt = i; break; }
-                    for (let m = 0; m < 15; m++) { x.now.advance(60000); await tick(watcher); }
-                    END.powerCut(x);
-                    realT = x.now.wall() + 30000;
-                }
-                assert.strictEqual(restoredAt, expectAt, name + ' ' + kind + ' (30 s reboot loop): turned off on boot ' + expectAt);
-            };
-            if (name === 'carplay') { x.install('carplay', kind); await runFast(); }
-            else await withInmemAapd(x, kind, runFast);
         }
     }
 });
@@ -1123,57 +1067,26 @@ test('restart record on a cold boot whose clock sets during the wait is counted 
     }
 });
 
-test('issue #290 replay: cold boots with clock stepping 1 s after boot step, parked stops without shutdown marks, and a 5 s quick reset keep the patch on', async () => {
-    const w = makeWorld({ wallBase: Date.UTC(2026, 10, 28, 22, 0, 0) });
-    w.runs = true;
-    w.install('carplay', 'proven');
-    let realT = Date.UTC(2026, 10, 28, 22, 0, 0);
-    /* Baseline boot (a26746a0): healthy drive, parked 1 min (short stop) */
-    let r = await coldBoot(w, 'carplay', 'a26746a0', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    for (let m = 0; m < 5; m++) { w.now.advance(60000); await tick(r.watcher); }
-    END.powerCut(w);
-    realT = w.now.wall() + 60000;
-    /* Boot 1 (29bbf742): armed 1 min after a26746a0 (< KEPT_MS), healthy drive, parked overnight, no shutdown mark */
-    r = await coldBoot(w, 'carplay', '29bbf742', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    for (let m = 0; m < 4; m++) { w.now.advance(60000); await tick(r.watcher); }
-    END.powerCut(w);
-    realT = w.now.wall() + 14 * 3600000;
-    /* Boot 2 (1b6797fa): cold boot, clock sets 1 s after step; 29bbf742 was KEPT_MS-blocked (1 unknown),
-     * then healthy 9 min drive, parked 5 min, no shutdown mark */
-    r = await coldBoot(w, 'carplay', '1b6797fa', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [1, 0], 'a26746a0 (1 min off) + 29bbf742 (KEPT_MS-blocked): 1 fail');
-    for (let m = 0; m < 9; m++) { w.now.advance(60000); await tick(r.watcher); }
-    END.powerCut(w);
-    realT = w.now.wall() + 5 * 60000;
-    /* Boot 3 (56bb2669): cold boot, clock sets 1 s after step -> 1b6797fa recognised as parked (5 min off, clears fails),
-     * then unit resets 5 s in before carplay starts */
-    r = await coldBoot(w, 'carplay', '56bb2669', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], '1b6797fa recognised as parked (5 min off)');
-    END.powerCut(w);
-    realT = w.now.wall() + 2000;
-    /* Boot 4 (defff35c): starts 2 s later; 56bb2669 had no record -> unknown=1, fails=0; runs healthy and parks 1 h */
-    r = await coldBoot(w, 'carplay', 'defff35c', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 1], 'brief 5 s boot counts only as 1 unknown');
-    for (let m = 0; m < 5; m++) { w.now.advance(60000); await tick(r.watcher); }
-    END.powerCut(w);
-    realT = w.now.wall() + 60 * 60000;
-    /* Boot 5 (d906e0e6): defff35c started 2 s after 56bb2669 (< KEPT_MS), so its park counts as the second
-     * unknown in a row -> fails=1, unknown=0 (below proven threshold 2; patch stays on). */
-    r = await coldBoot(w, 'carplay', 'd906e0e6', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [1, 0], 'patch stays on at fails=1 after 5 s reset + KEPT_MS-blocked boot');
-    for (let m = 0; m < 5; m++) { w.now.advance(60000); await tick(r.watcher); }
-    END.powerCut(w);
-    realT = w.now.wall() + 60 * 60000;
-    /* Boot 6 (8fb2f97b): d906e0e6 was armed 1 h after defff35c (>= KEPT_MS) and parked 1 h -> clears back to 0. */
-    r = await coldBoot(w, 'carplay', '8fb2f97b', realT, 1000);
-    assert.strictEqual(r.step.action, 'armed');
-    assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], 'next parked drive clears fails back to 0; patch stays on');
+test('issue #290 replay: healthy drives that end with no shutdown mark, the head unit back up within a minute by its clock, keep the patch on', async () => {
+    /* The starts of the 2026-11-30 logs: each ran healthy, none left a
+     * shutdown mark or a restart record, and each next start read a clock
+     * kept from the last shutdown, under a minute after its last healthy
+     * look. */
+    for (const kind of ['proven', 'unproven']) {
+        const w = makeWorld({ wallBase: Date.UTC(2026, 10, 30, 11, 16, 0) });
+        w.runs = true;
+        w.install('carplay', kind);
+        for (const [boot, runMin] of [['1b8f182f', 3], ['4c6220ae', 25], ['254e0194', 480], ['4da2c875', 70], ['4eec48db', 20]]) {
+            const { step, watcher } = await bootUp(w, boot);
+            assert.strictEqual(step.action, 'armed', kind + ' ' + boot);
+            for (let m = 0; m < runMin; m++) { w.now.advance(60000); await tick(watcher); }
+            END.powerCut(w);
+            w.now.advance(30000);
+            w.bootAt = w.now.wall();
+        }
+        assert.strictEqual((await bootUp(w, '86b2f3f7')).step.action, 'armed', kind + ': still on');
+        assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], kind + ': nothing counted');
+    }
 });
 
 test('an unpatched or refused boot step does not wait for the wall clock', async () => {
@@ -1197,84 +1110,23 @@ test('an unpatched or refused boot step does not wait for the wall clock', async
     } finally { headUnit.set(headUnit.HIGH); }
 });
 
-test('the watcher records when it last saw the patched service healthy, every minute, and reads the state only then; a run not of the patch is not seen, the next run of it is', async () => {
+test('after the healthy minute the watcher reads the state once a minute and writes nothing', async () => {
     const w = makeWorld();
     w.runs = true;
     w.install('carplay', 'proven');
     const { watcher } = await bootUp(w, 'A');
-    let loads = 0;
-    const load = watcher._load;
+    let loads = 0, saves = 0;
+    const load = watcher._load, save = watcher._save;
     watcher._load = function () { loads++; return load.call(this); };
+    watcher._save = function () { saves++; return save.apply(this, arguments); };
     w.now.advance(61000);
     assert.strictEqual((await tick(watcher)).action, 'confirmed');
-    const first = w.state('carplay').arm.seen;
-    assert.strictEqual(first, w.now.wall(), 'seen at the healthy minute');
-    loads = 0;
+    assert.strictEqual(saves, 1, 'the healthy minute saved once');
+    loads = saves = 0;
     for (let i = 0; i < 50; i++) { w.now.advance(1000); await tick(watcher); }
-    assert.deepStrictEqual([loads, w.state('carplay').arm.seen], [0, first], 'nothing read or written within a minute');
+    assert.deepStrictEqual([loads, saves], [0, 0], 'nothing read or written within a minute');
     for (let i = 0; i < 15; i++) { w.now.advance(1000); await tick(watcher); }
-    const second = w.state('carplay').arm.seen;
-    assert(second > first && loads === 1, 'seen again after a minute: ' + loads);
-    /* a run that is not the patch's, then one that is (patchd restarted
-     * carplay onto the plan) */
-    w.svc.carplay.ends('2', '9');
-    fs.writeFileSync(w.T.carplay.killed, w.svc.carplay.run + '\n');
-    w.now.advance(5000);
-    await tick(watcher);
-    w.runs = false;
-    w.svc.carplay.starts();
-    w.now.advance(5000);
-    await tick(watcher);
-    w.now.advance(61000);
-    await tick(watcher);
-    assert.strictEqual(w.state('carplay').arm.seen, second, 'a run of another file: not seen');
-    w.svc.carplay.ends('2', '9');
-    fs.writeFileSync(w.T.carplay.killed, w.svc.carplay.run + '\n');
-    w.now.advance(5000);
-    await tick(watcher);
-    w.runs = true;
-    w.svc.carplay.starts();
-    w.now.advance(5000);
-    await tick(watcher);
-    w.now.advance(61000);
-    await tick(watcher);
-    assert.strictEqual(w.state('carplay').arm.seen, w.now.wall(), 'the run of the patch: seen at its healthy minute');
-});
-
-test('a seen time is written at most every minute, also while a run is not settled (a trial waiting to be recorded proven); one that cannot be saved is logged once', async () => {
-    const w = makeWorld();
-    w.runs = true;
-    w.install('carplay', 'trial');
-    const { watcher } = await bootUp(w, 'A');
-    let seenWrites = 0, last = 0;
-    const save = watcher._save;
-    watcher._save = function (st) { if (st.arm && st.arm.seen !== last) { seenWrites++; last = st.arm.seen; } return save.call(this, st); };
-    fs.writeFileSync(process.env.WOC_REMOUNT_LOCK, 'patchd\n');
-    try {
-        w.now.advance(61000);
-        await tick(watcher);
-        for (let i = 0; i < 50; i++) { w.now.advance(1000); await tick(watcher); }
-        assert.deepStrictEqual([seenWrites, recordOf(w).trial], [1, true], 'one seen write while the trial waits');
-    } finally { fs.unlinkSync(process.env.WOC_REMOUNT_LOCK); }
-    /* saves of the seen time fail for 5 minutes: one line, then one when they work */
-    const f = makeWorld();
-    f.runs = true;
-    f.install('carplay', 'proven');
-    const fw = (await bootUp(f, 'A')).watcher;
-    f.now.advance(61000);
-    await tick(fw);
-    let failing = true;
-    const fsave = fw._save;
-    fw._save = function (st, quiet) {
-        if (failing) { if (!quiet) this._log('could not persist state: EROFS'); return false; }
-        return fsave.call(this, st, quiet);
-    };
-    const before = f.logs.length;
-    for (let i = 0; i < 300; i++) { f.now.advance(1000); await tick(fw); }
-    failing = false;
-    for (let i = 0; i < 61; i++) { f.now.advance(1000); await tick(fw); }
-    const lines = f.logs.slice(before);
-    assert.deepStrictEqual(lines, ['could not persist state: EROFS', 'carplay: its seen time cannot be saved; tried again every 60 s', 'carplay: its seen time is saved again'], lines.join('\n'));
+    assert.deepStrictEqual([loads, saves], [1, 0], 'read again after a minute, nothing written');
 });
 
 test('a save of the state that fails says so in one line, quiet says nothing; the count is saved without the log', async () => {
@@ -1314,10 +1166,10 @@ test('a run not seen as the patch\'s at one look is looked at again a minute lat
     const { watcher } = await bootUp(w, 'A');
     w.now.advance(61000);
     await tick(watcher);
-    assert.deepStrictEqual([w.state('carplay').arm.confirmed, w.state('carplay').arm.seen], [false, 0], 'not the patch\'s: neither confirmed nor seen');
+    assert.strictEqual(w.state('carplay').arm.confirmed, false, 'not the patch\'s: not confirmed');
     w.runs = true;
     for (let i = 0; i < 61; i++) { w.now.advance(1000); await tick(watcher); }
-    assert.deepStrictEqual([w.state('carplay').arm.confirmed, w.state('carplay').arm.seen > 0], [true, true], 'the same run, now read as the patch\'s: confirmed and seen');
+    assert.strictEqual(w.state('carplay').arm.confirmed, true, 'the same run, now read as the patch\'s: confirmed');
     const t = makeWorld();
     t.runs = false;
     t.install('carplay', 'trial');
@@ -1330,42 +1182,29 @@ test('a run not seen as the patch\'s at one look is looked at again a minute lat
     assert.deepStrictEqual(recordOf(t), { patched: true, proven: true, trial: false }, 'a trial read as the patch\'s at a later look: recorded proven');
 });
 
-test('recmgr\'s crash table read at the count only when it decides; unreadable then, or at the arm, tells nothing', async () => {
-    /* read only for a start with no record and a long time off */
+test('recmgr\'s crash table read at the count only for a healthy start that ended with no record; unreadable then, or at the arm, tells nothing', async () => {
+    /* a shutdown mark: read only at the arm */
     const w = makeWorld();
     w.runs = true;
     w.install('carplay', 'proven');
     let reads = 0;
     const key = () => { reads++; return w.crashKey; };
-    const rec = (b, extra) => w.recovery('carplay', b, Object.assign({ crashKey: key }, extra || {}));
     await runFor(w, 'A', 2 * 60000, END.switchOff);
     reads = 0;
-    await startBoot(rec('B', { bootStep: true }));
+    await startBoot(w.recovery('carplay', 'B', { bootStep: true, crashKey: key }));
     assert.strictEqual(reads, 1, 'a shutdown mark: only the arm reads it');
-    /* unreadable at the count: a start with no record */
-    const u = makeWorld();
-    u.runs = true;
-    u.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(u, b, 2 * 60000, END.powerCut); offFor(u, 3 * 3600000); }
-    await runFor(u, 'C', 2 * 60000, END.powerCut);
-    assert.strictEqual(u.state('carplay').unknown, 0, 'B parked');
-    u.crashKey = null;
-    offFor(u, 3 * 3600000);
-    await bootUp(u, 'D');
-    assert.strictEqual(u.state('carplay').unknown, 1, 'unreadable at the count: a start with no record');
-    assert(/recmgr's table unreadable/.test(u.state('carplay').log.slice(-1)[0]), u.state('carplay').log.slice(-1)[0]);
-    /* unreadable at the arm, readable at the count */
-    const v = makeWorld();
-    v.runs = true;
-    v.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(v, b, 2 * 60000, END.powerCut); offFor(v, 3 * 3600000); }
-    v.crashKey = null;
-    await runFor(v, 'C', 2 * 60000, END.powerCut);
-    assert.strictEqual(v.state('carplay').unknown, 0, 'B parked');
-    v.crashKey = 0;
-    offFor(v, 3 * 3600000);
-    await bootUp(v, 'D');
-    assert.strictEqual(v.state('carplay').unknown, 1, 'unreadable at the arm: a start with no record');
+    /* unreadable at the count, or at the arm: no crash told, the healthy start clears */
+    for (const at of ['count', 'arm']) {
+        const u = makeWorld();
+        u.runs = true;
+        u.install('carplay', 'proven');
+        if (at === 'arm') u.crashKey = null;
+        await runFor(u, 'A', 2 * 60000, END.powerCut);
+        u.crashKey = at === 'arm' ? 0 : null;
+        await bootUp(u, 'B');
+        assert.deepStrictEqual([u.state('carplay').fails, u.state('carplay').unknown], [0, 0], 'unreadable at the ' + at + ': nothing counted');
+        assert(/recmgr's table unreadable/.test(u.state('carplay').log.slice(-1)[0]), u.state('carplay').log.slice(-1)[0]);
+    }
 });
 
 test('recmgrCrashKey reads recmgr\'s newest crash key with sqlite3, read-only; a missing or unreadable table is null', () => {
@@ -1395,12 +1234,12 @@ test('the state keeps a log of how each start was counted and of the restore, th
     let log = w.state('carplay').log;
     assert.strictEqual(log.length, 2, JSON.stringify(log));
     assert(/boot boot-1 mark "running ran up 300"; healthy: failed 0 -> 0, no record 0 -> 0 \(ran healthy\)$/.test(log[0]), log[0]);
-    assert(/boot boot-2 no shutdown mark; healthy: failed 0 -> 0, no record 0 -> 1 \(ended with no record\)$/.test(log[1]), log[1]);
+    assert(/boot boot-2 no shutdown mark; healthy: failed 0 -> 0, no record 0 -> 0 \(ran healthy; ended with no record\)$/.test(log[1]), log[1]);
     await bootUp(w, 'boot-4');
     END.otherCrash(w, 'boot-4');
     assert.strictEqual((await bootUp(w, 'boot-5')).step.action, 'restored');
     log = w.state('carplay').log;
-    assert(/boot boot-3 mark "running crash ran up 20"; healthy: failed 0 -> 1, no record 1 -> 0 \(ended in a restart for a crash\)$/.test(log[2]), log[2]);
+    assert(/boot boot-3 mark "running crash ran up 20"; healthy: failed 0 -> 1, no record 0 -> 0 \(ended in a restart for a crash\)$/.test(log[2]), log[2]);
     assert(/^\S+Z boot boot-5 .*: carplay: boot boot-4 mark "running crash ran up 20"; ran: failed 1 -> 2/.test(log[3]), log[3]);
     assert(/carplay: patch turned off after 2 failed starts or crashes$/.test(log[4]), log[4]);
     const st = JSON.parse(fs.readFileSync(w.T.carplay.state, 'utf8'));
@@ -1443,9 +1282,9 @@ test('the newest release reads and writes a state this version left, log and all
     const w = makeWorld();
     w.runs = true;
     w.install('carplay', 'proven');
-    for (const b of ['A', 'B']) { await runFor(w, b, 4 * 60000, END.powerCut); offFor(w, 3 * 3600000); }
+    for (const b of ['A', 'B']) await runFor(w, b, 4 * 60000, END.powerCut);
     const before = JSON.parse(fs.readFileSync(w.T.carplay.state, 'utf8'));
-    assert(before.log.length && before.arm.seen, 'this version left a log and a seen time');
+    assert(before.log.length && before.arm.confirmed, 'this version left a log and a healthy arm');
     const script = 'var r = require(' + JSON.stringify(path.join(d, 'recovery.js')) + ');' +
         'var t = r.targets({ state: ' + JSON.stringify(w.T.carplay.state) + ', sock: ' + JSON.stringify(path.join(w.dir, 'shm', 'patch.sock')) +
         ', carplay: "/nonexistent", aapd: "/nonexistent", aapdConf: "/nonexistent" }).carplay;' +
@@ -1456,7 +1295,7 @@ test('the newest release reads and writes a state this version left, log and all
     const text = cp.execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }), out = JSON.parse(text.slice(text.lastIndexOf('{"saved"')));
     const after = JSON.parse(fs.readFileSync(w.T.carplay.state, 'utf8'));
     assert(out.saved && out.n.fails === 0 && out.n.unknown === 0, newest + ': counted the start: ' + JSON.stringify(out));
-    assert(!('log' in after) && !('seen' in after.prev) && after.fails === 0 && after.unknown === 0, newest + ': its save keeps only what it knows: ' + JSON.stringify(after));
+    assert(!('log' in after) && after.fails === 0 && after.unknown === 0, newest + ': its save keeps only what it knows: ' + JSON.stringify(after));
 });
 
 test('a plan still to make is made again only for the build it was for: after a car software update the service runs as it ships', async () => {
