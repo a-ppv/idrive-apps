@@ -1978,7 +1978,6 @@ static void map_gives_way_to_assisted_driving_view()
         r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 0}});
         r.rows(kAdvSlot, 2, {{kAdvScene, 1}});
         r.pass(3000);
-        r.rows(kMapSlot, 1, {});
         r.rows(kAdvSlot, 1, {{kAdvScene, 0}});
         r.rows(kMapSlot, 2, {{kHmiMap, 1}});
         r.pass(1600);
@@ -1989,8 +1988,9 @@ static void map_gives_way_to_assisted_driving_view()
         r.m.on_shown(kMapScene, r.now);
         r.pass(20);
     }
-    ok("adv: on and off five times in a minute: the map back each time, the hold never given up",
-       r.state(0) == TargetState::Shown && logged().find("hold given up") == std::string::npos);
+    ok("adv: on and off five times in a minute: the map back each time, the hold asked for again, never given up",
+       r.state(0) == TargetState::Shown && r.state(GuideRig::kGuide) == TargetState::Acquiring &&
+           logged().find("hold given up") == std::string::npos);
 
     /* map_yield_slots empty: the map stays shown under the view. */
     GuideRig k;

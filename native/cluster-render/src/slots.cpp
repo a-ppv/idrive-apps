@@ -1701,10 +1701,10 @@ void SlotManager::tick(int64_t now_ms)
             continue;
         }
 
-        /* A stock pop-up in a slot the target gives way to, or (on such a
-         * target: the HUD) stock content parked behind it while it doesn't
-         * contend: out of the display at once and not asked for until it has
-         * gone. */
+        /* Stock content shown in a slot the target gives way to (a pop-up,
+         * the assisted driving view), or (on such a target) stock content
+         * parked behind it while it doesn't contend: out of the display at
+         * once and not asked for until it has gone. */
         if (!spec.yield_slots.empty()) {
             if (t.wanted && popup_blocks(i, now_ms)) {
                 if (s == TargetState::Acquiring || s == TargetState::Parked || s == TargetState::Shown ||
