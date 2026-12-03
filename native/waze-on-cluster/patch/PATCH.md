@@ -75,7 +75,7 @@ build).
 no list of builds decides whether it is patched, and the install arms it
 as it arms any other. Since two edits run at every CarPlay start (below),
 a build that has not run patched on this car starts **on trial**: boot
-recovery turns it off at its first failed start and carplay runs stock,
+recovery turns it off at its third failed start and carplay runs stock,
 and a healthy run records it proven ("Boot recovery", "A first patch on
 trial"). A build counts as pristine when all its sites read stock.
 `SHIPPED` in `carplay_patch.js` keeps, by build-id, the shipped SHA-256
@@ -868,8 +868,9 @@ running carplay says it refused: then the conflict `not applied in memory:
 still holds it reads `Removed after restart`.
 
 **Boot recovery.** A start armed in memory is counted as a patched start
-is ("Boot recovery" below), with the same thresholds: 1 failed start or
-crash for a patch on trial or unproven, 2 for a proven one. A restart
+is ("Boot recovery" below), with the same thresholds: 3 failed starts or
+crashes for a patch on trial or unproven, 5 for a proven one, and, where the
+head unit stays up, 1 or 2 crashes the watcher sees in one start. A restart
 recmgr or crashhandler recorded counts even after a healthy run, since a
 reset that beats the shutdown mark leaves only that record. At the threshold the restore is: remove the env file, then turn the
 record off (`by: "recovery"`). Nothing is written to `/`, and the next
@@ -1766,8 +1767,8 @@ the arm's are read against a set clock when it is set in time.
 
 The cost is accepted: two short boots in a row with no record (two quick
 switch-offs within a minute of the start, a dealer tool's or the IOC's
-resets) count one failure, which removes an unproven patch, or a proven
-one at the second such pair with no healthy boot between.
+resets) count one failure, which removes an unproven patch at the third
+such pair, or a proven one at the fifth, with no healthy boot between.
 
 Then, by the binary about to start:
 
@@ -1778,12 +1779,15 @@ Then, by the binary about to start:
 | our patch, `fails` at the threshold | arms this start, restores the original |
 | this start's arm cannot be saved | restores the original at once |
 
-The threshold is 1 failed start for a patch the record does not call
+The threshold is 3 failed starts for a patch the record does not call
 proven (`proven: false`: a patch on trial, which every build is until it
-ran healthy on this car) and 2 for a proven one or a
+ran healthy on this car) and 5 for a proven one or a
 binary of the backup's build the record does not describe (`unknown`, an
-older release's patch). Only a healthy start
-clears the counter: a proven patch is restored after two failed starts, or
+older release's patch). Most failed starts are read from what the head
+unit left behind, which a normal switch-off can resemble; a loop that
+leaves records reaches the threshold within its first few restarts. Only
+a healthy start clears the counter: a proven patch is restored after five
+failed starts, or
 crashes of the patched service, with no healthy start between them, the
 switch-offs, restarts asked for and starts it never ran in between counting
 nothing either way. A single crash restart of some BMW process within the
@@ -1798,8 +1802,8 @@ is one no start has run there yet, and a car or build whose start path
 needs more than the cars it ran on fails at every CarPlay start ("At
 CarPlay start"). So every build, whatever its version, starts on trial:
 its record in memory says `proven: false, trial: true` (an earlier
-release's patch record said so of its file), restored after one failed
-start, until the watcher sees CarPlay run it healthy in a
+release's patch record said so of its file), restored after three failed
+starts, until the watcher sees CarPlay run it healthy in a
 clean boot: a run active 60 s without a break whose process runs the
 target's own file (not a file a change waiting for the next start
 replaced), in a boot armed for it with no crash of CarPlay in it and no
@@ -1812,14 +1816,14 @@ untouched; with the lock held or a remount failing it tries again a
 minute later, and a stop waits for the write. When `/` stays read-write
 after the write, the log says the patch is recorded proven and `/` stays
 read-write until the next start; nothing is tried again. From then on the
-patch is restored after two failed starts. A plan made while the coding
+patch is restored after five failed starts. A plan made while the coding
 cannot be read is on trial too.
 
 A patch of ours that no record describes (`unknown`: the record is missing
 or another write changed the file) counts as proven at the boot step. The
 next install on a head unit that runs our parts handles it as the table
 in "Install-time activation" says; one it plans is on trial, since nothing shows it ran healthy, so for about the first healthy minute
-after that install it is turned off after one failed start, then the
+after that install it is turned off after three failed starts, then the
 watcher records it proven.
 
 A record saying `proven: true` without
@@ -1843,8 +1847,8 @@ on trial again.
 
 | Loop | unproven restored before the start | proven |
 |---|---|---|
-| the patched service crashes at start, or another process does, with records | 2nd | 3rd |
-| the same, every record lost | 3rd | 5th |
+| the patched service crashes at start, or another process does, with records | 4th | 6th |
+| the same, every record lost | 7th | 11th |
 
 60 s is the healthy window: past the head unit's own start-up, when its
 services come up and connect, and past the start of a CarPlay or Android
@@ -1934,7 +1938,11 @@ the next start. Where recmgr loaded its `carplay` entry this boot (as
 `recmgr-seen.json` notes it in an earlier boot, whatever the clock says:
 after an end recmgr did not allow, the head unit restarts anyway) and the
 head unit stays up, for a patch at `fails` plus this start's crashes at the
-threshold the watcher restores the original, then starts CarPlay with
+threshold, or at this start's first crash of a patch not proven or its
+second of a proven one (a crash it saw, not one read from what a restart
+left; the count is then raised to its threshold, so a restore that fails
+is tried again at the next start), the watcher restores the original, then
+starts CarPlay with
 `systemctl start carplay.service`, 5 s, 15 s and 60 s after a crash, at
 most three times per head-unit start (aapd: after every end, above), only while CarPlay is down, the
 system is not stopping and `patchd` does not hold the remount lock. The run

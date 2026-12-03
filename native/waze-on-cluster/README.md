@@ -94,8 +94,10 @@ on SIGTERM, which restarts the head unit.
 
 **Boot recovery.** If a patch keeps the head unit restarting, the boot step
 stops arming CarPlay's patch in memory (and restores the original aapd)
-before CarPlay (or aapd) starts: after one failed start for a patch not yet
-proven on that car, after two for a proven one. CarPlay comes back without
+before CarPlay (or aapd) starts: after three failed starts for a patch not
+yet proven on that car, after five for a proven one, or, where the head unit
+stays up, at CarPlay's first crash in one start for a patch not yet proven,
+its second for a proven one. CarPlay comes back without
 the map, its Status reads `Removed — head
 unit kept restarting`, and its Patch button applies the patch again
 (PATCH.md "Boot recovery"). A start in which CarPlay ran a healthy minute

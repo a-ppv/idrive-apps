@@ -161,7 +161,7 @@ function rec(bootId, extra) {
 function decide(r) { return new Promise((res) => r._decide(res)); }
 function state() { return JSON.parse(fs.readFileSync(process.env.WOC_RECOVERY_STATE, 'utf8')); }
 
-test('boot recovery arms an enabled patch, counts a crash of an armed start and turns a patch on trial off at 1, writing nothing to the file', async () => {
+test('boot recovery arms an enabled patch, counts a crash of an armed start and turns a patch on trial off at 3, writing nothing to the file', async () => {
     try { fs.unlinkSync(process.env.WOC_RECOVERY_STATE); } catch (e) {}
     const before = fs.statSync(T);
     let r = await decide(rec('boot-1'));
@@ -169,25 +169,27 @@ test('boot recovery arms an enabled patch, counts a crash of an armed start and 
     assert.strictEqual(r.inmem, true);
     assert(inmem.armed('carplay'), 'the next start is armed');
     assert.strictEqual(state().arm.inmem, true);
-    /* the armed start crashed: the watcher's count */
-    const st = state();
-    st.arm.crashes = 1;
-    fs.writeFileSync(process.env.WOC_RECOVERY_STATE, JSON.stringify(st));
-    inmem.disarm('carplay');   /* /run is empty at the next boot */
-    r = await decide(rec('boot-2'));
-    assert.strictEqual(r.action, 'restored');
+    /* each armed start crashed: the watcher's count */
+    for (const boot of ['boot-2', 'boot-3', 'boot-4']) {
+        const st = state();
+        st.arm.crashes = 1;
+        fs.writeFileSync(process.env.WOC_RECOVERY_STATE, JSON.stringify(st));
+        inmem.disarm('carplay');   /* /run is empty at the next boot */
+        r = await decide(rec(boot));
+        assert.strictEqual(r.action, boot === 'boot-4' ? 'restored' : 'armed', boot);
+    }
     assert(!fs.existsSync(P.env), 'not armed');
     const rc = inmem.readRecord('carplay');
     assert.strictEqual(rc.enabled, false);
     assert.strictEqual(rc.by, 'recovery');
     assert.strictEqual(fs.statSync(T).mtime.getTime(), before.mtime.getTime(), 'carplay untouched');
-    r = await decide(rec('boot-3'));
+    r = await decide(rec('boot-5'));
     assert.strictEqual(r.action, 'idle');
     assert(!fs.existsSync(P.env), 'the next boot runs stock too');
     await plan();
 }, true);
 
-test('a proven patch is turned off at 2; a healthy start between clears the count', async () => {
+test('a proven patch is turned off at 5; a healthy start between clears the count', async () => {
     try { fs.unlinkSync(process.env.WOC_RECOVERY_STATE); } catch (e) {}
     inmem.update('carplay', { proven: true, trial: false });
     assert.strictEqual(inmem.kind('carplay'), 'proven');
@@ -202,12 +204,12 @@ test('a proven patch is turned off at 2; a healthy start between clears the coun
     const st = state(); st.arm.confirmed = true; st.arm.ran = true; st.arm.clean = true; fs.writeFileSync(process.env.WOC_RECOVERY_STATE, JSON.stringify(st));
     r = await decide(rec('p-3'));
     assert.strictEqual(r.fails, 0, 'a healthy start clears it');
-    crashed();
-    r = await decide(rec('p-4'));
-    crashed();
-    r = await decide(rec('p-5'));
-    assert.strictEqual(r.action, 'restored');
-    assert.strictEqual(inmem.readRecord('carplay').fails, 2);
+    for (const boot of ['p-4', 'p-5', 'p-6', 'p-7', 'p-8']) {
+        crashed();
+        r = await decide(rec(boot));
+        assert.strictEqual(r.action, boot === 'p-8' ? 'restored' : 'armed', boot);
+    }
+    assert.strictEqual(inmem.readRecord('carplay').fails, 5);
     await plan();
 }, true);
 

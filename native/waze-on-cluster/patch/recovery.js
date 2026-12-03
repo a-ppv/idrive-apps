@@ -46,9 +46,10 @@
  * recorded. A healthy boot clears the count unless a crash ended it, an
  * orderly one (a switch-off, a restart asked for) or one the service never
  * ran in keeps it, and two boots in a row that ended before a healthy run
- * with no record at all count one. A proven patch is restored at 2 failed
- * boots or crashes with no healthy boot between, an unproven one at 1
- * (THRESHOLD).
+ * with no record at all count one. A proven patch is restored at 5 failed
+ * boots or crashes with no healthy boot between, an unproven one at 3
+ * (THRESHOLD); the watcher restores at fewer crashes it sees in one boot
+ * (CRASH_THRESHOLD).
  *
  * shutdown_mark.sh (a var-opt-ro.service drop-in) records at each NSM
  * shutdown, before /var/opt goes read-only, whether each service was
@@ -274,10 +275,17 @@ function keepRestartRecords(t, dir, id, opts) {
 
 /* Failed boots or crashes before a restore: a patch the record does not
  * call proven (a patch on trial, which every build is until it ran healthy
- * on this car) is restored at its first, a proven
- * one at its second; a binary of the backup's build the record does not
- * describe counts as proven. */
-var THRESHOLD = { proven: 2, unknown: 2, unproven: 1 };
+ * on this car) is restored at its third, a proven one at its fifth; a
+ * binary of the backup's build the record does not describe counts as
+ * proven. Most failed boots are read from what the head unit left behind,
+ * which a normal switch-off can look like; a loop gets there within
+ * minutes. */
+var THRESHOLD = { proven: 5, unknown: 5, unproven: 3 };
+/* Crashes of the patched service the watcher saw in one start of a head
+ * unit that stays up (recmgr loaded the service's entry): restored at the
+ * first for a patch not proven, the second for a proven one, whatever the
+ * count from earlier starts. */
+var CRASH_THRESHOLD = { proven: 2, unknown: 2, unproven: 1 };
 /* A start is healthy once the service has run this long without a break:
  * past the head unit's own start-up (its services up and connected) and a
  * phone's CarPlay or Android Auto session, which an attached phone opens
@@ -1412,9 +1420,13 @@ Recovery.prototype._onCrash = function (info, cb) {
     if (kind === 'none' || kind === 'original') { this._clear(); next(); return; }
     if (!this._armed(st)) { st.arm = newArm(this.bootId, kind, false, this._wall()); st.arm.crashes = this._crashes; saved = this._save(st); }
     if (goingDown()) return;
-    var total = st.fails + Math.max(st.arm.crashes, this._crashes), limit = Math.min(THRESHOLD[kind], t.crashThreshold || Infinity);
+    var now = Math.max(st.arm.crashes, this._crashes), total = st.fails + now, limit = Math.min(THRESHOLD[kind], t.crashThreshold || Infinity);
     this._log(t.name + ' crashes while patched: ' + total);
-    if (saved && total < limit) { next({ fails: total }); return; }
+    if (saved && total < limit && now < CRASH_THRESHOLD[kind]) { next({ fails: total }); return; }
+    /* Restored for this start's crashes before the count's threshold: the
+     * count is raised to it, so a restore that fails is tried again by the
+     * next boot step. */
+    if (saved && total < limit) { st.fails = limit - now; saved = this._save(st); }
     this._restoreWith(total, saved, function (r) { next({ fails: total, restore: r.action }); }, undefined, t.crashThreshold ? 'crash' : 'boot');
 };
 
@@ -1505,7 +1517,7 @@ Recovery.prototype.onShutdown = function (cb) {
 };
 
 module.exports = {
-    Recovery: Recovery, tally: tally, parseShow: parseShow, probeTargets: probeTargets, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD,
+    Recovery: Recovery, tally: tally, parseShow: parseShow, probeTargets: probeTargets, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD, CRASH_THRESHOLD: CRASH_THRESHOLD,
     RESTORE_BOUND_MS: RESTORE_BOUND_MS, BOOT_BOUND_MS: BOOT_BOUND_MS, BOOT_EXIT_MS: BOOT_EXIT_MS, CLOCK_WAIT_MS: CLOCK_WAIT_MS, CLOCK_FLOOR_MS: CLOCK_FLOOR_MS,
     restoreTarget: restoreTarget, repairModes: repairModes,
     PROVE_RETRY_MS: PROVE_RETRY_MS,
