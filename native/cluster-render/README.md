@@ -108,8 +108,8 @@ HUD's car is as before. When it moves:
   status 1: ...`) show what the KOMBI reports.
 
 What is set in the local conf is taken as it is, with no move: a
-`hud_size` or `hud_yield_slots` of other values than 800x480 and 0x322
-keep `hud` on 0x323 as before `auto`, `hud_slot = 0x373`, `hud_size =
+`hud_size` or `hud_yield_slots` of other values than 800x480 and
+0x321,0x322 keep `hud` on 0x323 as before `auto`, `hud_slot = 0x373`, `hud_size =
 480x240` and
 `hud_yield_slots = 0x371,0x372` force the F Series HUD, and `hud_slot =
 0x323` the standard one. `hud` takes no other slot. `hud_slot = auto` need
@@ -165,10 +165,13 @@ Every client's layers on a target are drawn in that target's scene.
   heartbeats. If the stock map still shows first, `map` takes over from it
   at once, then on its usual steps.
 - **The HUD** and **giving way.** `hud` gives way while the stock HMI shows its lists on the
-  HUD (the media source list, playlists, recent calls), and comes back
-  `hud_yield_ms` (1500) after they go; never for route guidance. A layer
-  with `yield` 0 keeps it shown over them. `hud_yield_slots = 0x321,0x322`
-  also gives way to calls and other pop-ups. `map` gives way the same way
+  HUD (0x322: the media source list, playlists, recent calls) or its
+  pop-ups (0x321: calls, apps' pop-ups such as Traffic Camera Information,
+  the xOffroad and M Drift widgets), and comes back `hud_yield_ms` (1500)
+  after they go; never for route guidance. A layer with `yield` 0 keeps it
+  shown over them. On the standard HUD, `hud_yield_slots = 0x322` gives way
+  to the lists alone (it keeps `hud` on 0x323, "The HUD").
+  `map` gives way the same way
   while the cluster shows BMW's assisted driving view (slot 0x111), as the
   stock map does, and comes back `map_yield_ms` (1500) after it goes;
   `map_yield_slots =` (empty) in the local conf keeps it shown under the

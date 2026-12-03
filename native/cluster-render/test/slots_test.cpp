@@ -81,9 +81,11 @@
  * yield_ms after it goes and taken over from the stock map; the view on
  * and off five times in a minute never giving the hold up; shown under it
  * with no yield slots or a layer with yield false.
- * Giving way: the HUD to a list in 0x322 as shipped, asked for again
- * yield_ms after it goes, a call's pop-up in 0x321 left alone; to one in
- * 0x321 when hud_yield_slots names it; never to route guidance (BMW's, in its own
+ * Giving way: the HUD as shipped to an app's pop-up in 0x321 (Traffic
+ * Camera Information) and a list in 0x322, not asked for while they show,
+ * asked for again yield_ms after they go, never for a row listed unmapped
+ * or free; a pop-up in 0x321 left alone with hud_yield_slots = 0x322;
+ * never to route guidance (BMW's, in its own
  * slot or a yield slot, and the turn box); to nothing while a layer has
  * yield false, and asked for again at once when one sets it while waiting.
  * Kept through a lock, with a port that keeps fetched scenes: a shown or
@@ -4714,7 +4716,7 @@ struct AutoRig {
         TargetSpec hud;
         hud.name = "hud"; hud.slot = kHudSlot; hud.scene_id = kPanelScene; hud.width = 800; hud.height = 480;
         hud.linger_ms = 3000;
-        hud.yield_slots = {0x322};
+        hud.yield_slots = {0x321, 0x322};
         if (alt) {
             hud.alt_slot = 0x373; hud.alt_width = 480; hud.alt_height = 240;
             hud.alt_yield_slots = {0x371, 0x372};
@@ -4761,7 +4763,7 @@ static void hud_auto()
         if ((e.first >= 0x350 && e.first <= 0x352) || (e.first >= 0x371 && e.first <= 0x373))
             e.second = 1;
     }
-    const std::vector<uint64_t> standard_yield = {0x322}, f_yield = {0x371, 0x372};
+    const std::vector<uint64_t> standard_yield = {0x321, 0x322}, f_yield = {0x371, 0x372};
 
     std::string with, without;
     for (bool alt : {true, false}) {
@@ -4775,7 +4777,7 @@ static void hud_auto()
         r.run(20000);
         (alt ? with : without) = joined();
         if (alt)
-            ok("standard car: the HUD stays on 0x323 at 800x480 giving way to 0x322, never moved, no alternate left",
+            ok("standard car: the HUD stays on 0x323 at 800x480 giving way to 0x321,0x322, never moved, no alternate left",
                r.hud().slot == 0x323 && r.hud().width == 800 && r.hud().height == 480 &&
                    r.hud().yield_slots == standard_yield && r.moves == 0 && !r.hud().alt_slot && !r.hud().alt_from);
         if (alt) {
@@ -5035,17 +5037,18 @@ int main()
         ok("popup: asked for again once yield_ms has passed", joined().find("request hud") != std::string::npos);
     }
     {
-        /* The HUD's yield slots as shipped (0x322, the lists): it gives way to a list in 0x322 and comes back
-         * yield_ms after, and a call's pop-up in 0x321 leaves it shown; never to route guidance, BMW's
-         * (0x01000210, in its own slot or one it gives way to) or the turn box (0x01000310); and not at all while a
-         * layer has yield false */
+        /* The HUD's yield slots as shipped (0x321, the pop-ups, and 0x322, the lists): it gives
+         * way to an app's pop-up in 0x321 and a list in 0x322, is not asked for while they show, and comes back
+         * yield_ms after they go; a row in 0x321 listed unmapped, or the slot free, leaves it shown; never to route
+         * guidance, BMW's (0x01000210, in its own slot or one it gives way to) or the turn box (0x01000310); and
+         * not at all while a layer has yield false */
         TargetSpec hud5;
         FakePort port5;
         FakeScenes scenes5;
         SlotManager m5{&port5, &scenes5};
         hud5.name = "hud"; hud5.slot = kHudSlot; hud5.scene_id = kPanelScene; hud5.width = 800; hud5.height = 480;
         hud5.linger_ms = 3000;
-        hud5.yield_slots = {0x322};
+        hud5.yield_slots = {0x321, 0x322};
         hud5.yield_ms = 1500;
         m5.add(hud5);
         int64_t now = 400000;
@@ -5067,11 +5070,26 @@ int main()
         calls.clear();
         ok("yield: the HUD map asked for and shown", shown_again());
         calls.clear();
-        row(0x321, 2, 0x01000600, 1);          /* an active call's pop-up */
+        row(0x321, 1, 0x01000600, 0);          /* the pop-up's content listed, unmapped */
         run(3000);
-        ok("yield: a call's pop-up in 0x321 (not shipped) leaves the HUD map shown",
+        row(0x321, 1, 0, 0);                   /* the slot free */
+        run(3000);
+        ok("yield: a row in 0x321 listed unmapped, or the slot free, leaves the HUD map shown",
            m5.status(0).state == TargetState::Shown && joined().find("release hud") == std::string::npos);
-        row(0x321, 1, 0x01000600, 0);
+        row(0x321, 2, 0x01000600, 1);          /* Traffic Camera Information's pop-up */
+        run(50);
+        ok("yield: an app's pop-up in 0x321 releases the HUD map",
+           m5.status(0).state == TargetState::Waiting && joined().find("release hud") != std::string::npos);
+        row(kHudSlot, 1, 0, 0);
+        calls.clear();
+        run(10000);
+        ok("yield: not asked for while the pop-up shows", joined().find("request hud") == std::string::npos);
+        row(0x321, 1, 0x01000600, 0);          /* the pop-up closes */
+        run(1400);
+        ok("yield: still waiting within yield_ms after the pop-up", joined().find("request hud") == std::string::npos);
+        ok("yield: asked for again once yield_ms has passed after the pop-up",
+           shown_again() && joined().find("request hud") != std::string::npos);
+        calls.clear();
         row(0x322, 2, 0x01000251, 1);          /* the media source list */
         run(50);
         ok("yield: a list in 0x322 releases the HUD map",
@@ -5114,14 +5132,15 @@ int main()
            joined().find("request hud") != std::string::npos);
     }
     {
-        /* hud_yield_slots = 0x321,0x322 in the conf: a call's pop-up in 0x321 is given way to too */
+        /* hud_yield_slots = 0x322 in the local conf: a call's pop-up in 0x321 leaves the HUD map shown, a list in
+         * 0x322 releases it */
         TargetSpec hud6;
         FakePort port6;
         FakeScenes scenes6;
         SlotManager m6{&port6, &scenes6};
         hud6.name = "hud"; hud6.slot = kHudSlot; hud6.scene_id = kPanelScene; hud6.width = 800; hud6.height = 480;
         hud6.linger_ms = 3000;
-        hud6.yield_slots = {0x321, 0x322};
+        hud6.yield_slots = {0x322};
         hud6.yield_ms = 1500;
         m6.add(hud6);
         int64_t now = 500000;
@@ -5137,14 +5156,19 @@ int main()
         run(20);
         calls.clear();
         row(0x321, 2, 0x01000600, 1);          /* an incoming call's pop-up */
+        run(3000);
+        ok("0x322 alone: a call's pop-up in 0x321 leaves the HUD map shown",
+           m6.status(0).state == TargetState::Shown && joined().find("release hud") == std::string::npos);
+        row(0x321, 1, 0x01000600, 0);
+        row(0x322, 2, 0x01000251, 1);          /* the media source list */
         run(50);
-        ok("0x321 configured: a call's pop-up releases the HUD map",
+        ok("0x322 alone: a list releases the HUD map",
            m6.status(0).state == TargetState::Waiting && joined().find("release hud") != std::string::npos);
         row(kHudSlot, 1, 0, 0);
-        row(0x321, 1, 0x01000600, 0);
+        row(0x322, 1, 0x01000251, 0);
         calls.clear();
         run(1600);
-        ok("0x321 configured: asked for again once yield_ms has passed", joined().find("request hud") != std::string::npos);
+        ok("0x322 alone: asked for again once yield_ms has passed", joined().find("request hud") != std::string::npos);
     }
     {
         /* Lost while the table names our id, the media pop-up showing before

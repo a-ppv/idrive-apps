@@ -75,7 +75,7 @@ build).
 no list of builds decides whether it is patched, and the install arms it
 as it arms any other. Since two edits run at every CarPlay start (below),
 a build that has not run patched on this car starts **on trial**: boot
-recovery turns it off at its first failed start and carplay runs stock,
+recovery turns it off at its third failed start and carplay runs stock,
 and a healthy run records it proven ("Boot recovery", "A first patch on
 trial"). A build counts as pristine when all its sites read stock.
 `SHIPPED` in `carplay_patch.js` keeps, by build-id, the shipped SHA-256
@@ -868,13 +868,11 @@ running carplay says it refused: then the conflict `not applied in memory:
 still holds it reads `Removed after restart`.
 
 **Boot recovery.** A start armed in memory is counted as a patched start
-is ("Boot recovery" below), with the same thresholds: 1 failed start or
-crash for a patch on trial or unproven, 2 for a proven one. One rule is
-stricter: a restart recmgr or crashhandler recorded counts even after a
-healthy run, since a reset that beats the shutdown mark leaves only that
-record, and a healthy run that ended with no record at all counts as a
-start with no record, unless the head unit was then off 3 minutes or more
-("Boot recovery", the time off). At the threshold the restore is: remove the env file, then turn the
+is ("Boot recovery" below), with the same thresholds: 3 failed starts or
+crashes for a patch on trial or unproven, 5 for a proven one, and, where the
+head unit stays up, 1 or 2 crashes the watcher sees in one start. A restart
+recmgr or crashhandler recorded counts even after a healthy run, since a
+reset that beats the shutdown mark leaves only that record. At the threshold the restore is: remove the env file, then turn the
 record off (`by: "recovery"`). Nothing is written to `/`, and the next
 start, in this boot or the next, runs carplay as it ships. A patch on
 trial becomes proven after a healthy run in which the running carplay's
@@ -1485,7 +1483,9 @@ recmgr and crash-handler lists do not name it. So its end matters only to
 recmgr, which restarts the head unit for a service it does not list, and,
 for a core dump, to the crash handler. `patchd` never restarts aapd: an
 aapd started while the head unit runs gets no touch or iDrive controller
-input until the next head-unit start. So Patch, Remove patch, Zoom and the
+input until the next head-unit start, unless its input relays are freed
+first ("Input after a restart"), which the watcher does but which no car
+with a phone attached has confirmed. So Patch, Remove patch, Zoom and the
 turn card each wait for the next head-unit start (the app's **Restart head
 unit**), `/dev/shm/waze-on-cluster/aa-pending`
 marking it with what aapd runs until then (`run`: its density and turn
@@ -1538,6 +1538,40 @@ non-zero and the tool stays with its boot recovery and whitelists.
 15 s for it, then gives up and writes nothing. It is busy from the moment
 it accepts a change (Zoom and the turn card included), so no second change
 and no head-unit restart starts meanwhile.
+
+### Input after a restart
+
+Touch and the iDrive controller reach aapd through the HMI's
+`de.bmw.infotainment.hmi.inputrelay.InputRelayManager:v1_1`
+(`InputRelayManagerInst1`, SOME/IP service 0xfcae, instance 0x0080).
+aapd asks it for two relays with fixed UUIDs, `createInputRelay`
+(method 0x0001): `bfc59d48-ef3d-4a2f-bb02-6c84fd2bca29` (touch and the
+controller) and `23c567a0-3d4d-4751-9823-2062a8f211db` (the steering
+wheel's push-to-talk). The HMI keeps a relay for as long as it runs and
+answers a second create of the same UUID with `ALREADY_EXISTS` (3).
+aapd 22.39.3 takes only `OK` (0), logs `Failed to create Input Relay(...)
+with error: 3` and never subscribes to input; it does not destroy its
+relays when it ends (a crash, SIGKILL or SIGTERM). So an aapd started
+again while the HMI runs has no touch or controller input.
+
+Before each start that follows an end of aapd (below, "Boot recovery"),
+and only while `aapd.service` is inactive or failed, the watcher runs
+`woc-aa-relays` (`src/aa_relays.cpp`) as the service's `User=` and
+`Group=` (`systemctl show`, resolved in `/etc/passwd` and `/etc/group`:
+`cia_13006`), whose vsomeip security policy allows requests to 0xfcae.
+It calls `destroyInputRelay` (method 0x0002) for both UUIDs through the
+unit's vsomeipd and `/etc/vsomeip`, as aapd does, and exits 0 when each
+answer is `OK` (destroyed) or `NOT_FOUND` (4, no relay); without the
+service within 3 s, a reply within 2 s or another answer it exits
+non-zero. The UUID goes as a CommonAPI string (a big-endian byte length
+counting the UTF-8 BOM and the NUL, the BOM, the UUID, a NUL); the answer
+is an `InputRelayError`, a big-endian UInt32. The watcher gives it 10 s,
+logs what it said (`aapd's input relays: ...`) and starts aapd whatever
+came of it, once per scheduled start. It links the unit's
+`libvsomeip3.so.3` through the stub of the shared renderer's
+`dcsm/abi/libvsomeip3.so.3.symbols` and its vsomeip 3.1.37.1 headers
+(`../cluster-render/dcsm/DCSM.md`, "Build and ABI"). The boot steps do
+not run it.
 
 ## Boot recovery
 
@@ -1612,7 +1646,8 @@ and a failing patch is not tried again:
 - **aapd is started again after every end** the watcher sees where recmgr
   loaded its entry this boot (as for CarPlay, below): a crash, a SIGKILL
   `patchd` did not send, and a clean exit of a run that started
-  (`ExecMainStartTimestampMonotonic` above 0), 2 s, 5 s, 15 s and 30 s
+  (`ExecMainStartTimestampMonotonic` above 0), each start after freeing
+  its input relays at the HMI ("Input after a restart"), 2 s, 5 s, 15 s and 30 s
   after the first four ends in a row, then 60 s after each one, with no
   limit. A run active 60 s makes the next start 2 s again. A start that
   fails is tried again the same way.
@@ -1659,13 +1694,11 @@ and a failing patch is not tried again:
   - `unknown`: patched starts in a row since then that ended with no
     record;
   - `arm`: this start's record, `{boot, at, patch, crashes, ran, confirmed,
-    seen, lastAt, crashKey, clean}`, written before a patched CarPlay
-    starts; `at` is when (ms since the epoch), `patch` is `proven`,
-    `unproven` or `unknown`, `ran` that the watcher saw CarPlay running,
-    `confirmed` that a run of the patch ran the healthy window without a
-    break, `seen` when the watcher last saw such a run healthy, `lastAt`
-    the later of the `seen` and `at` of the start before, `crashKey` recmgr's newest crash key at
-    the arm;
+    crashKey, clean}`, written before a patched CarPlay starts; `at` is
+    when (ms since the epoch), `patch` is `proven`, `unproven` or
+    `unknown`, `ran` that the watcher saw CarPlay running, `confirmed`
+    that a run of the patch ran the healthy window without a break,
+    `crashKey` recmgr's newest crash key at the arm;
   - `prev`: the last start counted;
   - `starts`: the CarPlay starts made this boot;
   - `ended`: the last CarPlay run whose end was handled;
@@ -1692,7 +1725,10 @@ and a failing patch is not tried again:
   `systemctl` does not answer for within 3 s, and always exits 0, so it
   never holds up the remount. `var-opt-ro.service` syncs `/var/opt` next.
 - `/var/opt/waze-on-cluster/restart-requested`: the boot `patchd`'s
-  `reboot` was asked in, written before the reboot runs.
+  `reboot` was asked in, written before the reboot runs. The Store's
+  updater writes the same for its restarts to
+  `/var/opt/mgu-deploy/restart-requested` (mgu-store deploy/README.md,
+  "Safe mode"); boot recovery reads both.
 
 **The boot step** (`recovery.js boot`, `waze-on-cluster-boot.service`, a
 oneshot wanted by `multi-user.target`, `Before=carplay.service`, which
@@ -1701,9 +1737,9 @@ previous start's shutdown record, `restart-requested`, the other service's
 state, whether our backup exists, the patch record, a `stat` of the
 binary and, with no shutdown record, a `stat` of the two restart records
 and the boot's start time, and recmgr's newest crash key: when it arms a
-start, and when it counts one that ended with no record and a long enough
-time off (below). It reads nothing else, and the binary only to restore
-it.
+start, and when it counts a start whose CarPlay ran healthy and that ended
+with no record (below). It reads nothing else, and the binary only to
+restore it.
 
 A start counts as failed only on evidence of a crash. The evidence is the
 restart record recmgr or crashhandler writes when it asks for a head-unit
@@ -1722,12 +1758,11 @@ The previous start, when it was armed, counts in this order:
 | How it ended | `fails` | `unknown` |
 |---|---|---|
 | CarPlay crashed in it (seen by the watcher, or the shutdown record says `failed`) | + its crashes (at least 1) | 0 |
-| otherwise, CarPlay ran healthy (60 s without a break) and, patched in memory, the start ended in order (a switch-off, an NSM restart or a restart the user asked for, as below) | 0 | 0 |
+| otherwise, CarPlay ran healthy (60 s without a break) and, patched in memory, the start ended with no restart record and, with no shutdown record either, no crash in recmgr's table since the arm (below) | 0 | 0 |
 | CarPlay never ran in it (the shutdown record says `stopped` without ` ran`, the watcher never saw it running) | kept | kept |
 | Android Auto, patched in it, crashed in it | kept (counted for Android Auto) | 0 |
 | a restart recmgr or crashhandler recorded (` crash`, or its record with no mark) | + 1 | 0 |
-| a switch-off or an NSM restart after the healthy window (a shutdown record without ` crash` from a boot whose system uptime, `up`, is 60 s or more), or a restart the user asked for (`restart-requested` names it, or the watcher stopped while `shutdown.target` was queued) | kept | 0 |
-| no record, CarPlay patched in memory seen healthy in it, and the head unit off 3 minutes or more after it was last seen (below) | 0 | 0 |
+| a switch-off or an NSM restart after the healthy window (a shutdown record without ` crash` from a boot whose system uptime, `up`, is 60 s or more), or a restart the user asked for (either `restart-requested` names it, or the watcher stopped while `shutdown.target` was queued) | kept | 0 |
 | no record: a power cut, a 12 V disconnect, a dealer tool, a restart whose records were lost, or a shutdown record without ` crash` from a boot shorter than the healthy window | kept, or + 1 when it is the second such start in a row | + 1, or 0 when it counted |
 
 A start with no record is unknown, not failed: one never removes a patch.
@@ -1737,48 +1772,40 @@ disk, or a record the shutdown record missed) is still caught: one start
 later than a loop with records for a patch on trial or unproven, two
 starts later for a proven one.
 
-**The time off.** A loop's next start begins within seconds of its reset;
-a parked car stays off far longer. So while a run of the patch in memory
-is healthy, the watcher writes when it last saw it (`seen`, by the wall
-clock) at the healthy minute and every minute after, and at the next
-start the boot step takes the time from `seen` to this boot's start
-(`/proc/stat`'s `btime`). At its start the boot step snapshots the
-modification times of any restart records on disk (in case `recmgr` or
-`crashhandler` deletes them while it runs). On a cold start the wall
-clock begins at the firmware's build time (before 2025) and
-`timemanager.service`, which starts in parallel with the boot step, sets
-it a few seconds into the boot; when the step has a patch to arm and the
-clock reads before 2025, it polls the wall clock up to 10 s before
-counting and arming, then re-reads `/proc/stat`'s `btime` (which moves
-with the clock). A start that ended with no record (no shutdown
-record and no restart record) and was followed by 3 minutes or more off
-ends in order. A loop's time off is at most the minute between two
-`seen` plus its restart, so a loop that resets the head unit at any point
-in a run and leaves no record counts one failure every two starts. The
-time off is not used, and the start counts as one with no record, when:
+**A healthy run with no record.** Many head units leave no shutdown
+record when the car is switched off, and their clock at the next start can
+be the build time of their software or the time kept from their last
+shutdown, so neither the record nor the time off tells a switch-off from
+a reset. A start whose patched CarPlay ran the healthy window therefore
+clears the count unless it ended in a crash restart. A restart record
+placed in that boot counts as one (the table above). With no shutdown
+record, two other signs make it a start with no record: a restart record
+written after the arm that the clock cannot place in that boot (ahead of
+the clock or of this boot's start: a clock not yet set, or set to the time
+kept from the last shutdown), or a crash in recmgr's crash table
+(`recmgr_stats.db`, read with the firmware's `sqlite3` at the arm, and at
+the count only for such a start) newer than its newest at the arm. Its
+rows carry no time, so a crash early in the next boot, before the boot
+step, counts too. A table that cannot be read at either time tells nothing. A loop resets the head unit
+before its patched service has run the healthy window, or leaves a
+record; a reset after a healthy minute that leaves no trace at all is not
+counted, and the head unit's HMI, with the Remove patch button, is usable
+in every such start.
 
-- recmgr's crash table (`recmgr_stats.db`, read with the firmware's
-  `sqlite3` at the arm, and at the count only for such a start) has a
-  crash newer than its newest at the arm, or cannot be read at either
-  time. Its rows carry no time, so a crash early in the next boot, before
-  the boot step, counts too;
-- there is no `seen` (no run of the patch was seen healthy), or this
-  boot's start or the clock now cannot be read, or this boot's start is
-  before `seen` or after now;
-- the clock read before 2025 at the arm or at `seen`: the head unit starts
-  at its software's build time until its time is set;
-- the arm was written less than 2 minutes after the start before was
-  last seen or armed (`lastAt`): the head unit can start on the time it
-  kept from its last shutdown before it gets the real time, about when
-  the start before was last seen, and a boot that ran on that time
-  throughout would read its own run and the time since that shutdown as
-  time off. A clock wrong at the next start reads earlier than the real
-  time, which only shortens the time off.
+At its start the boot step snapshots the modification times of any
+restart records on disk (in case `recmgr` or `crashhandler` deletes them
+while it runs). On a cold start the wall clock begins at the firmware's
+build time (before 2025) and `timemanager.service`, which starts in
+parallel with the boot step, sets it a few seconds into the boot; when the
+step has a patch to arm and the clock reads before 2025, it polls the wall
+clock up to 10 s before counting and arming, then re-reads `/proc/stat`'s
+`btime` (which moves with the clock), so the restart records' times and
+the arm's are read against a set clock when it is set in time.
 
-The cost is accepted: two short boots in a
-row with no record (two quick switch-offs, a dealer tool's or the IOC's
-resets) count one failure, which removes an unproven patch, or a proven
-one at the second such pair with no healthy boot between.
+The cost is accepted: two short boots in a row with no record (two quick
+switch-offs within a minute of the start, a dealer tool's or the IOC's
+resets) count one failure, which removes an unproven patch at the third
+such pair, or a proven one at the fifth, with no healthy boot between.
 
 Then, by the binary about to start:
 
@@ -1789,12 +1816,15 @@ Then, by the binary about to start:
 | our patch, `fails` at the threshold | arms this start, restores the original |
 | this start's arm cannot be saved | restores the original at once |
 
-The threshold is 1 failed start for a patch the record does not call
+The threshold is 3 failed starts for a patch the record does not call
 proven (`proven: false`: a patch on trial, which every build is until it
-ran healthy on this car) and 2 for a proven one or a
+ran healthy on this car) and 5 for a proven one or a
 binary of the backup's build the record does not describe (`unknown`, an
-older release's patch). Only a healthy start
-clears the counter: a proven patch is restored after two failed starts, or
+older release's patch). Most failed starts are read from what the head
+unit left behind, which a normal switch-off can resemble; a loop that
+leaves records reaches the threshold within its first few restarts. Only
+a healthy start clears the counter: a proven patch is restored after five
+failed starts, or
 crashes of the patched service, with no healthy start between them, the
 switch-offs, restarts asked for and starts it never ran in between counting
 nothing either way. A single crash restart of some BMW process within the
@@ -1809,8 +1839,8 @@ is one no start has run there yet, and a car or build whose start path
 needs more than the cars it ran on fails at every CarPlay start ("At
 CarPlay start"). So every build, whatever its version, starts on trial:
 its record in memory says `proven: false, trial: true` (an earlier
-release's patch record said so of its file), restored after one failed
-start, until the watcher sees CarPlay run it healthy in a
+release's patch record said so of its file), restored after three failed
+starts, until the watcher sees CarPlay run it healthy in a
 clean boot: a run active 60 s without a break whose process runs the
 target's own file (not a file a change waiting for the next start
 replaced), in a boot armed for it with no crash of CarPlay in it and no
@@ -1823,14 +1853,14 @@ untouched; with the lock held or a remount failing it tries again a
 minute later, and a stop waits for the write. When `/` stays read-write
 after the write, the log says the patch is recorded proven and `/` stays
 read-write until the next start; nothing is tried again. From then on the
-patch is restored after two failed starts. A plan made while the coding
+patch is restored after five failed starts. A plan made while the coding
 cannot be read is on trial too.
 
 A patch of ours that no record describes (`unknown`: the record is missing
 or another write changed the file) counts as proven at the boot step. The
 next install on a head unit that runs our parts handles it as the table
 in "Install-time activation" says; one it plans is on trial, since nothing shows it ran healthy, so for about the first healthy minute
-after that install it is turned off after one failed start, then the
+after that install it is turned off after three failed starts, then the
 watcher records it proven.
 
 A record saying `proven: true` without
@@ -1854,8 +1884,8 @@ on trial again.
 
 | Loop | unproven restored before the start | proven |
 |---|---|---|
-| the patched service crashes at start, or another process does, with records | 2nd | 3rd |
-| the same, every record lost | 3rd | 5th |
+| the patched service crashes at start, or another process does, with records | 4th | 6th |
+| the same, every record lost | 7th | 11th |
 
 60 s is the healthy window: past the head unit's own start-up, when its
 services come up and connect, and past the start of a CarPlay or Android
@@ -1945,7 +1975,11 @@ the next start. Where recmgr loaded its `carplay` entry this boot (as
 `recmgr-seen.json` notes it in an earlier boot, whatever the clock says:
 after an end recmgr did not allow, the head unit restarts anyway) and the
 head unit stays up, for a patch at `fails` plus this start's crashes at the
-threshold the watcher restores the original, then starts CarPlay with
+threshold, or at this start's first crash of a patch not proven or its
+second of a proven one (a crash it saw, not one read from what a restart
+left; the count is then raised to its threshold, so a restore that fails
+is tried again at the next start), the watcher restores the original, then
+starts CarPlay with
 `systemctl start carplay.service`, 5 s, 15 s and 60 s after a crash, at
 most three times per head-unit start (aapd: after every end, above), only while CarPlay is down, the
 system is not stopping and `patchd` does not hold the remount lock. The run

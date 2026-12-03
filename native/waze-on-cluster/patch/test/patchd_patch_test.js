@@ -497,7 +497,7 @@ async function main() {
 
     /* CarPlay's Patch button on KI_KOMBI_VARIANT 7 or a coding that cannot
      * be read: no conflict, patched in memory, on trial (boot recovery turns
-     * it off after one failed start until a healthy run). Any other coding:
+     * it off after three failed starts until a healthy run). Any other coding:
      * the conflict, the button plans nothing; a car recoded under a patch
      * reports the conflict while carplay still runs it. */
     setRecmgr(['HBAdasMgu'], true);

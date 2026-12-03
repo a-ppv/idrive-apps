@@ -1422,6 +1422,7 @@ function fakeRec(opts) {
         disarm: function (f, cb, why) { ev.push('disarm ' + why); cb(null, 'restored'); },
         probe: function (cb) { cb(rec.info); }, systemState: function (cb) { cb('running'); },
         start: function (cb) { ev.push('start'); cb(null); },
+        freeRelays: function (cb) { ev.push('relays'); cb(null, 'freed'); },
         alive: function () { return false; },
         recmgrLoaded: function (n) { ev.push('recmgr ' + n); return opts.recmgr !== false; },
         lock: { tryAcquire: function () { return true; }, release: function () {} }, now: function () { return now; }, log: function () {},
