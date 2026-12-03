@@ -76,6 +76,11 @@
  * through display drops right after its mapping; never
  * for failed fetches, an unknown client, a removed fetch, a busy slot or a
  * removal; the HMI's speech dialog in 0x203, on the HUD's id, given way to.
+ * Giving way: the map to BMW's assisted driving view in 0x111 (the hold
+ * released with it), not asked for while it shows, asked for again
+ * yield_ms after it goes and taken over from the stock map; the view on
+ * and off five times in a minute never giving the hold up; shown under it
+ * with no yield slots or a layer with yield false.
  * Giving way: the HUD to a list in 0x322 as shipped, asked for again
  * yield_ms after it goes, a call's pop-up in 0x321 left alone; to one in
  * 0x321 when hud_yield_slots names it; never to route guidance (BMW's, in its own
@@ -243,12 +248,13 @@ struct Rig {
     FakeScenes scenes;
     SlotManager m{&port, &scenes};
     int64_t now = 100000;
-    Rig()
+    explicit Rig(std::vector<uint64_t> map_yield_slots = {})
     {
         TargetSpec map;
         map.name = "map"; map.slot = kMapSlot; map.scene_id = kMapScene; map.width = 1088; map.height = 480;
         map.linger_ms = 2000;
         map.take_over_stock = true;
+        map.yield_slots = map_yield_slots;
         TargetSpec panel;
         panel.name = "panel"; panel.slot = kPanelSlot; panel.scene_id = kPanelScene; panel.width = 1920;
         panel.height = 720; panel.linger_ms = 3000;
@@ -1812,7 +1818,7 @@ static const uint64_t kBox = 0x01000310, kBoxAlt = 0x01000315, kBelt = 0x0100031
  * its slot from the slot table instead (guide_slots = auto). */
 struct GuideRig : Rig {
     static const int kGuide = 3;
-    explicit GuideRig(bool from_table = false)
+    explicit GuideRig(bool from_table = false, std::vector<uint64_t> map_yield_slots = {}) : Rig(map_yield_slots)
     {
         TargetSpec g;
         g.name = "guide"; g.slot = from_table ? 0 : kGuideSlot; g.scene_id = kGuideScene; g.width = g.height = 16;
@@ -1912,6 +1918,102 @@ static void guide_follows_the_map()
     p.pass(30);
     ok("parked when the map goes: released", joined().find("release guide") != std::string::npos &&
                                                  p.state(GuideRig::kGuide) == TargetState::Idle);
+}
+
+/* The HMI's assisted driving view (Kombi_SichtAbsichtScene) in 0x111: the HMI
+ * takes its map out of 0x100 and maps the view there, which the KOMBI draws
+ * over the middle of the map area. */
+static const uint64_t kAdvSlot = 0x111, kAdvScene = 0x01000360;
+
+static void map_gives_way_to_assisted_driving_view()
+{
+    GuideRig r(false, {kAdvSlot});
+    logged();
+    r.rows(kGuideSlot, 2, {{kBox, 1}});
+    r.show_map();
+    r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 3}});
+    r.hold();
+    r.pass(20);
+    ok("adv: the map and the hold shown, the stock map parked behind ours",
+       r.state(0) == TargetState::Shown && r.state(GuideRig::kGuide) == TargetState::Shown);
+    joined();
+    logged();
+
+    /* Cruise control on: the HMI unmaps its map and maps the view into 0x111. */
+    r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 0}});
+    r.rows(kAdvSlot, 2, {{kAdvScene, 1}});
+    r.pass(50);
+    const std::string on = joined();
+    ok("adv: the view shown in 0x111 releases the map, and the hold with it",
+       on.find("release map") != std::string::npos && on.find("release guide") != std::string::npos &&
+           r.state(0) == TargetState::Waiting && r.m.status(0).reason == "a stock pop-up shows in its place" &&
+           r.state(GuideRig::kGuide) == TargetState::Idle);
+    ok("adv: logged as giving way, not as route guidance",
+       logged().find("target map: stock content shows in a slot it gives way to") != std::string::npos);
+    r.rows(kMapSlot, 1, {{kHmiMap, 0}});
+    r.pass(10 * 60 * 1000);
+    ok("adv: ten minutes of the view: the map not asked for, no take-overs, no traffic", calls_are(""));
+
+    /* Cruise control off: the view goes, the HMI maps its map again and it shows. */
+    r.rows(kAdvSlot, 1, {{kAdvScene, 0}});
+    r.rows(kMapSlot, 2, {{kHmiMap, 1}});
+    r.pass(1400);
+    ok("adv: still waiting within map_yield_ms after the view goes", requested_none(joined()));
+    r.pass(200);
+    ok("adv: asked for again once map_yield_ms has passed", joined().find("request map") != std::string::npos);
+    r.rows(kMapSlot, 2, {{kHmiMap, 1}, {kMapScene, 3}});
+    r.m.on_parked(kMapScene, r.now);
+    r.pass(20);
+    ok("adv: parked behind the stock map: taken over from it", joined().find("take over map 0x1000300") !=
+                                                                  std::string::npos);
+    r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 3}});
+    r.m.on_shown(kMapScene, r.now);
+    r.pass(20);
+    ok("adv: the map shown again, and the hold asked for again",
+       r.state(0) == TargetState::Shown && joined().find("request guide") != std::string::npos);
+
+    /* The view on and off five times in a minute: the hold follows each time and is never given up. */
+    for (int k = 0; k < 5; k++) {
+        r.hold();
+        r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 0}});
+        r.rows(kAdvSlot, 2, {{kAdvScene, 1}});
+        r.pass(3000);
+        r.rows(kMapSlot, 1, {});
+        r.rows(kAdvSlot, 1, {{kAdvScene, 0}});
+        r.rows(kMapSlot, 2, {{kHmiMap, 1}});
+        r.pass(1600);
+        r.rows(kMapSlot, 2, {{kHmiMap, 1}, {kMapScene, 3}});
+        r.m.on_parked(kMapScene, r.now);
+        r.pass(20);
+        r.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 3}});
+        r.m.on_shown(kMapScene, r.now);
+        r.pass(20);
+    }
+    ok("adv: on and off five times in a minute: the map back each time, the hold never given up",
+       r.state(0) == TargetState::Shown && logged().find("hold given up") == std::string::npos);
+
+    /* map_yield_slots empty: the map stays shown under the view. */
+    GuideRig k;
+    k.show_map();
+    k.rows(kMapSlot, 2, {{kMapScene, 1}, {kHmiMap, 0}});
+    k.rows(kAdvSlot, 2, {{kAdvScene, 1}});
+    joined();
+    k.pass(3000);
+    ok("adv: no yield slots: the map stays shown under the view",
+       k.state(0) == TargetState::Shown && joined().find("release map") == std::string::npos);
+
+    /* A layer with yield false keeps the map shown under the view. */
+    GuideRig y(false, {kAdvSlot});
+    y.show_map();
+    y.m.want(0, true, true, true, false);
+    y.rows(kAdvSlot, 2, {{kAdvScene, 1}});
+    joined();
+    for (int t = 0; t < 300; t++) {
+        y.m.want(0, true, true, true, false);
+        y.pass();
+    }
+    ok("adv: a layer with yield 0 keeps the map shown under the view",
+       y.state(0) == TargetState::Shown && joined().find("release map") == std::string::npos);
 }
 
 /* The status lists every slot the reports name: what the KOMBI shows beside ours (a dark box under a layout). */
@@ -4852,6 +4954,7 @@ int main()
     rendering();
     quiet_console();
     guide_follows_the_map();
+    map_gives_way_to_assisted_driving_view();
     table_in_status();
     guide_queue_order();
     guide_never_verified_out();
