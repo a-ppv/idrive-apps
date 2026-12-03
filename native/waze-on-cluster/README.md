@@ -147,7 +147,7 @@ head unit to the size shown (**Size**, 30 % to 85 % of the HUD's width, or
 Standard, about 57 %), moved by **Position**, the corners rounded and a
 night map's background made black, which the HUD shows as nothing. With
 both, the HUD gets up to half the upload budget, only what it uses. The
-HUD map steps aside while BMW's HUD lists show (never for route guidance),
+HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guidance),
 unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
 this driver** gives the driver profile in use its own copy of these
 settings.

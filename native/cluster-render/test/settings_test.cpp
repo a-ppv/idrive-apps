@@ -174,9 +174,9 @@ int main()
                 }
             return false;
         };
-        const std::vector<uint64_t> standard_yield = {0x322}, f_yield = {0x371, 0x372};
+        const std::vector<uint64_t> standard_yield = {0x321, 0x322}, f_yield = {0x371, 0x372};
         TargetSpec h;
-        ok("hud_slot = auto as shipped: 0x323 at 800x480 giving way to 0x322, the F Series HUD's 0x373 at 480x240 "
+        ok("hud_slot = auto as shipped: 0x323 at 800x480 giving way to 0x321,0x322, the F Series HUD's 0x373 at 480x240 "
            "giving way to 0x371,0x372 its alternate",
            hud(true, {}, &h) && h.slot == 0x323 && h.width == 800 && h.height == 480 && h.yield_slots == standard_yield &&
                h.alt_slot == 0x373 && h.alt_width == 480 && h.alt_height == 240 && h.alt_yield_slots == f_yield);
@@ -194,8 +194,8 @@ int main()
            hud(true, {"hud_size = 640x320"}, &h) && h.slot == 0x323 && h.width == 640 && !h.alt_slot);
         h = TargetSpec();
         ok("hud_yield_slots of its own in the local conf: 0x323, no alternate, as before auto",
-           hud(true, {"hud_yield_slots = 0x321,0x322"}, &h) && h.slot == 0x323 &&
-               h.yield_slots == (std::vector<uint64_t>{0x321, 0x322}) && !h.alt_slot);
+           hud(true, {"hud_yield_slots = 0x322"}, &h) && h.slot == 0x323 &&
+               h.yield_slots == (std::vector<uint64_t>{0x322}) && !h.alt_slot);
     }
 
     {
