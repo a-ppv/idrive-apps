@@ -13,9 +13,13 @@
     "src/qrcodegen.js",
     "src/profile_sync.js"
   ],
+  "onDemand": [
+    "src/qrcodegen.js"
+  ],
   "sdk": [
     "oap-sdk/src/core/OnlineApp.js",
     "oap-sdk/src/logging/logging",
     "oap-sdk/src/someip/someipBuilders"
-  ]
+  ],
+  "fastStart": true
 }
