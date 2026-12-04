@@ -404,9 +404,11 @@ with it (`Conflicts=`). One systemd unit serves both generations: it runs
 
 ### Supported head units
 
-Every iDrive 7 and iDrive 8 head-unit variant. On a head unit whose variant
-cannot be read (a kernel command line with no `hwvariant=`, or two that
-disagree) the service draws nothing: it stays up holding only its socket, a
+Every iDrive 7 and iDrive 8 head-unit variant, on head-unit software with
+vsomeip 3 (`libvsomeip3.so.3`; 2019 software has only vsomeip 2). On a head
+unit whose variant cannot be read (a kernel command line with no
+`hwvariant=`, or two that disagree), or whose software has no
+`libvsomeip3.so.3`, the service draws nothing: it stays up holding only its socket, a
 status request gets `not supported on this car (head unit: ...)` and any
 other message an `error` event with that reason.
 

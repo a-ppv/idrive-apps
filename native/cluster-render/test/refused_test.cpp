@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
 /* Host test for the launcher built for the host (argv[1]) on a head unit
- * that refuses it (refused.h), and on HIGH and HIGH F; a fake
+ * that refuses it (refused.h): one without hwvariant= and one whose
+ * software has no libvsomeip3; and on HIGH and HIGH F; a fake
  * cluster-render-idrive7 beside it records whether the generation's
  * service starts.
  *
@@ -41,15 +42,21 @@ static std::string slurp(const std::string &path)
 
 static std::string dir, launcher, sock, status_file, marker;
 
-/* The launcher on a unit whose kernel command line is cmdline. */
-static pid_t run(const char *cmdline)
+/* The launcher on a unit whose kernel command line is cmdline, with
+ * libvsomeip3 or without. */
+static pid_t run(const char *cmdline, bool vsomeip3 = true)
 {
     std::ofstream(dir + "/cmdline") << cmdline;
+    if (vsomeip3)
+        std::ofstream(dir + "/libvsomeip3.so.3").flush();
+    else
+        unlink((dir + "/libvsomeip3.so.3").c_str());
     unlink(marker.c_str());
     unlink(status_file.c_str());
     const pid_t pid = fork();
     if (pid == 0) {
         setenv("WOC_CMDLINE", (dir + "/cmdline").c_str(), 1);
+        setenv("WOC_VSOMEIP3", (dir + "/libvsomeip3.so.3").c_str(), 1);
         const std::string s1 = "socket_path=" + sock, s2 = "status_path=" + status_file;
         execl(launcher.c_str(), launcher.c_str(), "-s", "generation=7", "-s", "log_file=", "-s", "local_conf=", "-s",
               s1.c_str(), "-s", s2.c_str(), (char *)nullptr);
@@ -133,6 +140,16 @@ int main(int argc, char **argv)
     kill(pid, SIGTERM);
     ok("no hwvariant=: a SIGTERM ends it with 0", exited(pid, 3000) == 0);
     ok("no hwvariant=: its socket is gone", access(sock.c_str(), F_OK) != 0);
+
+    const std::string no3 = "not supported on this car (head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3))";
+    pid = run("console=ttyS0 hwvariant=HIGH quiet\n", false);
+    const std::string st3 = ask("{\"op\":\"status\"}");
+    ok("HIGH without libvsomeip3: a status request is told not supported", cr::parse_json(st3, &j) && j["ev"] == "status" && j["text"] == no3 + "\n", st3);
+    ok("HIGH without libvsomeip3: the status file says so", slurp(status_file) == no3 + "\n", slurp(status_file));
+    ok("HIGH without libvsomeip3: still up", exited(pid, 1000) == -1);
+    ok("HIGH without libvsomeip3: the generation's service never started", access(marker.c_str(), F_OK) != 0);
+    kill(pid, SIGTERM);
+    ok("HIGH without libvsomeip3: a SIGTERM ends it with 0", exited(pid, 3000) == 0);
 
     for (const char *unit : {"HIGH", "HIGHF"}) {
         pid = run(("console=ttyS0 hwvariant=" + std::string(unit) + " quiet\n").c_str());

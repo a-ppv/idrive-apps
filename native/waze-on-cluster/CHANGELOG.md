@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+On head-unit software without vsomeip 3 (2019 software), Maps on cluster says Not supported on this head unit and patches nothing.
+
 ## 0.14.28
 
 Android Auto started again after a crash keeps touch and iDrive controller input.

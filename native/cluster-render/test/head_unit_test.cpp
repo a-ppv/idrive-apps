@@ -3,7 +3,7 @@
 /* Host test for the head-unit rule (head_unit.h) on the cases
  * waze-on-cluster's head_unit.js runs too (head_unit_cases.jsonl: a flat
  * JSON object a line, cmdline absent for an unreadable one), and
- * head_unit_refused() reading WOC_CMDLINE.
+ * head_unit_refused() reading WOC_CMDLINE and WOC_VSOMEIP3.
  *
  *   head_unit_test test/head_unit_cases.jsonl */
 #include <cstdio>
@@ -49,14 +49,21 @@ int main(int argc, char **argv)
     char tmpl[] = "/tmp/crs-head-unit-XXXXXX";
     if (!mkdtemp(tmpl))
         return 1;
-    const std::string cmdline = std::string(tmpl) + "/cmdline";
+    const std::string cmdline = std::string(tmpl) + "/cmdline", lib = std::string(tmpl) + "/libvsomeip3.so.3";
     setenv("WOC_CMDLINE", cmdline.c_str(), 1);
+    setenv("WOC_VSOMEIP3", lib.c_str(), 1);
+    std::ofstream(lib).flush();
     std::ofstream(cmdline) << "console=ttyS0 hwvariant=HIGH quiet\n";
     const std::string high = cld::head_unit_refused();
     ok("WOC_CMDLINE with HIGH: runs", high.empty(), high);
     std::ofstream(cmdline) << "console=ttyS0 hwvariant=HIGHF quiet\n";
     const std::string highf = cld::head_unit_refused();
     ok("WOC_CMDLINE with HIGH F: runs", highf.empty(), highf);
+    unlink(lib.c_str());
+    std::ofstream(cmdline) << "console=ttyS0 hwvariant=HIGH quiet\n";
+    const std::string old_sw = cld::head_unit_refused();
+    ok("HIGH without libvsomeip3: refused",
+       old_sw == "head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3)", old_sw);
     std::ofstream(cmdline) << "console=ttyS0 quiet\n";
     const std::string none = cld::head_unit_refused();
     ok("WOC_CMDLINE without hwvariant=: refused", none == "head unit: unknown variant is not supported (no hwvariant= on the kernel command line)", none);

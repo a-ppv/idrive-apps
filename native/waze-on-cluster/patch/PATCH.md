@@ -13,11 +13,15 @@ the install hooks.
 ## Supported head units
 
 Every head-unit variant is supported: HIGH, MID and HIGH F. The tool
-refuses only a head unit whose variant it cannot
+refuses a head unit whose variant it cannot
 read, from the bootloader's `hwvariant=` on `/proc/cmdline`, which every
 user can read, so every part decides the same way: none or only empty
 ones, two that disagree, or a command line it cannot read (`head unit:
-unknown variant is not supported (...)`). `head_unit.js` holds
+unknown variant is not supported (...)`). It also refuses head-unit
+software without vsomeip 3 (no `libvsomeip3.so.3` in `/usr/lib` or `/lib`:
+2019 software has only vsomeip 2), which cluster-render and the Android
+Auto relays need (`head unit: software without vsomeip 3 is not supported
+(...)`). `head_unit.js` holds
 the rule for the patchers, patchd and boot recovery, cluster-render's
 `src/head_unit.cpp` the same rule for the two native services.
 

@@ -4,7 +4,8 @@
 /* The kernel command line the host tests give head_unit.js: WOC_CMDLINE,
  * a file in a temporary folder this process and every child it spawns
  * read. Required, it is the owner's car's (HIGH); set() rewrites it, null
- * removes it. The cluster coding the patchers and patchd read, WOC_CODING,
+ * removes it. The head-unit software's libvsomeip3.so.3, WOC_VSOMEIP3,
+ * likewise: there; vsomeip3(false) removes it. The cluster coding the patchers and patchd read, WOC_CODING,
  * likewise: KI_KOMBI_VARIANT 7, the owner's car's; coding(v, flags)
  * rewrites it, null removes it.
  */
@@ -15,6 +16,7 @@ var tmp = require('./tmp.js');
 var dir = tmp.dir();
 var CMDLINE = process.env.WOC_CMDLINE = path.join(dir, 'cmdline');
 var CODING = process.env.WOC_CODING = path.join(dir, 'rawcodingdata');
+var VSOMEIP3 = process.env.WOC_VSOMEIP3 = path.join(dir, 'libvsomeip3.so.3');
 
 var HIGH = 'console=ttyS0 hwvariant=HIGH hwrevision=D1 quiet\n';
 var HIGHF = 'console=ttyS0 hwvariant=HIGHF quiet\n';
@@ -42,7 +44,13 @@ function coding(v, flags) {
     fs.writeFileSync(CODING, codingImage(v, flags));
 }
 
+function vsomeip3(there) {
+    if (there) fs.writeFileSync(VSOMEIP3, '');
+    else { try { fs.unlinkSync(VSOMEIP3); } catch (e) {} }
+}
+
 set(HIGH);
+vsomeip3(true);
 coding(7);
 
-module.exports = { set: set, HIGH: HIGH, HIGHF: HIGHF, MID: MID, NONE: NONE, REFUSED: REFUSED, coding: coding, codingImage: codingImage, CODING: CODING };
+module.exports = { set: set, vsomeip3: vsomeip3, HIGH: HIGH, HIGHF: HIGHF, MID: MID, NONE: NONE, REFUSED: REFUSED, coding: coding, codingImage: codingImage, CODING: CODING };
