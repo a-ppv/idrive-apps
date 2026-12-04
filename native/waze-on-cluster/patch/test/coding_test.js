@@ -96,7 +96,82 @@ PROVIDER.forEach(function (n) {
     });
 })();
 
-cp.execFileSync('rm', ['-rf', dir]);
-car.coding(7);
-process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-process.exit(fails ? 1 : 0);
+/* The status line read back from a file (the root snapshot's coding.txt,
+ * for the logs service's user): the same line for every shape. */
+[['high_4_1'], ['nicht_aktiv'], ['high_4_1', 'x.tmp'], ['a-b'], []].forEach(function (names) {
+    var cd = coding.readCoding(folder(names)), f = path.join(dir, 'coding-' + Math.random().toString(36).slice(2) + '.txt');
+    fs.writeFileSync(f, coding.statusText(cd) + '\n');
+    ok('the coding line read back: ' + JSON.stringify(names), coding.statusText(coding.readStatusFile(f)) === coding.statusText(cd), coding.statusText(coding.readStatusFile(f)));
+});
+ok('no coding line file: unreadable', /^unreadable \(.* unreadable\)$/.test(coding.statusText(coding.readStatusFile(path.join(dir, 'none.txt')))));
+
+/* A folder the provider is rewriting: two names or a temporary one for a
+ * moment, then one name. Nothing acts on the passing reading. A folder
+ * that keeps changing is unreadable; one that holds another cluster is that
+ * cluster. With the patcher's plan, the rewrite comes from another process
+ * while the plan waits. */
+function rewrite(d, steps) {
+    /* steps: [[ms, names], ...] from now, in another process */
+    var js = 'var fs = require("fs"), path = require("path"), d = process.argv[1], steps = JSON.parse(process.argv[2]);\n' +
+        'steps.forEach(function (s) { setTimeout(function () { fs.readdirSync(d).forEach(function (n) { fs.unlinkSync(path.join(d, n)); });\n' +
+        '  s[1].forEach(function (n) { fs.writeFileSync(path.join(d, n), ""); }); }, s[0]); });\n';
+    return cp.spawn(process.execPath, ['-e', js, d, JSON.stringify(steps)], { stdio: 'ignore' });
+}
+/* The same in this process, for settled(), whose waits are timers. */
+function rewriteHere(d, steps) {
+    steps.forEach(function (st) {
+        setTimeout(function () {
+            fs.readdirSync(d).forEach(function (n) { fs.unlinkSync(path.join(d, n)); });
+            st[1].forEach(function (n) { fs.writeFileSync(path.join(d, n), ''); });
+        }, st[0]);
+    });
+    return { exitCode: 0 };
+}
+function exited(c) { return new Promise(function (r) { if (c.exitCode !== null) r(); else c.on('exit', function () { r(); }); }); }
+var pending = [];
+pending.push(new Promise(function (done) {
+    var d = folder(['high_4_1', 'high_35up']), w = rewriteHere(d, [[20, ['high_4_1']]]);
+    coding.settled(d, function (cd) {
+        ok('settled: two names for a moment, then high_4_1: high_4_1', cd.kombi === 'high_4_1', JSON.stringify(cd));
+        exited(w).then(done);
+    });
+}));
+pending.push(new Promise(function (done) {
+    var d = folder(['high_4_1.tmp']), w = rewriteHere(d, [[20, ['high_35up']]]);
+    coding.settled(d, function (cd) {
+        ok('settled: a temporary name, then high_35up: high_35up (read twice)', cd.kombi === 'high_35up', JSON.stringify(cd));
+        exited(w).then(done);
+    });
+}));
+pending.push(new Promise(function (done) {
+    var d = folder(['a.tmp']), w = rewriteHere(d, [[25, ['b.tmp']], [75, ['c.tmp']], [125, ['d.tmp']], [175, ['e.tmp']]]);
+    coding.settled(d, function (cd) {
+        ok('settled: a folder that keeps changing: unreadable', !!cd.err && /kept changing/.test(cd.err), JSON.stringify(cd));
+        exited(w).then(done);
+    });
+}));
+Promise.all(pending).then(function () {
+    var tgt = path.join(dir, 'carplay-settle'), out = path.join(dir, 'settle.plan');
+    fs.writeFileSync(tgt, synthetic.build({}).buf, { mode: 0o755 });
+    function plan(d, ms) {
+        try { fs.unlinkSync(out); } catch (e) {}
+        var r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--panel', 'high', '--target', tgt, '--out', out, '--kombi', d],
+            { encoding: 'utf8', env: Object.assign({}, process.env, { WOC_CODING_SETTLE_MS: String(ms) }) });
+        return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), planned: fs.existsSync(out) };
+    }
+    var d = folder(['high_4_1', 'high_4_1.tmp']), w = rewrite(d, [[100, ['high_4_1']]]);
+    var r = plan(d, 400);
+    ok('plan: the folder mid-rewrite, then high_4_1: planned, the coding read as high_4_1', r.code === 0 && r.planned && /"coding":"ok"/.test(r.out), r.out);
+    return exited(w).then(function () {
+        var d2 = folder(['high_4_1', 'high_4_1.tmp']), w2 = rewrite(d2, [[100, ['high_35up']]]);
+        r = plan(d2, 400);
+        ok('plan: the folder mid-rewrite, then high_35up: refused as that cluster', r.code !== 0 && !r.planned &&
+            r.out === 'error: refusing: not supported on this cluster (kombi high_35up; the map is made for high_4_1)\n', r.out);
+        return exited(w2);
+    });
+}).then(function () {
+    cp.execFileSync('rm', ['-rf', dir]);
+    car.coding(7);
+    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
+    process.exit(fails ? 1 : 0);
+});

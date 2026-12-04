@@ -163,10 +163,9 @@ function sha256(buf) {
 function die(msg) { process.stderr.write('error: ' + msg + '\n'); process.exit(1); }
 function hex(n) { return '0x' + n.toString(16); }
 
-/* The cluster coding, read and judged by coding.js: {kombi} or {err}, and
- * why the patch cannot work with it (null when it can). */
+/* The cluster coding, read and judged by coding.js (readSettled: {kombi}
+ * or {err}), and why the patch cannot work with it (null when it can). */
 var coding = require('./coding.js');
-var readCoding = coding.readCoding;
 var codingRefusal = coding.codingRefusal;
 
 /* The record of a patch has run healthy on this car: a patch record saying
@@ -374,7 +373,7 @@ function header(target, buf, c) {
 }
 
 function cmdStatus(target, kombiDir) {
-    var buf = readTarget(target), c = classify(buf), cd = readCoding(kombiDir);
+    var buf = readTarget(target), c = classify(buf), cd = coding.readSettled(kombiDir);
     header(target, buf, c);
     line('coding', coding.statusText(cd));
     var p;
@@ -844,7 +843,7 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (hu) die('refusing: ' + hu);
     if (!outFile) die('plan needs --out <file>');
     if (panel !== 'high' && panel !== 'mid') die('--panel must be high or mid');
-    var cd = readCoding(kombiDir), codingBad = codingRefusal(cd);
+    var cd = coding.readSettled(kombiDir), codingBad = codingRefusal(cd);
     if (codingBad) die('refusing: ' + codingBad);
     var wantRes = resFor(panel, res, safe);
     var sinkUrl = sinkUrlFor(capture, sink);

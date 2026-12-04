@@ -114,7 +114,12 @@ Auto stream the map to themselves, as `built in on this cluster (kombi
 <name>: CarPlay and Android Auto stream the cluster map themselves)`;
 `nicht_aktiv` as `not supported on this car (kombi nicht_aktiv: no cluster
 display is coded)`; any other as `not supported on this cluster (kombi
-<name>; the map is made for high_4_1)`. `patchd`
+<name>; the map is made for high_4_1)`. The provider rewrites the folder when the
+car is recoded, so any reading but `high_4_1` is read again a second later,
+until two reads in a row agree (three tries), before a plan is refused or
+turned off; a folder that keeps changing reads as unreadable. A folder
+holding anything but one name of letters, digits and underscores reads as
+`kombi unexpected`, another cluster. `patchd`
 reports the same conflict for both patches, an install and the Patch
 buttons plan nothing, an install puts an earlier patch of ours back as
 it ships (on 9 and 10 the cluster's own map then takes over), and the app

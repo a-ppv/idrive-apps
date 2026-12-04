@@ -108,18 +108,16 @@ NODE=$(command -v node || echo /usr/bin/node)
 if [ -f "$HERE/carplay_patch.js" ]; then
     "$NODE" "$HERE/carplay_patch.js" probe > "$DIR/carplay-probe.txt" 2>&1
 fi
+AAPD=${WOC_AAPD:-/usr/bin/aapd}
 if [ -f "$HERE/aapd_patch.js" ]; then
     if [ "$(id -u 2>/dev/null)" = 0 ]; then
-        "$NODE" "$HERE/aapd_patch.js" status > "$DIR/aapd-status.txt" 2>&1
+        "$NODE" "$HERE/aapd_patch.js" status --target "$AAPD" --kombi "$ROOT/run/variant/kombi" > "$DIR/aapd-status.txt" 2>&1
     else
         # /run/variant/kombi is root's and the provider's: the cluster as
-        # the root snapshot read it (coding.txt), as a folder of its own
-        KOMBI=$(sed -n 's/^kombi \([A-Za-z0-9_][A-Za-z0-9_]*\)$/\1/p' "$SNAPSHOT/coding.txt" 2>/dev/null)
-        mkdir "$STAGE/kombi"
-        [ -n "$KOMBI" ] && : > "$STAGE/kombi/$KOMBI"
-        "$NODE" "$HERE/aapd_patch.js" status --kombi "$STAGE/kombi" > "$DIR/aapd-status.txt" 2>&1
+        # the root snapshot read it (coding.txt)
+        "$NODE" "$HERE/aapd_patch.js" status --target "$AAPD" --coding-from "$SNAPSHOT/coding.txt" > "$DIR/aapd-status.txt" 2>&1
     fi
-    "$NODE" "$HERE/aapd_patch.js" probe > "$DIR/aapd-probe.txt" 2>&1
+    "$NODE" "$HERE/aapd_patch.js" probe --target "$AAPD" > "$DIR/aapd-probe.txt" 2>&1
 fi
 if [ -f "$HERE/logs_extra.js" ]; then
     "$NODE" "$HERE/logs_extra.js" report "$DIR" > /dev/null 2>&1

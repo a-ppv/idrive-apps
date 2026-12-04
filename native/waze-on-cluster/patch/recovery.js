@@ -1645,8 +1645,7 @@ function runBoot(name) {
     (t.inmem && !exists(t.backups[0]) ? function (cb) {
         var ir = inmem.readRecord(t.name);
         codingRead(ir && ir.enabled === true && !ir.needsPlan ? BOOT_CODING_WAIT_MS : 0, function () {
-            codingMoved(t.name);
-            retryPlan(t.name, cb, BOOT_CODING_WAIT_MS, BOOT_PLAN_MS);
+            codingMoved(t.name, function () { retryPlan(t.name, cb, BOOT_CODING_WAIT_MS, BOOT_PLAN_MS); });
         });
     } : function (cb) { cb(false); })(function () {
         rec.startBoot(function (r) {
@@ -1713,20 +1712,24 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
  * high_4_1): it cannot work there, so its record becomes a plan still
  * to make, nothing is armed for the next start, and retryPlan plans it for
  * the coding the car reads, with every check a plan has. Only a coding
- * that reads, and a record that describes the file as it is, count.
- * true when so. */
-function codingMoved(name) {
+ * that reads once it holds still (coding.js settled), and a record that
+ * describes the file as it is, count. cb(true) when so. */
+function codingMoved(name, cb) {
+    function usable(r) { return !!r && r.enabled === true && !r.needsPlan && inmem.describes(name, r); }
     var rec = inmem.readRecord(name);
-    if (!rec || rec.enabled !== true || rec.needsPlan || !inmem.describes(name, rec)) return false;
-    var coding = require('./coding.js'), cd = coding.readCoding(), was = typeof rec.coding === 'number' ? rec.coding : 7;
-    if (cd.err || coding.NUMBER[cd.kombi] === was) return false;
-    var wasName = Object.keys(coding.NUMBER).filter(function (n) { return coding.NUMBER[n] === was; })[0] || 'KI_KOMBI_VARIANT ' + was;
-    log(name + ': the patch was planned for ' + wasName + ' and the car reads ' + cd.kombi + ': planned again for it');
-    try {
-        inmem.disarm(name);
-        inmem.planFailed(name, rec.args || [], 'planned for ' + wasName + ', the car reads ' + cd.kombi);
-    } catch (e) { log(name + ': ' + e.message); return false; }
-    return true;
+    if (!usable(rec)) { cb(false); return; }
+    var coding = require('./coding.js'), was = typeof rec.coding === 'number' ? rec.coding : 7;
+    coding.settled(undefined, function (cd) {
+        var cur = inmem.readRecord(name);
+        if (cd.err || coding.NUMBER[cd.kombi] === was || !usable(cur) || cur.planSha256 !== rec.planSha256) { cb(false); return; }
+        var wasName = Object.keys(coding.NUMBER).filter(function (n) { return coding.NUMBER[n] === was; })[0] || 'KI_KOMBI_VARIANT ' + was;
+        log(name + ': the patch was planned for ' + wasName + ' and the car reads ' + cd.kombi + ': planned again for it');
+        try {
+            inmem.disarm(name);
+            inmem.planFailed(name, rec.args || [], 'planned for ' + wasName + ', the car reads ' + cd.kombi);
+        } catch (e) { log(name + ': ' + e.message); cb(false); return; }
+        cb(true);
+    });
 }
 
 /* cb() once the cluster coding reads, polled every 100 ms for up to ms,
@@ -1764,7 +1767,7 @@ function runWatcher() {
             if (rec && rec.needsPlan && rec.enabled === true) retryPlan(n, function () { go(); }, 120000, 60000, true, r);
             else go();
         };
-        r.after = function () { whenCoding(120000, function () { if (codingMoved(n)) retryPlan(n, function () {}, 0, 60000, true, r); }); };
+        r.after = function () { whenCoding(120000, function () { codingMoved(n, function (moved) { if (moved) retryPlan(n, function () {}, 0, 60000, true, r); }); }); };
         return r;
     }));
 }

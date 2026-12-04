@@ -1356,7 +1356,10 @@ test('a plan still to make waits for a readable coding at the boot step, and the
     } finally { headUnit.coding(7); clearInmem(); }
 });
 
-test('the boot step waits for a coding published late: a plan made for high_4_1 is planned again once the folder names another cluster', async () => {
+/* recovery.codingMoved as a promise. */
+const moved = (name) => new Promise((resolve) => recovery.codingMoved(name, resolve));
+
+test('the boot step waits for a coding published late, and a passing rewrite of the folder turns nothing off: a plan made for high_4_1 is planned again once the folder names another cluster', async () => {
     if (!fs.existsSync(CARPLAY_BIN)) { console.log('     (skipped: CARPLAY_BIN not set)'); return; }
     makeWorld();
     fs.writeFileSync(CARPLAY, fs.readFileSync(CARPLAY_BIN), { mode: 0o755 });
@@ -1368,15 +1371,29 @@ test('the boot step waits for a coding published late: a plan made for high_4_1 
         let t0 = Date.now();
         await new Promise((resolve) => recovery.codingRead(400, resolve));
         assert(Date.now() - t0 >= 350, 'no folder: waited its bound');
-        assert.strictEqual(recovery.codingMoved('carplay'), false, 'no folder: the plan kept');
+        assert.strictEqual(await moved('carplay'), false, 'no folder: the plan kept');
         setTimeout(() => headUnit.kombiDir(headUnit.KOMBI, 1), 300);
         t0 = Date.now();
         await new Promise((resolve) => recovery.codingRead(5000, resolve));
         assert(Date.now() - t0 < 2000, 'published late: read as soon as it is there, ' + (Date.now() - t0) + ' ms');
-        assert.strictEqual(recovery.codingMoved('carplay'), true, 'published late as high_35up: planned again');
+        assert.strictEqual(await moved('carplay'), true, 'published late as high_35up: planned again');
         t0 = Date.now();
         await new Promise((resolve) => recovery.codingRead(5000, resolve));
         assert(Date.now() - t0 < 50, 'readable: no wait');
+        /* The provider rewriting the folder: two names for a moment, then
+         * high_4_1 again. The plan is kept; a rewrite to another cluster
+         * turns it off. */
+        clearInmem();
+        headUnit.coding(7);
+        await new Promise((resolve) => inmem.makePlan('carplay', ['--panel', 'high'], 60000, () => resolve()));
+        fs.writeFileSync(path.join(headUnit.KOMBI, 'high_4_1.tmp'), '');
+        setTimeout(() => fs.unlinkSync(path.join(headUnit.KOMBI, 'high_4_1.tmp')), 20);
+        assert.strictEqual(await moved('carplay'), false, 'a passing second name: the plan kept');
+        const kept = inmem.readRecord('carplay');
+        assert(kept && kept.enabled === true && !kept.needsPlan, 'still enabled: ' + JSON.stringify(kept));
+        fs.writeFileSync(path.join(headUnit.KOMBI, 'high_4_1.tmp'), '');
+        setTimeout(() => headUnit.kombiDir(headUnit.KOMBI, 1), 20);
+        assert.strictEqual(await moved('carplay'), true, 'rewritten to high_35up: planned again');
     } finally { headUnit.coding(7); clearInmem(); }
 });
 
@@ -1389,11 +1406,11 @@ test('a plan records the coding it was made for; one made for another coding tha
     try {
         let rec = await planned(7);
         assert.deepStrictEqual([rec.coding, rec.v], [7, 1], 'made for 7');
-        assert.strictEqual(recovery.codingMoved('carplay'), false, 'the car reads 7: kept');
+        assert.strictEqual(await moved('carplay'), false, 'the car reads 7: kept');
         headUnit.coding(null);
-        assert.strictEqual(recovery.codingMoved('carplay'), false, 'the coding unreadable: kept');
+        assert.strictEqual(await moved('carplay'), false, 'the coding unreadable: kept');
         headUnit.coding(1);
-        assert.strictEqual(recovery.codingMoved('carplay'), true, 'the car reads high_35up: planned again');
+        assert.strictEqual(await moved('carplay'), true, 'the car reads high_35up: planned again');
         let m = inmem.readRecord('carplay');
         assert.deepStrictEqual([m.enabled, m.needsPlan, m.args, inmem.armed('carplay')], [true, true, args, false], 'a plan still to make, nothing armed');
         const again = await new Promise((resolve) => recovery.retryPlan('carplay', resolve, 0, 60000));
@@ -1402,15 +1419,15 @@ test('a plan records the coding it was made for; one made for another coding tha
         rec = await planned(null);
         assert.deepStrictEqual([rec.coding, rec.v], ['unreadable', 2], 'made while the coding could not be read: a record releases before this one do not read');
         headUnit.coding(7);
-        assert.strictEqual(recovery.codingMoved('carplay'), false, 'then it reads 7: kept');
+        assert.strictEqual(await moved('carplay'), false, 'then it reads 7: kept');
         headUnit.coding(9);
-        assert.strictEqual(recovery.codingMoved('carplay'), true, 'then it reads 9: planned again');
+        assert.strictEqual(await moved('carplay'), true, 'then it reads 9: planned again');
         clearInmem();
         rec = await planned(7);
         inmem.update('carplay', { coding: undefined });
         assert.strictEqual(inmem.readRecord('carplay').coding, undefined, 'a record of a release that did not keep the coding');
         headUnit.coding(10);
-        assert.strictEqual(recovery.codingMoved('carplay'), true, 'taken as made for 7: the car reads 10, planned again');
+        assert.strictEqual(await moved('carplay'), true, 'taken as made for 7: the car reads 10, planned again');
         clearInmem();
     } finally { headUnit.coding(7); clearInmem(); }
 });
@@ -2485,6 +2502,55 @@ for (const already of [false, true]) test('the real boot step over ' + (already 
     assert(fs.readFileSync(CARPLAY).equals(b.original) && armedNow(), 'the original, the next start armed: ' + r.stdout);
     assert(/^LD_PRELOAD=\/usr\/lib\/libschedconfig\.so\.1 /.test(fs.readFileSync(IP.env, 'utf8')), 'libschedconfig first');
     if (!already) assert(!fs.existsSync(CARPLAY + '.woc-orig') && !fs.existsSync(record.recordPath(CARPLAY)), 'no backup or record of ours left');
+});
+
+/* The real boot step and a cluster coding not published yet: with an
+ * enabled plan it waits for the folder (up to BOOT_CODING_WAIT_MS) before
+ * it compares the coding, so a folder that appears naming another cluster
+ * turns the plan off for this start; without one it does not wait; with a
+ * folder that never appears it waits its bound and arms the plan. */
+function bootStepAsync(w, name, bootId, during) {
+    fs.writeFileSync(path.join(w.dir, 'boot_id'), bootId + '\n');
+    const t0 = Date.now();
+    const child = cp.spawn(process.execPath, [RECOVERY_PATH, 'boot', name], {
+        env: Object.assign({}, process.env, { WOC_CARPLAY: w.T.carplay.target, WOC_AAPD: w.T.aapd.target, WOC_AAPD_CONF: w.T.aapd.files[1],
+            WOC_RECOVERY_STATE: w.T.carplay.state, WOC_PATCH_SOCK: path.join(w.dir, 'shm', 'patch.sock'), WOC_BOOT_ID: path.join(w.dir, 'boot_id') }),
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    if (during) during();
+    return new Promise((resolve) => child.on('exit', (code) => resolve({ code, out, ms: Date.now() - t0 })));
+}
+test('the real boot step waits for a cluster coding not published yet only with an enabled plan, and compares it once it is there', async () => {
+    try {
+        let w = makeWorld();
+        w.install('carplay', 'unproven');
+        headUnit.kombiDir(headUnit.KOMBI, null);
+        let r = await bootStepAsync(w, 'carplay', 'A', () => setTimeout(() => headUnit.kombiDir(headUnit.KOMBI, 1), 600));
+        assert.strictEqual(r.code, 0, r.out);
+        assert(r.ms >= 600, 'waited for the folder: ' + r.ms + ' ms');
+        assert(/carplay: the patch was planned for high_4_1 and the car reads high_35up: planned again for it/.test(r.out), r.out);
+        assert(!armedNow() && !(inmem.readRecord('carplay') && inmem.readRecord('carplay').enabled === true && !inmem.readRecord('carplay').needsPlan),
+            'nothing armed for this start: ' + JSON.stringify(inmem.readRecord('carplay')));
+        clearInmem();
+
+        w = makeWorld();
+        w.install('carplay', 'original');
+        headUnit.kombiDir(headUnit.KOMBI, null);
+        r = await bootStepAsync(w, 'carplay', 'A');
+        assert.strictEqual(r.code, 0, r.out);
+        assert(/carplay boot check: idle/.test(r.out) && r.ms < 3000, 'no enabled plan: no wait, ' + r.ms + ' ms: ' + r.out);
+        clearInmem();
+
+        w = makeWorld();
+        w.install('carplay', 'unproven');
+        headUnit.kombiDir(headUnit.KOMBI, null);
+        r = await bootStepAsync(w, 'carplay', 'A');
+        assert.strictEqual(r.code, 0, r.out);
+        assert(r.ms >= 4500 && /carplay boot check: armed/.test(r.out) && !/planned again/.test(r.out), 'never published: its bound, then armed: ' + r.ms + ' ms: ' + r.out);
+    } finally { headUnit.coding(7); clearInmem(); }
 });
 
 test('the boot step decides from stat and small files: an unreadable binary is armed or left alone, in milliseconds', () => {

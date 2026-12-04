@@ -45,6 +45,49 @@ function readCoding(dir) {
     return { kombi: UNEXPECTED, held: JSON.stringify(names.sort()) };
 }
 
+/* A coding to act on. The provider rewrites the folder (a recode while the
+ * unit runs), and a read in the middle can see two names, a temporary one
+ * or none. high_4_1 and an unreadable folder are taken as read; any other
+ * reading is read again SETTLE_MS later until two reads in a row agree,
+ * at most SETTLE_TRIES times, and a folder still changing then is
+ * unreadable (planned as high_4_1 on trial; nothing is turned off).
+ * settled(dir, cb) waits with timers; readSettled(dir) blocks, for the
+ * patchers. WOC_CODING_SETTLE_MS sets SETTLE_MS for tests. */
+var SETTLE_MS = Number(process.env.WOC_CODING_SETTLE_MS) || 1000;
+var SETTLE_TRIES = 3;
+function settleStep(dir, cd, tries) {
+    if (cd.err || cd.kombi === WANT) return { done: cd };
+    if (tries >= SETTLE_TRIES) return { done: { err: kombiDir(dir) + ' kept changing' } };
+    return null;
+}
+function nextRead(dir, cd) {
+    var next = readCoding(dir);
+    return statusText(next) === statusText(cd) ? { done: next } : { cd: next };
+}
+function settled(dir, cb) {
+    var cd = readCoding(dir), tries = 0;
+    (function again() {
+        var s = settleStep(dir, cd, tries);
+        if (s) { cb(s.done); return; }
+        tries++;
+        setTimeout(function () { var n = nextRead(dir, cd); if (n.done) cb(n.done); else { cd = n.cd; again(); } }, SETTLE_MS);
+    })();
+}
+function sleepSync(ms) {
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) { var until = Date.now() + ms; while (Date.now() < until) { /* wait */ } }
+}
+function readSettled(dir) {
+    var cd = readCoding(dir);
+    for (var tries = 0; ; tries++) {
+        var s = settleStep(dir, cd, tries);
+        if (s) return s.done;
+        sleepSync(SETTLE_MS);
+        var n = nextRead(dir, cd);
+        if (n.done) return n.done;
+        cd = n.cd;
+    }
+}
+
 /* The folder by the names it holds, for a cache of what was read from it:
  * one name replaced by another within the folder's mtime resolution is a
  * change. */
@@ -68,5 +111,15 @@ function codingRefusal(cd) {
 function statusText(cd) { return cd.err ? 'unreadable (' + cd.err + ')' : 'kombi ' + cd.kombi + (cd.held ? ' (the folder holds ' + cd.held + ')' : ''); }
 var STATUS_RE = /^kombi ([A-Za-z0-9_]+)(?: \(.*\))?$/;
 
-module.exports = { KOMBI_DIR: KOMBI_DIR, WANT: WANT, NUMBER: NUMBER, UNEXPECTED: UNEXPECTED, BUILT_IN: BUILT_IN, NONE: NONE, kombiDir: kombiDir, readCoding: readCoding, folderKey: folderKey,
-    codingRefusal: codingRefusal, statusText: statusText, STATUS_RE: STATUS_RE };
+/* What statusText wrote, in the file at path (the root snapshot's
+ * coding.txt, for a reader who cannot read the folder), read back as
+ * readCoding read it: statusText of the result is the file's line. */
+function readStatusFile(p) {
+    var text;
+    try { text = fs.readFileSync(p, 'utf8').replace(/\n$/, ''); } catch (e) { return { err: p + ' unreadable' }; }
+    var k = /^kombi ([A-Za-z0-9_]+)(?: \(the folder holds (.*)\))?$/.exec(text), u = /^unreadable \((.*)\)$/.exec(text);
+    return k ? (k[2] ? { kombi: k[1], held: k[2] } : { kombi: k[1] }) : u ? { err: u[1] } : { err: p + ' holds no coding line' };
+}
+
+module.exports = { KOMBI_DIR: KOMBI_DIR, WANT: WANT, NUMBER: NUMBER, UNEXPECTED: UNEXPECTED, BUILT_IN: BUILT_IN, NONE: NONE, kombiDir: kombiDir, readCoding: readCoding, settled: settled, readSettled: readSettled, folderKey: folderKey,
+    codingRefusal: codingRefusal, statusText: statusText, STATUS_RE: STATUS_RE, readStatusFile: readStatusFile };

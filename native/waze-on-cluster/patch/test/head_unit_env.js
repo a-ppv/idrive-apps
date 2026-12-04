@@ -23,6 +23,9 @@ var CMDLINE = process.env.WOC_CMDLINE = path.join(dir, 'cmdline');
 var CODING = process.env.WOC_CODING = path.join(dir, 'rawcodingdata');
 var VSOMEIP3 = process.env.WOC_VSOMEIP3 = path.join(dir, 'libvsomeip3.so.3');
 var KOMBI = process.env.WOC_KOMBI = path.join(dir, 'kombi');
+/* A coding other than high_4_1 is read again before anything acts on it
+ * (coding.js settled): 50 ms apart here, not a second. */
+if (!process.env.WOC_CODING_SETTLE_MS) process.env.WOC_CODING_SETTLE_MS = '50';
 
 /* The provider's name of each KI_KOMBI_VARIANT the tests use. */
 var NAMES = { 0: 'nicht_aktiv', 1: 'high_35up', 2: 'mid_35up_apix', 7: 'high_4_1', 9: 'ic_box_high', 10: 'ic_box_mid' };
