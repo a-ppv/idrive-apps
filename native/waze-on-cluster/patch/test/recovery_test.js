@@ -1074,6 +1074,41 @@ test('restart record on a cold boot whose clock sets during the wait is counted 
     }
 });
 
+/* The real boot step looks at the restart records before it waits for the
+ * coding or a plan (runBoot), and startBoot counts with that look: recmgr
+ * deleting its restartInfo.xml meanwhile changes nothing. */
+test('restart records seen at the boot step\'s start count even when recmgr deletes them before startBoot (carplay)', async () => {
+    for (const deleted of [false, true]) {
+        const w = makeWorld({ wallBase: Date.UTC(2026, 10, 29, 10, 0, 0) });
+        w.runs = true;
+        w.install('carplay', 'proven');
+        let restoredAt = 0;
+        for (let i = 1; i <= 8; i++) {
+            const step = w.recovery('carplay', 'seen-' + i, { bootStep: true, restore: (fails, cb, why) => recovery.restoreTarget(w.T.carplay, true, fails, cb, 1000, why) });
+            step._bootMtimes = w.T.carplay.restartInfo.map((f) => { try { return fs.statSync(f).mtime.getTime(); } catch (e) { return null; } })
+                .filter((x) => x !== null);
+            if (deleted) w.T.carplay.restartInfo.forEach((f) => { try { fs.unlinkSync(f); } catch (e) {} });
+            const r = await startBoot(step);
+            if (r.action === 'restored') { restoredAt = i; break; }
+            w.svc.carplay.starts();
+            const watcher = w.recovery('carplay', 'seen-' + i);
+            await startBoot(watcher);
+            w.now.advance(61000);
+            await tick(watcher);
+            const info = path.join(w.dir, 'sin', 'recmgr', 'restartInfo.xml');
+            fs.writeFileSync(info, '<restartInfo/>\n');
+            fs.utimesSync(info, w.now.wall() / 1000, w.now.wall() / 1000);
+            END.powerCut(w);
+            w.now.advance(30000);
+            w.bootAt = w.now.wall();
+        }
+        assert(restoredAt > 0, 'deleted=' + deleted + ': restart records counted, turned off on boot ' + restoredAt);
+        if (deleted) assert.strictEqual(restoredAt, restoredAtKept, 'the same boot as with the records kept');
+        else restoredAtKept = restoredAt;
+    }
+});
+let restoredAtKept = 0;
+
 test('issue #290 replay: healthy drives that end with no shutdown mark, the head unit back up within a minute by its clock, keep the patch on', async () => {
     /* The starts of the 2026-11-30 logs: each ran healthy, none left a
      * shutdown mark or a restart record, and each next start read a clock
@@ -1356,7 +1391,6 @@ test('a plan still to make waits for a readable coding at the boot step, and the
     } finally { headUnit.coding(7); clearInmem(); }
 });
 
-/* recovery.codingMoved as a promise. */
 const moved = (name) => new Promise((resolve) => recovery.codingMoved(name, resolve));
 
 test('the boot step waits for a coding published late, and a passing rewrite of the folder turns nothing off: a plan made for high_4_1 is planned again once the folder names another cluster', async () => {

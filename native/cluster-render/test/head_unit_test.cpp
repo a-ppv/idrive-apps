@@ -61,7 +61,7 @@ int main(int argc, char **argv)
     const std::string highf = cld::head_unit_refused();
     ok("WOC_CMDLINE with HIGH F: runs", highf.empty(), highf);
     const std::string with3 = cld::head_unit_vsomeip3_refused();
-    ok("libvsomeip3 there: the iDrive 7 services run", with3.empty(), with3);
+    ok("libvsomeip3 there: the cluster services run", with3.empty(), with3);
     unlink(lib.c_str());
     std::ofstream(cmdline) << "console=ttyS0 hwvariant=HIGH quiet\n";
     const std::string rule = cld::head_unit_refused(), old_sw = cld::head_unit_vsomeip3_refused();

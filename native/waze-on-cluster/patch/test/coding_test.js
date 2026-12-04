@@ -117,15 +117,18 @@ function rewrite(d, steps) {
         '  s[1].forEach(function (n) { fs.writeFileSync(path.join(d, n), ""); }); }, s[0]); });\n';
     return cp.spawn(process.execPath, ['-e', js, d, JSON.stringify(steps)], { stdio: 'ignore' });
 }
-/* The same in this process, for settled(), whose waits are timers. */
+/* The same in this process, for settled(), whose waits are timers; the
+ * promise settles after its last step. */
 function rewriteHere(d, steps) {
-    steps.forEach(function (st) {
-        setTimeout(function () {
-            fs.readdirSync(d).forEach(function (n) { fs.unlinkSync(path.join(d, n)); });
-            st[1].forEach(function (n) { fs.writeFileSync(path.join(d, n), ''); });
-        }, st[0]);
-    });
-    return { exitCode: 0 };
+    return Promise.all(steps.map(function (st) {
+        return new Promise(function (r) {
+            setTimeout(function () {
+                fs.readdirSync(d).forEach(function (n) { fs.unlinkSync(path.join(d, n)); });
+                st[1].forEach(function (n) { fs.writeFileSync(path.join(d, n), ''); });
+                r();
+            }, st[0]);
+        });
+    }));
 }
 function exited(c) { return new Promise(function (r) { if (c.exitCode !== null) r(); else c.on('exit', function () { r(); }); }); }
 var pending = [];
@@ -133,21 +136,21 @@ pending.push(new Promise(function (done) {
     var d = folder(['high_4_1', 'high_35up']), w = rewriteHere(d, [[20, ['high_4_1']]]);
     coding.settled(d, function (cd) {
         ok('settled: two names for a moment, then high_4_1: high_4_1', cd.kombi === 'high_4_1', JSON.stringify(cd));
-        exited(w).then(done);
+        w.then(done);
     });
 }));
 pending.push(new Promise(function (done) {
     var d = folder(['high_4_1.tmp']), w = rewriteHere(d, [[20, ['high_35up']]]);
     coding.settled(d, function (cd) {
         ok('settled: a temporary name, then high_35up: high_35up (read twice)', cd.kombi === 'high_35up', JSON.stringify(cd));
-        exited(w).then(done);
+        w.then(done);
     });
 }));
 pending.push(new Promise(function (done) {
     var d = folder(['a.tmp']), w = rewriteHere(d, [[25, ['b.tmp']], [75, ['c.tmp']], [125, ['d.tmp']], [175, ['e.tmp']]]);
     coding.settled(d, function (cd) {
         ok('settled: a folder that keeps changing: unreadable', !!cd.err && /kept changing/.test(cd.err), JSON.stringify(cd));
-        exited(w).then(done);
+        w.then(done);
     });
 }));
 Promise.all(pending).then(function () {

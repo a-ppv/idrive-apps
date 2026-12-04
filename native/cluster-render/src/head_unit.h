@@ -27,7 +27,7 @@ namespace cld {
 /* Why our services must stay inert on this head unit; "" where they run. */
 std::string head_unit_refused();
 
-/* Why the iDrive 7 services cannot run on this head-unit software; "" when
+/* Why the cluster services cannot run on this head-unit software; "" when
  * it has libvsomeip3.so.3. */
 std::string head_unit_vsomeip3_refused();
 

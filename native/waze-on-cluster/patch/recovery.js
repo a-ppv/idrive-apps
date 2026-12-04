@@ -907,6 +907,7 @@ function Recovery(opts) {
     this._log = opts.log || log;
     this._after = opts.after || function (ms, fn) { return setTimeout(fn, ms); };
     this._restartMtimes = null;
+    this._bootMtimes = null;          // the boot step's first look at the restart records (startBoot)
 
     this.restoring = false;
     this._restored = [];        /* callbacks waiting for the restore to end */
@@ -1107,10 +1108,11 @@ Recovery.prototype._waitClock = function (cb) {
 Recovery.prototype.startBoot = function (cb) {
     cb = cb || function () {};
     var self = this;
-    /* Snapshot restart records before waiting: recmgr and crashhandler
-     * delete their restartInfo.xml when they start, in parallel with this
-     * step. */
-    this._restartMtimes = this._bootStep ? readRestartMtimes(this.target) : null;
+    /* Restart records as the boot step found them before it waited (for
+     * the coding or a plan): recmgr and crashhandler delete their
+     * restartInfo.xml when they start, in parallel with this step. */
+    this._restartMtimes = this._bootStep ? (this._bootMtimes || readRestartMtimes(this.target)) : null;
+    this._bootMtimes = null;
     /* First, whatever the count or the patch: an original that lacks the
      * access its service's user needs gets its mode and owner back. A stop
      * meanwhile waits for it, as for a restore (whenRestored), and nothing
@@ -1618,6 +1620,7 @@ function runBoot(name) {
         abandonRestore(exitBoot);
     }, BOOT_BOUND_MS).unref();
     var t0 = monoMs();
+    var mtimes = readRestartMtimes(t);
     if (t.name === 'carplay') {
         try {
             var kept = keepRestartRecords(t, RECORDS, boot.bootId());
@@ -1626,6 +1629,7 @@ function runBoot(name) {
     }
     rec = new Recovery({ target: t, bootStep: true, restore: function (fails, cb, why) { restoreTarget(t, true, fails, cb, BOOT_LOCK_WAIT_MS, why); },
         repairModes: function (cb) { repairModes(t, BOOT_LOCK_WAIT_MS, cb); } });
+    rec._bootMtimes = mtimes;
     function done(r) {
         log(t.name + ' boot check: ' + r.action + (r.patch ? ' (' + r.patch + ' patch, ' + r.fails + ' failed)' : '') +
             (r.repaired ? ', mode and owner set on ' + r.repaired + ' file' + (r.repaired === 1 ? '' : 's') : '') +
