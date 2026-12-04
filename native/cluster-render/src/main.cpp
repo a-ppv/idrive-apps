@@ -118,9 +118,6 @@ bool crs::service_config(const cld::Config &cfg, int generation, ServiceConfig *
     sc.ceiling.path = "/var/opt/cluster-render/state/upload-ceiling";
     sc.ceiling.user_set = ceiling_set;
     sc.ceiling.firmware = firmware_id("/etc");
-    /* The coding image's layout is iDrive 7's. */
-    if (generation == 7)
-        sc.ceiling.kombi = kombi_variant("/dev/shm/rawcodingdata");
     sc.tcp_tables = {"/proc/net/tcp", "/proc/net/tcp6"};
     return true;
 }

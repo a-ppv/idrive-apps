@@ -272,7 +272,7 @@ function readPlan() { try { return fs.readFileSync(path.join(SD, 'inmem-carplay.
 /* This version's plan of the app's patch made while the coding cannot be read, and its record's v. */
 function makePlanUnreadable() {
     var r = cp.spawnSync(process.execPath, ['-e', 'require(process.argv[1]).makePlan("carplay", ["--panel", "high", "--coding", process.argv[2]], 60000, function (e) { console.log(e ? "ERR " + e.message : "OK"); })',
-        path.join(NEW, 'inmem.js'), path.join(W, 'no-coding')], { encoding: 'utf8', env: IENV });
+        path.join(NEW, 'inmem.js'), path.join(W, 'no-coding')], { encoding: 'utf8', env: Object.assign({}, IENV, { WOC_KOMBI: path.join(W, 'no-coding') }) });
     var v = null;
     try { v = JSON.parse(fs.readFileSync(path.join(SD, 'inmem-carplay.json'), 'utf8')).v; } catch (e) {}
     return ((r.stdout || '').trim() || (r.stderr || '').trim().slice(-200)) + ' v' + v;

@@ -45,7 +45,9 @@ The Store installs it with the app `robertn_waze_cluster`; it requires
 `cluster-render` and `mgu-deploy` (`component.json`, `"requires"`).
 
 **Install.** The deploy tool runs `patchd.js activate` as root. On a car
-coded `KI_KOMBI_VARIANT` 7, or whose coding cannot be read (planned as 7),
+coded `KI_KOMBI_VARIANT` 7 (`high_4_1`, as the firmware's
+`/run/variant/kombi` names it), or whose coding cannot be read (planned as
+7),
 with any carplay build whose edit sites the
 patcher finds and verifies, it plans the patch in memory and arms
 CarPlay's next start, on trial until it has run healthy on that car (see

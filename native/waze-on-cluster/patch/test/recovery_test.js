@@ -1335,7 +1335,7 @@ test('a plan still to make waits for a readable coding at the boot step, and the
     if (!fs.existsSync(CARPLAY_BIN)) { console.log('     (skipped: CARPLAY_BIN not set)'); return; }
     makeWorld();
     fs.writeFileSync(CARPLAY, fs.readFileSync(CARPLAY_BIN), { mode: 0o755 });
-    const args = ['--panel', 'high', '--coding', process.env.WOC_CODING];
+    const args = ['--panel', 'high'];
     try {
         headUnit.coding(null);
         inmem.planFailed('carplay', args, 'the coding was not published yet');
@@ -1360,7 +1360,7 @@ test('a plan records the coding it was made for; one made for another coding tha
     if (!fs.existsSync(CARPLAY_BIN)) { console.log('     (skipped: CARPLAY_BIN not set)'); return; }
     makeWorld();
     fs.writeFileSync(CARPLAY, fs.readFileSync(CARPLAY_BIN), { mode: 0o755 });
-    const args = ['--panel', 'high', '--coding', process.env.WOC_CODING];
+    const args = ['--panel', 'high'];
     const planned = (c) => { headUnit.coding(c); return new Promise((resolve) => inmem.makePlan('carplay', args, 60000, (e, rec) => resolve(e ? e.message : rec))); };
     try {
         let rec = await planned(7);
@@ -1368,12 +1368,12 @@ test('a plan records the coding it was made for; one made for another coding tha
         assert.strictEqual(recovery.codingMoved('carplay'), false, 'the car reads 7: kept');
         headUnit.coding(null);
         assert.strictEqual(recovery.codingMoved('carplay'), false, 'the coding unreadable: kept');
-        headUnit.coding(4);
-        assert.strictEqual(recovery.codingMoved('carplay'), true, 'the car reads 4: planned again');
+        headUnit.coding(1);
+        assert.strictEqual(recovery.codingMoved('carplay'), true, 'the car reads high_35up: planned again');
         let m = inmem.readRecord('carplay');
         assert.deepStrictEqual([m.enabled, m.needsPlan, m.args, inmem.armed('carplay')], [true, true, args, false], 'a plan still to make, nothing armed');
         const again = await new Promise((resolve) => recovery.retryPlan('carplay', resolve, 0, 60000));
-        assert.deepStrictEqual([again, inmem.readRecord('carplay')], [false, null], 'coding 4: the plan refused, the record gone');
+        assert.deepStrictEqual([again, inmem.readRecord('carplay')], [false, null], 'high_35up: the plan refused, the record gone');
         clearInmem();
         rec = await planned(null);
         assert.deepStrictEqual([rec.coding, rec.v], ['unreadable', 2], 'made while the coding could not be read: a record releases before this one do not read');
@@ -1413,7 +1413,6 @@ test('a missing or corrupt state file restores nothing on its own; the boot is a
 });
 
 test('a patch of ours found in carplay\'s file is put back at the boot step at once, whatever the count or its record, nothing armed over it, our backup dropped, and recorded as a plan to make', async () => {
-    const CODING = process.env.WOC_CODING;
     for (const [kind, rec] of [['file-proven', null], ['file-unproven', null], ['file-trial', null], ['unknown', null],
         ['unknown', '{oops'], ['unknown', '{"patched":true,"proven":false}\n']]) {
         const what = kind + (rec ? ' ' + JSON.stringify(rec) : '');
@@ -1428,7 +1427,7 @@ test('a patch of ours found in carplay\'s file is put back at the boot step at o
         assert(!fs.existsSync(w.T.carplay.target + '.woc-orig') && !fs.existsSync(w.T.carplay.target + '.woc-orig.json') &&
             !fs.existsSync(record.recordPath(w.T.carplay.target)), what + ': no backup or record of ours left beside it');
         const m = inmem.readRecord('carplay');
-        assert.deepStrictEqual([m.enabled, m.needsPlan, m.args], [true, true, ['--panel', 'high', '--coding', CODING]],
+        assert.deepStrictEqual([m.enabled, m.needsPlan, m.args], [true, true, ['--panel', 'high']],
             what + ': a plan to make, for the watcher');
         assert(ro(), what + ': / read-only again');
     }

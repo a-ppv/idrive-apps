@@ -140,7 +140,7 @@ function targets(o) {
             foreignIn: function () { return require('./carplay_patch.js').foreignIn(o.carplay); },
             /* the plan's arguments for a patch in the file put back (drec, its record) */
             planArgs: function (drec) {
-                return ['--panel', 'high', '--coding', CODING];
+                return ['--panel', 'high'];
             },
             check: function (i, cur) {
                 if (!exists(o.carplay + '.woc-orig')) return null;
@@ -161,13 +161,13 @@ function targets(o) {
         aapd: {
             name: 'aapd', unit: 'aapd.service', target: o.aapd, files: [o.aapd, o.aapdConf], floors: [fileMode.EXEC, fileMode.READ],
             inmem: true,
-            foreignIn: function () { return require('./aapd_patch.js').foreignIn({ target: o.aapd, conf: o.aapdConf, coding: CODING }); },
+            foreignIn: function () { return require('./aapd_patch.js').foreignIn({ target: o.aapd, conf: o.aapdConf }); },
             /* the owner's density and turn-card setting, as patchd plans them */
             planArgs: function (drec) {
                 var ac = require('./aapd_conf.js'), dpi = parseInt(readText(path.join(dir, 'aa-density')), 10), card = readText(path.join(dir, 'aa-card')).trim();
                 if (ac.DENSITIES.indexOf(dpi) < 0) dpi = ac.DEFAULT_DPI;
                 if (ac.CARDS.indexOf(card) < 0) card = ac.DEFAULT_CARD;
-                return ['--conf', o.aapdConf, '--coding', CODING, '--dpi', String(dpi), '--card', card];
+                return ['--conf', o.aapdConf, '--dpi', String(dpi), '--card', card];
             },
             check: function (i, cur) {
                 var ap = require('./aapd_patch.js'), f = i ? o.aapdConf : o.aapd;
@@ -228,8 +228,6 @@ var RECORDS = process.env.WOC_RESTART_RECORDS || '/var/opt/waze-on-cluster/resta
 var RECORD_MAX = 64 * 1024;
 var RECORD_BOOTS = 5;
 var MOUNT = process.env.WOC_MOUNT || '/bin/mount';
-/* The cluster coding the plan reads (carplay_patch.js plan --coding). */
-var CODING = process.env.WOC_CODING || '/dev/shm/rawcodingdata';
 var PROC_MOUNTS = process.env.WOC_PROC_MOUNTS || '/proc/mounts';
 var PROC = process.env.WOC_PROC || '/proc';
 var boot = require('./boot_id.js');
@@ -1670,7 +1668,7 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
     if (!rec || !rec.needsPlan || rec.enabled !== true) { cb(false); return; }
     var until = monoMs() + (waitMs || 0);
     (function wait() {
-        var cd = require('./coding.js').readCoding(CODING);
+        var cd = require('./coding.js').readCoding();
         if (cd.err && monoMs() < until) { setTimeout(wait, 1000); return; }
         if (cd.err && !anyCoding) { log(name + ': the cluster coding cannot be read yet (' + cd.err + '); the watcher plans the patch'); cb(false); return; }
         var cur = inmem.readRecord(name);
@@ -1700,9 +1698,10 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
     })();
 }
 
-/* A plan made for another cluster coding than the car reads (one made
- * while the coding could not be read, or by a release that did not record
- * it, is for 7): it cannot work there, so its record becomes a plan still
+/* A plan made for another cluster coding than the car reads (the record
+ * keeps its KI_KOMBI_VARIANT, coding.js NUMBER; one made while the coding
+ * could not be read, or by a release that did not record it, is for 7,
+ * high_4_1): it cannot work there, so its record becomes a plan still
  * to make, nothing is armed for the next start, and retryPlan plans it for
  * the coding the car reads, with every check a plan has. Only a coding
  * that reads, and a record that describes the file as it is, count.
@@ -1710,12 +1709,12 @@ function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
 function codingMoved(name) {
     var rec = inmem.readRecord(name);
     if (!rec || rec.enabled !== true || rec.needsPlan || !inmem.describes(name, rec)) return false;
-    var cd = require('./coding.js').readCoding(CODING), was = typeof rec.coding === 'number' ? rec.coding : 7;
-    if (cd.err || cd.variant === was) return false;
-    log(name + ': the patch was planned for KI_KOMBI_VARIANT ' + was + ' and the car reads ' + cd.variant + ': planned again for it');
+    var coding = require('./coding.js'), cd = coding.readCoding(), was = typeof rec.coding === 'number' ? rec.coding : 7;
+    if (cd.err || coding.NUMBER[cd.kombi] === was) return false;
+    log(name + ': the patch was planned for KI_KOMBI_VARIANT ' + was + ' and the car reads ' + cd.kombi + ': planned again for it');
     try {
         inmem.disarm(name);
-        inmem.planFailed(name, rec.args || [], 'planned for KI_KOMBI_VARIANT ' + was + ', the car reads ' + cd.variant);
+        inmem.planFailed(name, rec.args || [], 'planned for KI_KOMBI_VARIANT ' + was + ', the car reads ' + cd.kombi);
     } catch (e) { log(name + ': ' + e.message); return false; }
     return true;
 }
@@ -1725,7 +1724,7 @@ function codingMoved(name) {
 function whenCoding(ms, cb) {
     var until = monoMs() + ms;
     (function poll() {
-        if (!require('./coding.js').readCoding(CODING).err) { cb(); return; }
+        if (!require('./coding.js').readCoding().err) { cb(); return; }
         if (monoMs() < until) setTimeout(poll, 1000);
     })();
 }

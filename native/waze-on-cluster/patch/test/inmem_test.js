@@ -34,7 +34,7 @@ function test(name, fn, needsBin) { tests.push({ name, fn, needsBin }); }
 const P = inmem.paths('carplay');
 
 function plan(args) {
-    return new Promise((res, rej) => inmem.makePlan('carplay', ['--panel', 'high', '--coding', hu.CODING].concat(args || []), 60000, (e, r) => e ? rej(e) : res(r)));
+    return new Promise((res, rej) => inmem.makePlan('carplay', ['--panel', 'high'].concat(args || []), 60000, (e, r) => e ? rej(e) : res(r)));
 }
 
 test('a plan of the stock build: the record on trial, the overlay reads patched, the file untouched', async () => {
@@ -58,7 +58,7 @@ test('the plan of a patched file is refused; a changed file or plan is no longer
     const buf = fs.readFileSync(T);
     buf[0x2ba4f0] = 0xbc;
     fs.writeFileSync(T + '.patched', buf);
-    const r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--target', T + '.patched', '--panel', 'high', '--coding', hu.CODING, '--out', path.join(dir, 'x.plan')], { encoding: 'utf8' });
+    const r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--target', T + '.patched', '--panel', 'high', '--out', path.join(dir, 'x.plan')], { encoding: 'utf8' });
     assert.notStrictEqual(r.status, 0);
     assert(/pristine build/.test(r.stderr), r.stderr);
     const t = new Date(Date.now() - 5000);
@@ -276,7 +276,7 @@ test('woc-patch.sh off: the next start runs carplay as it ships, the record turn
 }, true);
 
 test('the patcher\'s refusals of a file are conflicts; a failure a later try may not meet is not', () => {
-    ['refusing: head unit: unknown variant is not supported', 'refusing: not supported on this cluster (KI_KOMBI_VARIANT 9; the map is made for KI_KOMBI_VARIANT 7)',
+    ['refusing: head unit: unknown variant is not supported', 'refusing: not supported on this cluster (kombi ic_box_high; the map is made for high_4_1)',
         'refusing: variant: not found', 'in memory needs the pristine build on disk: variant edited',
         'refusing: the edited image does not verify (sink)', 'refusing: the plan does not reproduce the edited image (bytes differ)'].forEach((w) => assert.strictEqual(inmem.refusal(w), true, w));
     ['cannot read /usr/bin/carplay: EIO: i/o error'].forEach((w) => assert.strictEqual(inmem.refusal(w), false, w));
@@ -285,9 +285,9 @@ test('the patcher\'s refusals of a file are conflicts; a failure a later try may
     /* each refusal as the conflict patchd reports, in the words the app maps */
     [['refusing: variant: not found', 'not patchable: variant: not found'],
      ['refusing: head unit: unknown variant is not supported', 'not supported on this car (head unit: unknown variant is not supported)'],
-     ['refusing: not supported on this car (KI_KOMBI_VARIANT 0: no cluster display is coded)', 'not supported on this car (KI_KOMBI_VARIANT 0: no cluster display is coded)'],
-     ['refusing: not supported on this cluster (KI_KOMBI_VARIANT 4; the map is made for KI_KOMBI_VARIANT 7)', 'not supported on this cluster (KI_KOMBI_VARIANT 4; the map is made for KI_KOMBI_VARIANT 7)'],
-     ['refusing: built in on this cluster (KI_KOMBI_VARIANT 9: CarPlay and Android Auto stream the cluster map themselves)', 'built in on this cluster (KI_KOMBI_VARIANT 9: CarPlay and Android Auto stream the cluster map themselves)'],
+     ['refusing: not supported on this car (kombi nicht_aktiv: no cluster display is coded)', 'not supported on this car (kombi nicht_aktiv: no cluster display is coded)'],
+     ['refusing: not supported on this cluster (kombi high_35up; the map is made for high_4_1)', 'not supported on this cluster (kombi high_35up; the map is made for high_4_1)'],
+     ['refusing: built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)', 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)'],
      ['refusing: /etc/aapd.conf: no number SCREENS/KOMBI_DISPLAY/DIMENSIONS/12.3/SA_WIDTHPIXELS', 'aapd.conf not usable: no number SCREENS/KOMBI_DISPLAY/DIMENSIONS/12.3/SA_WIDTHPIXELS'],
      ['in memory needs the pristine build on disk: variant edited', 'in memory needs the pristine build on disk: variant edited']].forEach((c) => assert.strictEqual(inmem.refusalConflict(c[0]), c[1], c[0]));
 });

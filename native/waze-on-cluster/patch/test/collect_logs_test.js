@@ -105,12 +105,14 @@ mk('var/opt/waze-on-cluster/boot-recovery.json', '{"fails":0,"unknown":1,"arm":n
 mk('var/opt/waze-on-cluster/shutdown', 'b1 running ran up 900\n');
 mk('var/opt/waze-on-cluster/shutdown-aapd', 'b1 stopped up 900\n');
 mk('var/opt/waze-on-cluster/aa-boot-recovery.json', '{"fails":1,"unknown":0,"arm":null,"prev":"b1","starts":null,"ended":null}\n');
-/* the coding image: KI_KOMBI_VARIANT 7, a VIN elsewhere in it */
+/* the coding image with a VIN in it, and the cluster the firmware's
+ * provider publishes for its KI_KOMBI_VARIANT 7 */
 var coding = Buffer.alloc(0x1030);
 coding[0x28] = 0x09;
 coding[0x2c + 0x75a] = 7 << 1;
 coding.write('WBA8E9C50GK123456', 0x100);
 mk('dev/shm/rawcodingdata', coding);
+mk('run/variant/kombi/high_4_1', '');
 /* the deploy tool: its version, the tools, state.json with what must stay */
 fs.mkdirSync(path.join(U, 'var/opt/mgu-deploy/versions/0.8.9'), { recursive: true });
 fs.symlinkSync('versions/0.8.9', path.join(U, 'var/opt/mgu-deploy/current'));
@@ -181,7 +183,7 @@ assert.strictEqual(get('patch-record-aapd.json'), fs.readFileSync(path.join(U, '
     assert.strictEqual(get(n), fs.readFileSync(path.join(U, 'var/opt/waze-on-cluster', ['boot-recovery.json', 'shutdown', 'shutdown-aapd'][i]), 'utf8'), n);
 });
 assert.strictEqual(get('aa-boot-recovery.json'), fs.readFileSync(path.join(U, 'var/opt/waze-on-cluster/aa-boot-recovery.json'), 'utf8'));
-assert.strictEqual(get('coding.txt'), 'KI_KOMBI_VARIANT 7\n');
+assert.strictEqual(get('coding.txt'), 'kombi high_4_1\n');
 assert(/^target: +\/usr\/bin\/aapd$|^error: /m.test(get('aapd-status.txt')), get('aapd-status.txt'));
 assert(/^file: +\/usr\/bin\/aapd$|^error: /m.test(get('aapd-probe.txt')), get('aapd-probe.txt'));
 assert.strictEqual(get('deploy.txt'), 'mgu-deploy 0.8.9\ntools installed (/var/opt/<id>/current):\n  tool cluster-render 0.4.3\n' +

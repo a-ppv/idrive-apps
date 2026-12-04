@@ -223,7 +223,7 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   it (each with a target shown 10 min in all and no removal) the next drive
   tries one step higher, and keeps it if that drive is clean; a removal
   there keeps the old ceiling and starts the count over. A firmware update
-  or another KOMBI variant forgets it. `upload_kb_per_s` set in the local
+  forgets it. `upload_kb_per_s` set in the local
   conf is the ceiling, and the remembered one is not used.
 - **What the log keeps.** One `INCIDENT` line each time a shown target is
   lost (why, the cap and ceiling, how long it was shown) and when it is

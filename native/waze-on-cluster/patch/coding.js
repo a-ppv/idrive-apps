@@ -1,40 +1,59 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* coding.js — cluster coding reader (/dev/shm/rawcodingdata) shared by
- * carplay_patch.js, aapd_patch.js, recovery.js, patchd.js and logs_extra.js.
+/* coding.js — the cluster the car is coded with, shared by carplay_patch.js,
+ * aapd_patch.js, recovery.js, patchd.js and logs_extra.js.
  *
- * /dev/shm/rawcodingdata, published by CodingShmApp: a 0x2c byte header
- * (flags at 0x28, 0x09 = valid coding) and the coding blocks. CodingKOMBI_HUD
- * is the 150 bytes at block offset 0x75a; KI_KOMBI_VARIANT is
- * getBits(0, 0x7e, 1) of it.
+ * The firmware's Runtime Variant Provider (runvariantp.service, before
+ * basic.target) reads KOMBI_HUD.KI_KOMBI_VARIANT with the firmware's own
+ * coding layout and publishes it as the one file in /run/variant/kombi,
+ * named for the value: high_4_1 (7), ic_box_high (9), ic_box_mid (10),
+ * nicht_aktiv (0), high_35up (1), mid_35up_apix (2), ... The folder is
+ * root's and sin_rvp's only. --kombi <dir> or WOC_KOMBI points it elsewhere
+ * for tests.
  *
  * Node 8 on the unit, no dependencies. */
 'use strict';
 
 var fs = require('fs');
 
-var CODING = { size: 0x1030, flags: 0x28, valid: 0x09, at: 0x2c + 0x75a, mask: 0x7e, shift: 1, want: 7 };
-var BUILT_IN = [9, 10];
+var KOMBI_DIR = '/run/variant/kombi';
+/* The cluster the map is made for (KI_KOMBI_VARIANT 7), the ones that
+ * stream the map themselves (9, 10), and no cluster display (0). */
+var WANT = 'high_4_1';
+var BUILT_IN = ['ic_box_high', 'ic_box_mid'];
+var NONE = 'nicht_aktiv';
 
-/* {variant} or {err}. */
-function readCoding(p) {
-    var b = null;
-    try { b = fs.readFileSync(p); } catch (e) {}
-    if (!b) return { err: p + ' unreadable' };
-    if (b.length !== CODING.size) return { err: p + ' is ' + b.length + ' bytes, not ' + CODING.size };
-    if ((b[CODING.flags] & 0x0f) !== CODING.valid) return { err: 'coding not valid (flags 0x' + b[CODING.flags].toString(16) + ')' };
-    return { variant: (b[CODING.at] & CODING.mask) >> CODING.shift };
+/* KI_KOMBI_VARIANT of the names the firmware's provider gives for them,
+ * where known: what a patch record keeps (inmem.js), as releases before
+ * this one read it. */
+var NUMBER = { nicht_aktiv: 0, high_35up: 1, mid_35up_apix: 2, high_4_1: 7, ic_box_high: 9, ic_box_mid: 10 };
+
+function kombiDir(dir) { return dir || process.env.WOC_KOMBI || KOMBI_DIR; }
+
+/* {kombi} or {err}. */
+function readCoding(dir) {
+    var d = kombiDir(dir), names;
+    try { names = fs.readdirSync(d); } catch (e) { return { err: d + ' unreadable' }; }
+    if (names.length !== 1) return { err: d + ' holds ' + (names.length ? names.length + ' names' : 'nothing') };
+    if (!/^[A-Za-z0-9_]+$/.test(names[0])) return { err: d + ' holds an unexpected name' };
+    return { kombi: names[0] };
 }
 
-/* Why the patch is not for a coding readCoding read ({variant} or {err}),
- * or null. KI_KOMBI_VARIANT 7 is the supported cluster; 9 and 10 stream the
- * map natively; 0 codes no cluster display; an unreadable coding is planned
- * as 7 on trial. */
+/* Why the patch is not for a coding readCoding read ({kombi} or {err}), or
+ * null. high_4_1 is the supported cluster; ic_box_high and ic_box_mid
+ * stream the map natively; nicht_aktiv codes no cluster display; a coding
+ * that cannot be read is planned as high_4_1 on trial. */
 function codingRefusal(cd) {
-    if (cd.err || cd.variant === CODING.want) return null;
-    return cd.variant === 0 ? 'not supported on this car (KI_KOMBI_VARIANT 0: no cluster display is coded)'
-        : BUILT_IN.indexOf(cd.variant) >= 0 ? 'built in on this cluster (KI_KOMBI_VARIANT ' + cd.variant + ': CarPlay and Android Auto stream the cluster map themselves)'
-        : 'not supported on this cluster (KI_KOMBI_VARIANT ' + cd.variant + '; the map is made for KI_KOMBI_VARIANT ' + CODING.want + ')';
+    if (cd.err || cd.kombi === WANT) return null;
+    return cd.kombi === NONE ? 'not supported on this car (kombi ' + NONE + ': no cluster display is coded)'
+        : BUILT_IN.indexOf(cd.kombi) >= 0 ? 'built in on this cluster (kombi ' + cd.kombi + ': CarPlay and Android Auto stream the cluster map themselves)'
+        : 'not supported on this cluster (kombi ' + cd.kombi + '; the map is made for ' + WANT + ')';
 }
 
-module.exports = { CODING: CODING, BUILT_IN: BUILT_IN, readCoding: readCoding, codingRefusal: codingRefusal };
+/* The status line of a coding readCoding read (patchd reads it back with
+ * STATUS_RE: the name, or no match when unreadable). */
+function statusText(cd) { return cd.err ? 'unreadable (' + cd.err + ')' : 'kombi ' + cd.kombi; }
+var STATUS_RE = /^kombi ([A-Za-z0-9_]+)$/;
+
+module.exports = { KOMBI_DIR: KOMBI_DIR, WANT: WANT, NUMBER: NUMBER, BUILT_IN: BUILT_IN, NONE: NONE, kombiDir: kombiDir, readCoding: readCoding,
+    codingRefusal: codingRefusal, statusText: statusText, STATUS_RE: STATUS_RE };

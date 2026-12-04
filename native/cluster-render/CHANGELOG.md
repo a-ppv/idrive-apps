@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The remembered upload ceiling is kept per head-unit software version only.
+
 On head-unit software without vsomeip 3 (2019 software), the service stays idle and answers every app with Not supported, instead of failing at each start.
 
 ## 0.8.23

@@ -21,8 +21,8 @@
  *       restart-record-<n>-<boot id>-<recmgr|crashhandler>.xml
  *                          the restart records the carplay boot step kept
  *                          (recovery.js keepRestartRecords)
- *       coding.txt         the cluster coding's KI_KOMBI_VARIANT, the number
- *                          only (aapd_patch.js readCoding)
+ *       coding.txt         the cluster the car is coded with, the name only
+ *                          (coding.js readCoding)
  *       deploy.txt         the deploy tool's version; each tool installed
  *                          (/var/opt/<id>/current/component.json: id, kind,
  *                          version); and from the deploy tool's state.json
@@ -112,6 +112,7 @@ var INCIDENTS = 2000;
 var SCRUB_MS = Number(process.env.WOC_SCRUB_MS) || 60000;
 var SCRUB_FILE_MAX = 8 * 1024 * 1024;
 var CODING = '/dev/shm/rawcodingdata';
+var KOMBI = require('./coding.js').KOMBI_DIR;
 var CONTEXTS = 3;
 var CONTEXT_MAX = 4 * 1024 * 1024;
 var DUMPS = [SIN + '/crashhandler/coredumps', SIN + '/crashhandler/gpu_hangs', SIN + '/gcd', SIN + '/dlt-cdh', '/var/opt/kerneldump'];
@@ -179,8 +180,8 @@ function str(v) { return typeof v === 'string' || typeof v === 'number' ? String
 /* ---- report ---------------------------------------------------------------- */
 
 function codingText() {
-    var cd = require('./coding.js').readCoding(r(CODING));
-    return (cd.err ? 'unreadable (' + cd.err + ')' : 'KI_KOMBI_VARIANT ' + cd.variant) + '\n';
+    var coding = require('./coding.js');
+    return coding.statusText(coding.readCoding(r(KOMBI))) + '\n';
 }
 
 function deployText() {
