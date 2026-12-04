@@ -88,8 +88,8 @@
  *   carplay_patch.js verify  [--target <file>]
  *
  * Default target /usr/bin/carplay, the cluster coding from $WOC_KOMBI or
- * /run/variant/kombi (coding.js). --coding, which earlier releases' records
- * pass, is accepted and ignored. status, probe, plan, overlay and verify
+ * /run/variant/kombi (coding.js). --coding, which the records of releases up
+ * to 0.14.28 hold in their arguments, is accepted and ignored. status, probe, plan, overlay and verify
  * only read the file.
  */
 'use strict';

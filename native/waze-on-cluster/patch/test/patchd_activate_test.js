@@ -776,6 +776,20 @@ async function main() {
             rec() === null && !armed() && marker() === null && !r.result.reboot && r.result.conflict === c[2] && ro(), JSON.stringify(r.result));
         headUnit.set(headUnit.HIGH);
     });
+    /* Head-unit software with vsomeip 2 only: the same refusal. */
+    var NO3 = 'not supported on this car (head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3))';
+    fresh(SRCBUF);
+    headUnit.vsomeip3(false);
+    r = hook('activate');
+    ok('no libvsomeip3: activate plans nothing, no backup, no marker, conflict', r.code === 0 && disk() === sha(SRCBUF) && !fs.existsSync(BAK) &&
+        rec() === null && !armed() && marker() === null && !r.result.reboot && r.result.conflict === NO3 && ro(),
+        JSON.stringify(r.result));
+    st = await daemonStatus();
+    ok('no libvsomeip3: patchd reports the original and the conflict', st.state === 'original' && st.conflict === NO3, JSON.stringify(st));
+    m = await daemonCommand({ cmd: 'apply', panel: 'high', mode: 'avb' }, function (x) { return x.ev === 'refused'; });
+    ok('no libvsomeip3: patchd refuses CarPlay\'s Patch button, nothing planned', m.reason === NO3.slice('not supported on this car ('.length, -1) &&
+        disk() === sha(SRCBUF) && rec() === null && marker() === null && ro(), JSON.stringify(m));
+    headUnit.vsomeip3(true);
     [['MID', headUnit.MID], ['HIGH F', headUnit.HIGHF]].forEach(function (v) {
         fresh(SRCBUF);
         headUnit.set(v[1]);

@@ -55,9 +55,11 @@ std::string head_unit_refused()
     std::stringstream ss;
     ss << f.rdbuf();
     const std::string cmd = ss.str();
-    const std::string why = head_unit_rule(&cmd);
-    if (!why.empty())
-        return why;
+    return head_unit_rule(&cmd);
+}
+
+std::string head_unit_vsomeip3_refused()
+{
     const char *lib = std::getenv("WOC_VSOMEIP3");
     const bool vsomeip3 = lib && *lib ? access(lib, F_OK) == 0
                                       : access("/usr/lib/libvsomeip3.so.3", F_OK) == 0 || access("/lib/libvsomeip3.so.3", F_OK) == 0;

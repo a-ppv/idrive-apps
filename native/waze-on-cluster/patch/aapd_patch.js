@@ -63,8 +63,8 @@
  *   aapd_patch.js revert  [--target ...] [--conf ...] [--yes] [--force] [--drop-backup]
  *
  * The cluster coding comes from --kombi, $WOC_KOMBI or /run/variant/kombi
- * (coding.js); --coding, which earlier releases' records pass, is accepted
- * and ignored. Every write is an atomic rename. A revert takes effect when aapd next
+ * (coding.js); --coding, which the records of releases up to 0.14.28 hold
+ * in their arguments, is accepted and ignored. Every write is an atomic rename. A revert takes effect when aapd next
  * starts; each file keeps its original's owner and mode, aapd executable and
  * aapd.conf readable by aapd.service's user (file_mode.js). status, probe,
  * plan and overlay only read aapd and aapd.conf.

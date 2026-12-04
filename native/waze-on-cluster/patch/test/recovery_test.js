@@ -1356,6 +1356,30 @@ test('a plan still to make waits for a readable coding at the boot step, and the
     } finally { headUnit.coding(7); clearInmem(); }
 });
 
+test('the boot step waits for a coding published late: a plan made for high_4_1 is planned again once the folder names another cluster', async () => {
+    if (!fs.existsSync(CARPLAY_BIN)) { console.log('     (skipped: CARPLAY_BIN not set)'); return; }
+    makeWorld();
+    fs.writeFileSync(CARPLAY, fs.readFileSync(CARPLAY_BIN), { mode: 0o755 });
+    try {
+        headUnit.coding(7);
+        const rec = await new Promise((resolve) => inmem.makePlan('carplay', ['--panel', 'high'], 60000, (e, r) => resolve(e ? e.message : r)));
+        assert.strictEqual(rec.coding, 7, 'made for 7');
+        headUnit.kombiDir(headUnit.KOMBI, null);
+        let t0 = Date.now();
+        await new Promise((resolve) => recovery.codingRead(400, resolve));
+        assert(Date.now() - t0 >= 350, 'no folder: waited its bound');
+        assert.strictEqual(recovery.codingMoved('carplay'), false, 'no folder: the plan kept');
+        setTimeout(() => headUnit.kombiDir(headUnit.KOMBI, 1), 300);
+        t0 = Date.now();
+        await new Promise((resolve) => recovery.codingRead(5000, resolve));
+        assert(Date.now() - t0 < 2000, 'published late: read as soon as it is there, ' + (Date.now() - t0) + ' ms');
+        assert.strictEqual(recovery.codingMoved('carplay'), true, 'published late as high_35up: planned again');
+        t0 = Date.now();
+        await new Promise((resolve) => recovery.codingRead(5000, resolve));
+        assert(Date.now() - t0 < 50, 'readable: no wait');
+    } finally { headUnit.coding(7); clearInmem(); }
+});
+
 test('a plan records the coding it was made for; one made for another coding than the car reads is planned again for it, which refuses a coding the patch is not made for', async () => {
     if (!fs.existsSync(CARPLAY_BIN)) { console.log('     (skipped: CARPLAY_BIN not set)'); return; }
     makeWorld();
@@ -2784,6 +2808,23 @@ test('a refused head unit: a patch of ours is restored before its service starts
         assert(w.logs.some((l) => l === headUnit.REFUSED + '; restoring the original ' + name), w.logs.join('\n'));
         assert.deepStrictEqual(w.events.slice(-1), [name + '-start:original'], 'restored before it starts');
         assert.deepStrictEqual([w.state(name).fails, w.state(name).arm], [0, null], 'nothing armed');
+        assert.strictEqual(w.rec(name).by, 'refused', 'not a restore after errors');
+    }
+});
+
+test('head-unit software without vsomeip 3: a patch of ours is restored before its service starts, as on any refused head unit', async () => {
+    const NO3 = 'head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3)';
+    for (const [name, kind] of [['carplay', 'unproven'], ['aapd', 'proven']]) {
+        const w = makeWorld();
+        w.install(name, kind);
+        fs.writeFileSync(w.T[name].state, JSON.stringify({ fails: 0, unknown: 0, arm: { boot: 'A', at: Date.now(), patch: kind, crashes: 0, ran: true, confirmed: true, clean: false } }));
+        headUnit.vsomeip3(false);
+        try {
+            const { steps } = await bootUp(w, 'B', [name]);
+            assert.strictEqual(steps[name].action, 'restored', name + ' ' + kind);
+        } finally { headUnit.vsomeip3(true); }
+        assert(w.logs.some((l) => l === NO3 + '; restoring the original ' + name), w.logs.join('\n'));
+        assert.deepStrictEqual(w.events.slice(-1), [name + '-start:original'], 'restored before it starts');
         assert.strictEqual(w.rec(name).by, 'refused', 'not a restore after errors');
     }
 });

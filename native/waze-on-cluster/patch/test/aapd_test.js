@@ -74,9 +74,9 @@ function exited(c) {
 }
 
 /* u's cluster coding: KI_KOMBI_VARIANT v as the firmware's provider
- * publishes it (u.kombi, this release's) and as CodingShmApp's image
- * (u.coding, earlier releases'); flags other than 0x09 make it unreadable
- * (head_unit_env.js). */
+ * publishes it (u.kombi, which the patchers here read) and as CodingShmApp's
+ * image (u.coding, which the released patchers the tests run read); flags
+ * other than 0x09 make it unreadable (head_unit_env.js). */
 function setCoding(u, v, flags) {
     fs.writeFileSync(u.coding, headUnit.codingImage(v, flags));
     headUnit.kombiDir(u.kombi, v, flags !== undefined && flags !== 0x09);
@@ -177,8 +177,7 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     /* high_4_1 (KI_KOMBI_VARIANT 7) is planned, and a coding that cannot be
      * read as 7 (its record says so); 0 (no cluster display) and every other
      * cluster are refused, as a refusal of the car. */
-    [['an empty folder', function (u) { setCoding(u, 7, 0x0b); }], ['two names', function (u) { fs.writeFileSync(path.join(u.kombi, 'high_35up'), ''); }],
-     ['no folder', function (u) { headUnit.kombiDir(u.kombi, null); }]].forEach(function (c) {
+    [['an empty folder', function (u) { setCoding(u, 7, 0x0b); }], ['no folder', function (u) { headUnit.kombiDir(u.kombi, null); }]].forEach(function (c) {
         var u = unit();
         c[1](u);
         var r = plan(u);
@@ -189,9 +188,11 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     ok('coding 7: planned, the summary names it', r.code === 0 && r.sum.coding === 'ok' && r.sum.variant === 7, r.out);
     [[0, 'not supported on this car (kombi nicht_aktiv: no cluster display is coded)'], [9, 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)'],
      [10, 'built in on this cluster (kombi ic_box_mid: CarPlay and Android Auto stream the cluster map themselves)'], [1, 'not supported on this cluster (kombi high_35up; the map is made for high_4_1)'],
-     [2, 'not supported on this cluster (kombi mid_35up_apix; the map is made for high_4_1)']].forEach(function (c) {
+     [2, 'not supported on this cluster (kombi mid_35up_apix; the map is made for high_4_1)'],
+     ['two names', 'not supported on this cluster (kombi unexpected; the map is made for high_4_1)']].forEach(function (c) {
         var u = unit();
-        setCoding(u, c[0]);
+        if (c[0] === 'two names') fs.writeFileSync(path.join(u.kombi, 'high_35up'), '');
+        else setCoding(u, c[0]);
         r = plan(u);
         var words = (/^error: (.*)$/m.exec(r.out) || [])[1] || '';
         ok('coding ' + c[0] + ': the plan refused, a refusal of the car in the words patchd reports, nothing written', r.code === 1 && words === 'refusing: ' + c[1] &&
@@ -647,7 +648,7 @@ function patchdUnit(opts) {
     t.env = Object.assign({}, process.env, {
         WOC_PRELOAD_LIB: path.join(d, 'libwocpatch.so'), WOC_PASSWD: path.join(d, 'passwd'), WOC_PRELOAD_DIR: t.run, WOC_AAPD_RUN_CONF: t.runConf,
         PATH: path.join(d, 'bin') + path.delimiter + process.env.PATH,
-        WOC_PATCH_SOCK: path.join(t.shm, 'patch.sock'), WOC_CARPLAY: t.carplay, WOC_AAPD: t.bin, WOC_AAPD_CONF: t.conf, WOC_CODING: t.coding, WOC_KOMBI: t.kombi,
+        WOC_PATCH_SOCK: path.join(t.shm, 'patch.sock'), WOC_CARPLAY: t.carplay, WOC_AAPD: t.bin, WOC_AAPD_CONF: t.conf, WOC_KOMBI: t.kombi,
         WOC_DF: t.df, WOC_MOUNT: mount, WOC_PROC_MOUNTS: t.mounts, WOC_PROC: t.proc, WOC_RECMGR_CONF: t.recmgr,
         WOC_RECMGR_AT_BOOT: path.join(d, 'none.json'), WOC_PROC_STAT: path.join(d, 'stat'), WOC_BOOT_ID: path.join(d, 'none'),
         WOC_UNIT_DIRS: path.join(d, 'units'), WOC_CAPTURE_SOCK: path.join(d, 'none.sock'), WOC_DLT_RECEIVE: path.join(d, 'none'),
@@ -1729,7 +1730,7 @@ async function recoveryTests() {
         return Number(re.exec(fs.readFileSync(path.join(PATCH, '..', 'systemd', 'waze-on-cluster-aa-boot.service'), 'utf8'))[1]) * 1000 > recovery.BOOT_BOUND_MS + 5000;
     }));
     var unitText = fs.readFileSync(path.join(PATCH, '..', 'systemd', 'waze-on-cluster-aa-boot.service'), 'utf8');
-    ok('the aa boot unit runs before aapd.service, after the coding, a oneshot', /^Before=aapd\.service$/m.test(unitText) && /^After=.*codingshm\.service/m.test(unitText) &&
+    ok('the aa boot unit runs before aapd.service, after the coding, a oneshot', /^Before=aapd\.service$/m.test(unitText) && /^After=.*runvariantp\.service/m.test(unitText) &&
         /^Type=oneshot$/m.test(unitText) && /recovery\.js boot aapd$/m.test(unitText));
     var dropin = fs.readFileSync(path.join(PATCH, '..', 'systemd', 'aapd.service.d', '50-waze-on-cluster.conf'), 'utf8');
     ok('aapd.service\'s drop-in reads the env file of an armed start, optional', /^EnvironmentFile=-\/run\/woc-preload\/aapd\.env$/m.test(dropin) &&
@@ -1749,6 +1750,12 @@ function headUnitTests() {
     headUnit.set(headUnit.NONE);
     var r = plan(t);
     ok('no hwvariant=: the aapd plan refuses with the reason line, writes nothing', r.code !== 0 && r.out === 'error: refusing: ' + NOT + '\n' && untouched(t) && !fs.existsSync(r.plan), r.out);
+    headUnit.set(headUnit.HIGH);
+    headUnit.vsomeip3(false);
+    r = plan(t);
+    ok('no libvsomeip3: the aapd plan refuses with the reason line, writes nothing', r.code !== 0 &&
+        r.out === 'error: refusing: head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3)\n' && untouched(t) && !fs.existsSync(r.plan), r.out);
+    headUnit.vsomeip3(true);
     headUnit.set(null);
     r = plan(t);
     ok('no kernel command line: the aapd plan refuses, writes nothing', r.code !== 0 && /unknown variant is not supported \(kernel command line unreadable\)/.test(r.out) && untouched(t), r.out);

@@ -7,9 +7,10 @@
  * basic.target) reads KOMBI_HUD.KI_KOMBI_VARIANT with the firmware's own
  * coding layout and publishes it as the one file in /run/variant/kombi,
  * named for the value: high_4_1 (7), ic_box_high (9), ic_box_mid (10),
- * nicht_aktiv (0), high_35up (1), mid_35up_apix (2), ... The folder is
- * root's and sin_rvp's only. --kombi <dir> or WOC_KOMBI points it elsewhere
- * for tests.
+ * nicht_aktiv (0), high_35up (1), mid_35up_apix (2), ...; a value outside
+ * its table as nicht_aktiv. Every name in its table is letters, digits and
+ * underscores. The folder is root's and sin_rvp's only. --kombi <dir> or
+ * WOC_KOMBI points it elsewhere for tests.
  *
  * Node 8 on the unit, no dependencies. */
 'use strict';
@@ -24,19 +25,31 @@ var BUILT_IN = ['ic_box_high', 'ic_box_mid'];
 var NONE = 'nicht_aktiv';
 
 /* KI_KOMBI_VARIANT of the names the firmware's provider gives for them,
- * where known: what a patch record keeps (inmem.js), as releases before
- * this one read it. */
+ * where known: what a patch record keeps (inmem.js), the number every
+ * release's boot recovery compares. */
 var NUMBER = { nicht_aktiv: 0, high_35up: 1, mid_35up_apix: 2, high_4_1: 7, ic_box_high: 9, ic_box_mid: 10 };
 
 function kombiDir(dir) { return dir || process.env.WOC_KOMBI || KOMBI_DIR; }
 
-/* {kombi} or {err}. */
+/* {kombi} or {err}: a folder that cannot be read or holds nothing (not
+ * published yet) is unreadable. One that holds anything but one name of
+ * letters, digits and underscores is no folder the provider writes: kombi
+ * UNEXPECTED, a cluster the patch is not made for, with what it holds in
+ * held. */
+var UNEXPECTED = 'unexpected';
 function readCoding(dir) {
     var d = kombiDir(dir), names;
     try { names = fs.readdirSync(d); } catch (e) { return { err: d + ' unreadable' }; }
-    if (names.length !== 1) return { err: d + ' holds ' + (names.length ? names.length + ' names' : 'nothing') };
-    if (!/^[A-Za-z0-9_]+$/.test(names[0])) return { err: d + ' holds an unexpected name' };
-    return { kombi: names[0] };
+    if (!names.length) return { err: d + ' holds nothing' };
+    if (names.length === 1 && /^[A-Za-z0-9_]+$/.test(names[0])) return { kombi: names[0] };
+    return { kombi: UNEXPECTED, held: JSON.stringify(names.sort()) };
+}
+
+/* The folder by the names it holds, for a cache of what was read from it:
+ * one name replaced by another within the folder's mtime resolution is a
+ * change. */
+function folderKey(dir) {
+    try { return JSON.stringify(fs.readdirSync(kombiDir(dir)).sort()); } catch (e) { return '-'; }
 }
 
 /* Why the patch is not for a coding readCoding read ({kombi} or {err}), or
@@ -52,8 +65,8 @@ function codingRefusal(cd) {
 
 /* The status line of a coding readCoding read (patchd reads it back with
  * STATUS_RE: the name, or no match when unreadable). */
-function statusText(cd) { return cd.err ? 'unreadable (' + cd.err + ')' : 'kombi ' + cd.kombi; }
-var STATUS_RE = /^kombi ([A-Za-z0-9_]+)$/;
+function statusText(cd) { return cd.err ? 'unreadable (' + cd.err + ')' : 'kombi ' + cd.kombi + (cd.held ? ' (the folder holds ' + cd.held + ')' : ''); }
+var STATUS_RE = /^kombi ([A-Za-z0-9_]+)(?: \(.*\))?$/;
 
-module.exports = { KOMBI_DIR: KOMBI_DIR, WANT: WANT, NUMBER: NUMBER, BUILT_IN: BUILT_IN, NONE: NONE, kombiDir: kombiDir, readCoding: readCoding,
+module.exports = { KOMBI_DIR: KOMBI_DIR, WANT: WANT, NUMBER: NUMBER, UNEXPECTED: UNEXPECTED, BUILT_IN: BUILT_IN, NONE: NONE, kombiDir: kombiDir, readCoding: readCoding, folderKey: folderKey,
     codingRefusal: codingRefusal, statusText: statusText, STATUS_RE: STATUS_RE };

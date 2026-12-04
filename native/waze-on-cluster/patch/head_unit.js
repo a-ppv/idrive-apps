@@ -3,13 +3,15 @@
 'use strict';
 /* Whether this head unit refuses every part of ours that touches the car's
  * media, GPU or cluster (PATCH.md "Supported head units"), by the
- * bootloader's hwvariant= on the kernel command line and by the head-unit
- * software's vsomeip 3 (libvsomeip3.so.3, which cluster-render-idrive7 and
- * woc-aa-relays link; software with only vsomeip 2 has none).
+ * bootloader's hwvariant= on the kernel command line (rule;
  * cluster-render's head_unit.cpp holds the same rule for the native
- * services; both run the cases in cluster-render/test/head_unit_cases.jsonl.
- * WOC_CMDLINE and WOC_VSOMEIP3 (the library's path) point it elsewhere for
- * tests.
+ * services, and both run the cases in
+ * cluster-render/test/head_unit_cases.jsonl), and by the head-unit
+ * software's vsomeip 3: waze-on-cluster runs on iDrive 7 only, where the
+ * map needs cluster-render-idrive7 and Android Auto woc-aa-relays, which
+ * link libvsomeip3.so.3 (2019 software has only vsomeip 2;
+ * head_unit_vsomeip3_refused in head_unit.cpp). WOC_CMDLINE and
+ * WOC_VSOMEIP3 (the library's path) point it elsewhere for tests.
  *
  * Node 8 on the unit. No dependencies.
  */

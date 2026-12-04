@@ -94,7 +94,7 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery \
-	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit
+	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node:

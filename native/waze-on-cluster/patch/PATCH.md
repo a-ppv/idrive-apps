@@ -17,13 +17,15 @@ refuses a head unit whose variant it cannot
 read, from the bootloader's `hwvariant=` on `/proc/cmdline`, which every
 user can read, so every part decides the same way: none or only empty
 ones, two that disagree, or a command line it cannot read (`head unit:
-unknown variant is not supported (...)`). It also refuses head-unit
-software without vsomeip 3 (no `libvsomeip3.so.3` in `/usr/lib` or `/lib`:
-2019 software has only vsomeip 2), which cluster-render and the Android
-Auto relays need (`head unit: software without vsomeip 3 is not supported
-(...)`). `head_unit.js` holds
+unknown variant is not supported (...)`). `head_unit.js` holds
 the rule for the patchers, patchd and boot recovery, cluster-render's
-`src/head_unit.cpp` the same rule for the two native services.
+`src/head_unit.cpp` the same rule for the two native services. The tool
+runs on iDrive 7 only, and also refuses head-unit software without
+vsomeip 3 (no `libvsomeip3.so.3` in `/usr/lib` or `/lib`: 2019 software
+has only vsomeip 2), which `cluster-render-idrive7` and the Android Auto
+relays link (`head unit: software without vsomeip 3 is not supported
+(...)`); cluster-render refuses the same on both generations, its iDrive 8
+service loading the library through RAMSES 27.
 
 The first install on a HIGH F unit applies a patch again where an earlier
 release's boot recovery removed it on HIGH F (the file is exactly the
@@ -989,8 +991,9 @@ a crash of an armed start turns the patch off at once, `by: "recovery"`,
 `why: "crash"`, and the watcher starts aapd again, stock). A patch of ours
 found in aapd or aapd.conf at its boot step is put back before aapd starts
 and planned there and then. A plan still to make is made at the boot step
-(`waze-on-cluster-aa-boot.service`, after `codingshm.service`) once the
-cluster coding reads, and otherwise by the watcher.
+(`waze-on-cluster-aa-boot.service`, after `runvariantp.service`, the
+firmware's provider of `/run/variant/kombi`) once the cluster coding
+reads, and otherwise by the watcher.
 
 ## Reversibility
 

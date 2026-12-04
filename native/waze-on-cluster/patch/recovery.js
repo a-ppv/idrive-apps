@@ -1598,7 +1598,7 @@ module.exports = {
     RESTORE_BOUND_MS: RESTORE_BOUND_MS, BOOT_BOUND_MS: BOOT_BOUND_MS, BOOT_EXIT_MS: BOOT_EXIT_MS, CLOCK_WAIT_MS: CLOCK_WAIT_MS, CLOCK_FLOOR_MS: CLOCK_FLOOR_MS,
     restoreTarget: restoreTarget, repairModes: repairModes, freeInputRelays: freeInputRelays, serviceIds: serviceIds, AA_RELAYS_MS: AA_RELAYS_MS,
     PROVE_RETRY_MS: PROVE_RETRY_MS,
-    realSystemState: realSystemState, recmgrCrashKey: recmgrCrashKey, retryPlan: retryPlan, codingMoved: codingMoved, keepRestartRecords: keepRestartRecords, RECORD_MAX: RECORD_MAX, RECORD_BOOTS: RECORD_BOOTS,
+    realSystemState: realSystemState, recmgrCrashKey: recmgrCrashKey, retryPlan: retryPlan, codingMoved: codingMoved, codingRead: codingRead, keepRestartRecords: keepRestartRecords, RECORD_MAX: RECORD_MAX, RECORD_BOOTS: RECORD_BOOTS,
 };
 
 /* ---- run as the boot step or the watcher ---- */
@@ -1633,13 +1633,22 @@ function runBoot(name) {
         exitBoot();
     }
     /* A plan made for another coding than the car reads becomes a plan
-     * still to make (codingMoved). A plan still to make is made first
+     * still to make (codingMoved), once the coding reads: an enabled plan
+     * waits up to BOOT_CODING_WAIT_MS for it (codingRead), so a provider
+     * late to publish it does not arm a plan made for another cluster.
+     * A plan still to make is made first
      * (BOOT_PLAN_MS at most), unless
      * our backup is beside the binary: the step puts that back first.
      * After the step put a patch in the file back, an enabled record is
      * planned (when it has no plan) and armed, so this start applies it;
      * the boot's bound still holds over all of it. */
-    (t.inmem && !exists(t.backups[0]) ? function (cb) { codingMoved(t.name); retryPlan(t.name, cb, BOOT_CODING_WAIT_MS, BOOT_PLAN_MS); } : function (cb) { cb(false); })(function () {
+    (t.inmem && !exists(t.backups[0]) ? function (cb) {
+        var ir = inmem.readRecord(t.name);
+        codingRead(ir && ir.enabled === true && !ir.needsPlan ? BOOT_CODING_WAIT_MS : 0, function () {
+            codingMoved(t.name);
+            retryPlan(t.name, cb, BOOT_CODING_WAIT_MS, BOOT_PLAN_MS);
+        });
+    } : function (cb) { cb(false); })(function () {
         rec.startBoot(function (r) {
             var ir = t.inmem && rec._putBack && r.action !== 'restore-failed' ? inmem.readRecord(t.name) : null;
             if (!ir || ir.enabled !== true) { done(r); return; }
@@ -1711,12 +1720,23 @@ function codingMoved(name) {
     if (!rec || rec.enabled !== true || rec.needsPlan || !inmem.describes(name, rec)) return false;
     var coding = require('./coding.js'), cd = coding.readCoding(), was = typeof rec.coding === 'number' ? rec.coding : 7;
     if (cd.err || coding.NUMBER[cd.kombi] === was) return false;
-    log(name + ': the patch was planned for KI_KOMBI_VARIANT ' + was + ' and the car reads ' + cd.kombi + ': planned again for it');
+    var wasName = Object.keys(coding.NUMBER).filter(function (n) { return coding.NUMBER[n] === was; })[0] || 'KI_KOMBI_VARIANT ' + was;
+    log(name + ': the patch was planned for ' + wasName + ' and the car reads ' + cd.kombi + ': planned again for it');
     try {
         inmem.disarm(name);
-        inmem.planFailed(name, rec.args || [], 'planned for KI_KOMBI_VARIANT ' + was + ', the car reads ' + cd.kombi);
+        inmem.planFailed(name, rec.args || [], 'planned for ' + wasName + ', the car reads ' + cd.kombi);
     } catch (e) { log(name + ': ' + e.message); return false; }
     return true;
+}
+
+/* cb() once the cluster coding reads, polled every 100 ms for up to ms,
+ * and at ms whether it reads or not. */
+function codingRead(ms, cb) {
+    var until = monoMs() + ms;
+    (function poll() {
+        if (!require('./coding.js').readCoding().err || monoMs() >= until) { cb(); return; }
+        setTimeout(poll, 100);
+    })();
 }
 
 /* cb() once the cluster coding reads, polled every second for up to ms;

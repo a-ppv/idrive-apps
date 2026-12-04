@@ -169,6 +169,9 @@ var asRoot = process.getuid && process.getuid() === 0;
 if (!asRoot) {
     fs.mkdirSync(SNAP);
     cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', SNAP], { env: XENV });
+    /* the provider's folder is root's: the logs service's user reads the
+     * snapshot's coding.txt */
+    fs.chmodSync(path.join(U, 'run/variant/kombi'), 0);
 }
 var out = path.join(dir, 'out-extra');
 fs.mkdirSync(out);
@@ -230,8 +233,47 @@ var shrunk = fs.readFileSync(path.join(edge2, 'restartInfo-crashhandler.xml'), '
 assert(shrunk.length < 30000 && shrunk.indexOf('WBA') < 0 && /\n\.\.\. \(cut at \d+ bytes\)\n$/.test(shrunk), shrunk.slice(-80));
 var everything = fs.readdirSync(A).map(get).join('\n');
 SECRETS.forEach(function (x) { assert(everything.indexOf(x) < 0, 'the archive holds ' + x); });
+if (!asRoot) fs.chmodSync(path.join(U, 'run/variant/kombi'), 0o755);
 console.log('ok   the archive adds the patch records, aapd recovery, coding, aapd status, deploy state, restart records, ' +
     'recmgr crashes, aapd\'s crash records and core-dump names (' + (asRoot ? 'as root' : 'from the snapshot') + '), capped, no secret or VIN');
+
+/* As the logs service's user, who cannot read /run/variant/kombi: the
+ * cluster comes from the root snapshot's coding.txt, in the archive and in
+ * the aapd status (a stand-in patcher that prints the coding it reads,
+ * from --kombi or else WOC_KOMBI, here a folder naming another cluster that
+ * only root reads). A snapshot without it: unreadable, none in the archive. */
+(function () {
+    var W = path.join(dir, 'as-user'), ib = path.join(dir, 'bin-as-user'), hidden = path.join(dir, 'kombi-root-only');
+    fs.mkdirSync(W);
+    fs.readdirSync(CUR).forEach(function (n) { fs.copyFileSync(path.join(CUR, n), path.join(W, n)); });
+    fs.writeFileSync(path.join(W, 'aapd_patch.js'), "var c = require('./coding.js'), i = process.argv.indexOf('--kombi');\n" +
+        "console.log('coding: ' + c.statusText(c.readCoding(i > 0 ? process.argv[i + 1] : undefined)));\n");
+    fs.mkdirSync(ib);
+    fs.writeFileSync(path.join(ib, 'id'), '#!/bin/sh\necho 1000\n', { mode: 0o755 });
+    fs.mkdirSync(hidden);
+    fs.writeFileSync(path.join(hidden, 'ic_box_high'), '');
+    fs.chmodSync(hidden, 0);
+    function archive(snap) {
+        var out = fs.mkdtempSync(path.join(dir, 'out-as-user-'));
+        var a = cp.execFileSync('sh', [path.join(W, 'collect-logs.sh'), '-o', out], { env: Object.assign({}, XENV, { PATH: ib + ':' + XENV.PATH,
+            WOC_LOGS_SNAPSHOT: snap, WOC_KOMBI: hidden }), encoding: 'utf8' }).trim();
+        cp.execFileSync('tar', ['-xzf', a, '-C', out]);
+        var d = path.join(out, path.basename(a).replace(/\.tar\.gz$/, ''));
+        return function (n) { try { return fs.readFileSync(path.join(d, n), 'utf8'); } catch (e) { return null; } };
+    }
+    var snap = path.join(dir, 'snapshot-as-user');
+    fs.mkdirSync(snap);
+    fs.writeFileSync(path.join(snap, 'coding.txt'), 'kombi high_4_1\n');
+    var g = archive(snap);
+    assert.strictEqual(g('coding.txt'), 'kombi high_4_1\n');
+    assert.strictEqual(g('aapd-status.txt'), 'coding: kombi high_4_1\n');
+    fs.unlinkSync(path.join(snap, 'coding.txt'));
+    g = archive(snap);
+    assert.strictEqual(g('coding.txt'), null);
+    assert(/^coding: unreadable \(.* holds nothing\)\n$/.test(g('aapd-status.txt')), g('aapd-status.txt'));
+    fs.chmodSync(hidden, 0o755);
+    console.log('ok   as the logs service\'s user: the cluster from the root snapshot, in coding.txt and the aapd status; without it, unreadable');
+})();
 
 /* sqlite3 that hangs is killed at 2 s; a missing database or folder is left out */
 fs.writeFileSync(path.join(bin, 'sqlite3'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
@@ -245,7 +287,7 @@ cp.execFileSync('rm', ['-rf', path.join(U, 'var/opt/public/sin/recmgr'), path.jo
 var snap3 = path.join(dir, 'snap3');
 fs.mkdirSync(snap3);
 cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', snap3], { env: XENV });
-assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'core-dumps.txt', 'restartInfo-crashhandler.xml']);
+assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'coding.txt', 'core-dumps.txt', 'restartInfo-crashhandler.xml']);
 assert(fs.readFileSync(path.join(snap3, 'core-dumps.txt'), 'utf8').indexOf('kerneldump') < 0);
 console.log('ok   a hung sqlite3 is killed at 2 s; what is absent is left out');
 

@@ -43,8 +43,8 @@ static std::string slurp(const std::string &path)
 static std::string dir, launcher, sock, status_file, marker;
 
 /* The launcher on a unit whose kernel command line is cmdline, with
- * libvsomeip3 or without. */
-static pid_t run(const char *cmdline, bool vsomeip3 = true)
+ * libvsomeip3 or without, for generation gen. */
+static pid_t run(const char *cmdline, bool vsomeip3 = true, const char *gen = "generation=7")
 {
     std::ofstream(dir + "/cmdline") << cmdline;
     if (vsomeip3)
@@ -58,7 +58,7 @@ static pid_t run(const char *cmdline, bool vsomeip3 = true)
         setenv("WOC_CMDLINE", (dir + "/cmdline").c_str(), 1);
         setenv("WOC_VSOMEIP3", (dir + "/libvsomeip3.so.3").c_str(), 1);
         const std::string s1 = "socket_path=" + sock, s2 = "status_path=" + status_file;
-        execl(launcher.c_str(), launcher.c_str(), "-s", "generation=7", "-s", "log_file=", "-s", "local_conf=", "-s",
+        execl(launcher.c_str(), launcher.c_str(), "-s", gen, "-s", "log_file=", "-s", "local_conf=", "-s",
               s1.c_str(), "-s", s2.c_str(), (char *)nullptr);
         _exit(127);
     }
@@ -121,6 +121,9 @@ int main(int argc, char **argv)
     const std::string fake = launcher.substr(0, launcher.rfind('/') + 1) + "cluster-render-idrive7";
     std::ofstream(fake) << "#!/bin/sh\ntouch '" << marker << "'\n";
     chmod(fake.c_str(), 0755);
+    const std::string fake8 = launcher.substr(0, launcher.rfind('/') + 1) + "cluster-render-idrive8";
+    std::ofstream(fake8) << "#!/bin/sh\ntouch '" << marker << "'\n";
+    chmod(fake8.c_str(), 0755);
     const bool proc = access("/proc/self/exe", F_OK) == 0;
 
     pid_t pid = run("console=ttyS0 quiet\n");
@@ -151,6 +154,19 @@ int main(int argc, char **argv)
     kill(pid, SIGTERM);
     ok("HIGH without libvsomeip3: a SIGTERM ends it with 0", exited(pid, 3000) == 0);
 
+    pid = run("console=ttyS0 hwtype=MGU hwgen=21 hwvariant=HIGH quiet\n", false, "generation=8");
+    const int code8 = exited(pid, 3000);
+    if (code8 < 0)
+        kill(pid, SIGKILL), waitpid(pid, nullptr, 0);
+    ok("iDrive 8 without libvsomeip3: refused too, the generation's service never started", code8 < 0 &&
+       slurp(status_file) == no3 + "\n" && access(marker.c_str(), F_OK) != 0, "exit " + std::to_string(code8));
+    pid = run("console=ttyS0 hwtype=MGU hwgen=21 hwvariant=HIGH quiet\n", true, "generation=8");
+    const int with8 = exited(pid, 3000);
+    if (with8 < 0)
+        kill(pid, SIGKILL), waitpid(pid, nullptr, 0);
+    ok("iDrive 8 with libvsomeip3: goes on to start the generation's service", with8 >= 0 &&
+       access(status_file.c_str(), F_OK) != 0 && (!proc || access(marker.c_str(), F_OK) == 0), "exit " + std::to_string(with8));
+
     for (const char *unit : {"HIGH", "HIGHF"}) {
         pid = run(("console=ttyS0 hwvariant=" + std::string(unit) + " quiet\n").c_str());
         const int code = exited(pid, 3000);
@@ -164,6 +180,7 @@ int main(int argc, char **argv)
     ok("cluster-render.service restarts on failure only", unit.find("\nRestart=on-failure\n") != std::string::npos);
 
     unlink(fake.c_str());
+    unlink(fake8.c_str());
     if (std::system(("rm -rf '" + dir + "'").c_str()) != 0)
         std::printf("     could not remove %s\n", dir.c_str());
     std::printf("%s\n", failures ? "FAILED" : "all passed");

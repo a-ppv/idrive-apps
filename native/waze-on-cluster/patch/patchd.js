@@ -838,13 +838,13 @@ function statKey(files) {
 }
 function statusStatKey(t) {
     var ip = inmem.paths(t.name);
-    var files = [t.target, t.target + '.woc-orig', record.recordPath(t.target), KOMBI, t.pending,
+    var files = [t.target, t.target + '.woc-orig', record.recordPath(t.target), t.pending,
         ip.record, ip.plan, ip.env, ip.result, ip.err];
     if (t === AA) {
         files.push(AAPD_CONF, AAPD_CONF + '.woc-orig', AA_DPI_FILE, AA_CARD_FILE, AA_CROP_ENV);
         if (ip.copies && ip.copies[0]) files.push(ip.copies[0].state, ip.copies[0].run);
     }
-    return statKey(files);
+    return statKey(files) + '|' + require('./coding.js').folderKey(KOMBI);
 }
 function cacheHit(t, entry) {
     if (!entry || entry.st.unreadable) return null;

@@ -6,9 +6,10 @@
  * read. Required, it is the owner's car's (HIGH); set() rewrites it, null
  * removes it. The head-unit software's libvsomeip3.so.3, WOC_VSOMEIP3,
  * likewise: there; vsomeip3(false) removes it. The cluster coding, as the
- * firmware's provider publishes it for this release (WOC_KOMBI, a folder
- * holding the one file named for it: coding.js) and as CodingShmApp's
- * image for earlier releases (WOC_CODING): KI_KOMBI_VARIANT 7, high_4_1,
+ * firmware's provider publishes it, which the patchers here read
+ * (WOC_KOMBI, a folder holding the one file named for it: coding.js), and
+ * as CodingShmApp's image, which the released patchers the tests run read
+ * (WOC_CODING): KI_KOMBI_VARIANT 7, high_4_1,
  * the owner's car's; coding(v, flags) rewrites both for KI_KOMBI_VARIANT v
  * (NAMES; flags other than 0x09 make the coding unreadable), null removes
  * them.
@@ -39,8 +40,8 @@ function set(cmdline) {
     fs.writeFileSync(CMDLINE, cmdline);
 }
 
-/* A coding image as CodingShmApp publishes it, as releases before this
- * one read it (a 0x2c byte header, flags at 0x28, 0x09 valid; KOMBI_HUD at
+/* A coding image as CodingShmApp publishes it, as releases up to 0.14.28
+ * read it (a 0x2c byte header, flags at 0x28, 0x09 valid; KOMBI_HUD at
  * block offset 0x75a, KI_KOMBI_VARIANT in bits 1-6), with
  * KI_KOMBI_VARIANT v. */
 var IMAGE = { size: 0x1030, flags: 0x28, valid: 0x09, at: 0x2c + 0x75a };
