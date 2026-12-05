@@ -68,7 +68,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const i18n = require('./i18n.js');
-const { WazeClusterControl, ZOOM_STEP, SHOWN_ON, HUD_SIZE_STEPS } = require('./waze_cluster_control.js');
+const { WazeClusterControl, ZOOM_STEP, SHOWN_ON } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 
@@ -112,11 +112,6 @@ const HUD_MOVE_NAMES = { left: 'wocHudLeft', right: 'wocHudRight', up: 'wocHudUp
 const HUD_CENTRE_NAME = 'wocHudCentre';
 const CAPTURE_NAME = 'wocCapture';
 const CAPTURE_STATUS = 'wocCaptureStatus';
-/* iDrive 8's description has this hidden label (tools/gen_rhmi_id8.js): its
- * check boxes, drop-down and slider are buttons there, and its labels and
- * buttons name their text cells differently. */
-const HMI_ID8_NAME = 'wocHmiID8';
-const ID8_TICK = '\u2713';
 const LOGS_NAME = 'wocLogs';
 const LOGS_STATE = 'ST_OnlineApps_WazeClusterLogs';
 const LOGS_SAVE = 'wocLogsSave';
@@ -124,9 +119,6 @@ const LOGS_STATUS = 'wocLogsStatus';
 const LOGS_QR = 'wocLogsQr';
 const LOGS_URL = 'wocLogsUrl';
 const LOGS_ROW_NAMES = Array.from({ length: LOGS_ROWS }, (_, i) => `wocLogsRow${i + 1}`);
-/* The labels the app writes: on iDrive 8 every other component is a button. */
-const LABEL_NAMES = new Set([STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, WIFI_NAME, WIFI_HINT_NAME, AA_STATUS_NAME, AA_ZOOM_NAME,
-    HEAD_GENERAL_NAME, HEAD_HUD_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_POS_NAME, CAPTURE_STATUS, LOGS_STATUS, LOGS_URL].concat(LOGS_ROW_NAMES));
 const ROW_CHARS = 90;
 const PRESS_DEDUPE_MS = 400;
 const HIDE_SETTLE_MS = 800;
@@ -242,7 +234,6 @@ class WazeClusterApp extends OnlineApp {
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
-        this._hmi = rhmi.getByName(HMI_ID8_NAME) ? 'ID8' : 'ID7';
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -281,31 +272,14 @@ class WazeClusterApp extends OnlineApp {
         /* The HMI moves the drop-down's choice and the slider itself; the
          * control's state, as asked and then as the render says, decides
          * what they show. */
-        if (this._hmi === 'ID8') {
-            /* iDrive 8: a press of Show on takes the next choice, one of
-             * Size the next step, after the widest the narrowest */
-            this._bind(SHOW_ON_NAME, () => {
-                const i = SHOWN_ON.indexOf(this._control.shownOn());
-                if (i >= 0 && this._control.canChooseShownOn()) {
-                    this._control.showOn(SHOWN_ON[(i + 1) % SHOWN_ON.length]);
-                    this._render();
-                }
-            });
-            this._bind(HUD_SIZE_NAME, () => {
-                const step = this._control.hudSizeStep();
-                if (step !== null) {
-                    this._control.setHudSizeStep(step >= HUD_SIZE_STEPS ? 0 : step + 1);
-                    this._render();
-                }
-            });
-        } else this._components[SHOW_ON_NAME].on('action', (ev) => this._press(SHOW_ON_NAME, () => {
+        this._components[SHOW_ON_NAME].on('action', (ev) => this._press(SHOW_ON_NAME, () => {
             delete this._written[`cell:${SHOW_ON_NAME}:SelectedItem`];
             this._control.showOn(SHOWN_ON[ev && ev.row]);
             this._render();
         }));
         /* the SDK writes the slider's new step after telling it: the step it
          * shows is written again after that */
-        if (this._hmi !== 'ID8') this._components[HUD_SIZE_NAME].on('changed', (step) => {
+        this._components[HUD_SIZE_NAME].on('changed', (step) => {
             if (step !== this._written[`cell:${HUD_SIZE_NAME}:0:Value`]) {
                 logger.info(`SLIDER ${HUD_SIZE_NAME} ${step}`);
                 delete this._written[`cell:${HUD_SIZE_NAME}:0:Value`];
@@ -533,15 +507,9 @@ class WazeClusterApp extends OnlineApp {
     _write(name, text) {
         if (this._written[name] !== text) {
             this._written[name] = text;
-            Promise.resolve(this._components[name].setValue(0, this._textCell(name), text, 'Text'))
+            Promise.resolve(this._components[name].setValue(0, 'Text', text, 'Text'))
                 .catch((err) => logger.warn(`${name} render failed: ${err && err.message}`));
         }
-    }
-
-    /* The cell a component's text is in: on iDrive 8 a button's (every
-     * component but a label there) is PrimaryText. */
-    _textCell(name) {
-        return this._hmi === 'ID8' && !LABEL_NAMES.has(name) ? 'PrimaryText' : 'Text';
     }
 
     /* Writes a cell unless it already holds that value: a cell of the
@@ -585,10 +553,7 @@ class WazeClusterApp extends OnlineApp {
         const key = `selected:${name}`;
         if (this._written[key] !== selected) {
             this._written[key] = selected;
-            const comp = this._components[name];
-            /* iDrive 8: the button's tick, in its second column */
-            Promise.resolve(this._hmi === 'ID8' ? comp.setValue(0, 'FrequencyText', selected ? ID8_TICK : '', 'Text')
-                : comp.setValue(0, 'eParam_RowSelected', selected, 'Bool'))
+            Promise.resolve(this._components[name].setValue(0, 'eParam_RowSelected', selected, 'Bool'))
                 .catch((err) => logger.warn(`${name} select failed: ${err && err.message}`));
         }
     }
@@ -631,13 +596,16 @@ class WazeClusterApp extends OnlineApp {
         /* where the map shows: the choice, '—' in its place until the render has said */
         const shownOn = SHOWN_ON.indexOf(c.shownOn());
         const choices = [t('Cluster'), t('HUD (experimental)'), t('Cluster and HUD (experimental)'), t('Off')];
-        if (this._hmi === 'ID8') {
-            this._write(SHOW_ON_NAME, `${t('Show on')}: ${shownOn < 0 ? '—' : choices[shownOn]}`);
-        } else {
-            this._writeCell(SHOW_ON_NAME, 'HeaderText', t('Show on'), 'Text');
-            choices.forEach((text, row) => this._writeCell(SHOW_ON_NAME, 'ItemText', row === 0 && shownOn < 0 ? '—' : text, 'Text', row));
-            this._writeCell(SHOW_ON_NAME, 'SelectedItem', Math.max(shownOn, 0), 'UInt');
+        const selected = Math.max(shownOn, 0);
+        const selKey = `cell:${SHOW_ON_NAME}:${selected}:ItemText`;
+        const prevSelectedText = this._written[selKey];
+        this._writeCell(SHOW_ON_NAME, 'HeaderText', t('Show on'), 'Text');
+        choices.forEach((text, row) => this._writeCell(SHOW_ON_NAME, 'ItemText', row === 0 && shownOn < 0 ? '—' : text, 'Text', row));
+        /* iDrive 8 updates the closed drop-down's label only when SelectedItem is written */
+        if (this._written[selKey] !== prevSelectedText) {
+            delete this._written[`cell:${SHOW_ON_NAME}:SelectedItem`];
         }
+        this._writeCell(SHOW_ON_NAME, 'SelectedItem', selected, 'UInt');
         this._setEnabled(SHOW_ON_NAME, c.canChooseShownOn());
         const profiles = this._profiles;
         this._write(PROFILE_NAME, t('Own settings for this driver'));
@@ -657,12 +625,8 @@ class WazeClusterApp extends OnlineApp {
         /* the size slider and the place buttons: greyed while the HUD is off
          * or disabled (the HMI greys no label) */
         const adjust = c.canChangeHudSize();
-        if (this._hmi === 'ID8') {
-            this._write(HUD_SIZE_NAME, c.hudSizeText());
-        } else {
-            this._writeCell(HUD_SIZE_NAME, 'TextDescription', c.hudSizeText(), 'Text', 0);
-        }
-        if (this._hmi !== 'ID8' && c.hudSizeStep() !== null) {
+        this._writeCell(HUD_SIZE_NAME, 'TextDescription', c.hudSizeText(), 'Text', 0);
+        if (c.hudSizeStep() !== null) {
             this._writeCell(HUD_SIZE_NAME, 'Value', c.hudSizeStep(), 'SInt', 0);
         }
         this._setEnabled(HUD_SIZE_NAME, adjust);

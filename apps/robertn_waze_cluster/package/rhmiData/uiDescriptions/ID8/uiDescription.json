@@ -104,29 +104,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Patch",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -146,29 +126,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Remove patch",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -188,29 +148,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Zoom out",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -230,35 +170,15 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Zoom in",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
         },
         "27": {
-          "type": "button",
+          "type": "checkBox",
           "name": "wocAaCard",
           "properties": {
             "Visible": {
@@ -272,27 +192,11 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Hide phone's turn card",
                 "type": "Text"
               },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": true,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
+              "eParam_RowSelected": {
                 "value": false,
                 "type": "Bool"
               }
@@ -380,29 +284,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Patch",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -422,29 +306,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Remove patch",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -464,35 +328,15 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Restart head unit",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
         },
         "35": {
-          "type": "button",
+          "type": "checkBox",
           "name": "wocGuide",
           "properties": {
             "Visible": {
@@ -506,27 +350,11 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Hide BMW's turn box",
                 "type": "Text"
               },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": true,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
+              "eParam_RowSelected": {
                 "value": false,
                 "type": "Bool"
               }
@@ -570,29 +398,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Logs",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -620,7 +428,7 @@
           ]
         },
         "52": {
-          "type": "button",
+          "type": "slider",
           "name": "wocHudSize",
           "properties": {
             "Visible": {
@@ -634,29 +442,29 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "TextDescription": {
                 "value": "Size: —",
                 "type": "Text"
               },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
+              "TextDescriptionVisible": {
+                "value": true,
+                "type": "Bool"
               },
-              "FrequencyVisible": {
+              "MiddleIndicatorVisible": {
                 "value": false,
                 "type": "Bool"
               },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
+              "MinValue": {
+                "value": 0,
+                "type": "SInt"
               },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
+              "MaxValue": {
+                "value": 11,
+                "type": "SInt"
               },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
+              "NumberOfSteps": {
+                "value": 11,
+                "type": "SInt"
               }
             }
           ]
@@ -698,29 +506,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Move left",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -740,29 +528,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Move right",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -782,29 +550,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Move up",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -824,29 +572,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Move down",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -866,35 +594,15 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Centre",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
         },
         "61": {
-          "type": "button",
+          "type": "checkBox",
           "name": "wocHudKeep",
           "properties": {
             "Visible": {
@@ -908,27 +616,11 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Keep HUD map over BMW's pop-ups",
                 "type": "Text"
               },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": true,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
+              "eParam_RowSelected": {
                 "value": false,
                 "type": "Bool"
               }
@@ -936,7 +628,7 @@
           ]
         },
         "62": {
-          "type": "button",
+          "type": "dropDownMenu",
           "name": "wocShowOn",
           "properties": {
             "Visible": {
@@ -948,37 +640,45 @@
               "type": "UInt"
             }
           },
+          "cells": {
+            "HeaderText": {
+              "value": "Show on",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
           "rows": [
             {
-              "PrimaryText": {
-                "value": "Show on",
+              "ItemText": {
+                "value": "Cluster",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
+              }
+            },
+            {
+              "ItemText": {
+                "value": "HUD (experimental)",
                 "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Cluster and HUD (experimental)",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Off",
+                "type": "Text"
               }
             }
           ]
         },
         "63": {
-          "type": "button",
+          "type": "checkBox",
           "name": "wocProfile",
           "properties": {
             "Visible": {
@@ -992,27 +692,11 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Own settings for this driver",
                 "type": "Text"
               },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": true,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
+              "eParam_RowSelected": {
                 "value": false,
                 "type": "Bool"
               }
@@ -1022,28 +706,6 @@
         "64": {
           "type": "label",
           "name": "wocProfileStatus",
-          "properties": {
-            "Visible": {
-              "value": 0,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "",
-                "type": "Text"
-              }
-            }
-          ]
-        },
-        "70": {
-          "type": "label",
-          "name": "wocHmiID8",
           "properties": {
             "Visible": {
               "value": 0,
@@ -1156,6 +818,12 @@
     "2": {
       "type": "state",
       "name": "ST_OnlineApps_WazeClusterLogs",
+      "properties": {
+        "Preview": {
+          "value": 83,
+          "type": "UInt"
+        }
+      },
       "components": {
         "37": {
           "type": "button",
@@ -1172,29 +840,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Start capture",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -1254,29 +902,9 @@
           },
           "rows": [
             {
-              "PrimaryText": {
+              "Text": {
                 "value": "Save logs",
                 "type": "Text"
-              },
-              "FrequencyText": {
-                "value": "",
-                "type": "Text"
-              },
-              "FrequencyVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IconVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "ProgressVisible": {
-                "value": false,
-                "type": "Bool"
-              },
-              "IsPlaying": {
-                "value": false,
-                "type": "Bool"
               }
             }
           ]
@@ -1304,18 +932,8 @@
           ]
         },
         "83": {
-          "type": "label",
+          "type": "preview",
           "name": "wocLogsQr",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 0,
-              "type": "UInt"
-            }
-          },
           "rows": [
             {}
           ]

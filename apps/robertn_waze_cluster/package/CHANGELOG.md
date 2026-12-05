@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Installs on iDrive 8 too. There, Show on and the HUD's Size step to their next choice with each press, and Hide BMW's turn box is unavailable.
+Installs on iDrive 8 too, where Hide BMW's turn box is unavailable.
 
 ## 0.6.21
 

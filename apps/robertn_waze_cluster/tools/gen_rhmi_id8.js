@@ -4,23 +4,21 @@
 /**
  * Writes iDrive 8's RHMI description (uiDescriptions/ID8) from iDrive 7's
  * (uiDescriptions/ID7), so both pages keep the same containers, component
- * ids and names, with the widgets Hmi8 has (those the Store's iDrive 8
- * pages use):
+ * ids, names and cells, using iDrive 8's widgets:
  *
- *   state         LT_State_Wide_List, without a ParentState (Hmi8 closes a
- *                 state's parent with it on BACK)
- *   label         LT_ScrollLabel (Text); the QR code's label, a label with
- *                 no widget
- *   button        LT_Button_MediaEntry_1Row (PrimaryText)
- *   checkBox      the same button, its tick in FrequencyText (the narrow
- *                 column before the text)
- *   dropDownMenu  the same button, `Show on: <choice>` in PrimaryText; a
- *                 press takes the next choice
- *   slider        the same button, the size in PrimaryText; a press takes
- *                 the next step
+ *   main state    LT_State_Wide_List, without ParentState (iDrive 8 closes
+ *                 a state's parent with it on BACK)
+ *   Logs state    LT_State_ListTable, without ParentState, with the QR code
+ *                 in its ContentPreview pane (LT_PreviewTable_QRCode,
+ *                 type="preview", no properties) and the address in
+ *                 LT_ScrollLabel so it wraps cleanly beside the QR code
+ *   dropDownMenu  LT_Button_Dropdown
+ *   checkBox      LT_Button_Checkbox
+ *   slider        LT_Slider_LeftJustified_Fill_Steps
+ *   button        LT_Button_1Row
+ *   label         LT_Label_1Row and LT_Label_Header_1Row
  *
- * and the hidden label wocHmiID8, by which the app knows these widgets
- * (src/robertn_waze_cluster.js). tools/test_page.js checks the result.
+ * tools/test_page.js (WOC_PAGE_HMI=ID8) checks the result.
  *
  *   node tools/gen_rhmi_id8.js
  */
@@ -29,82 +27,78 @@ const path = require('path');
 
 const PKG = path.join(__dirname, '..', JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'mgu-app.json'), 'utf8')).tree);
 const UI = path.join(PKG, 'rhmiData', 'uiDescriptions');
-const MARKER = { id: 70, name: 'wocHmiID8' };
 const HEADER = ['<?xml version="1.0" encoding="UTF-8"?>', '<!-- SPDX-License-Identifier: GPL-3.0-or-later -->',
     '<!-- Copyright (C) 2026 Robert Nisipeanu -->'];
 
-const MEDIA = (primary, freq) => ({
-    PrimaryText: primary, FrequencyText: { value: '', type: 'Text' }, FrequencyVisible: { value: freq, type: 'Bool' },
-    IconVisible: { value: false, type: 'Bool' }, ProgressVisible: { value: false, type: 'Bool' }, IsPlaying: { value: false, type: 'Bool' }
-});
-
-/* iDrive 8's widget, type and row cells for an iDrive 7 component. */
-function convert(c) {
-    const row = (c.rows && c.rows[0]) || {};
-    const text = row.Text || row.TextDescription || (c.cells && c.cells.HeaderText) || { value: '', type: 'Text' };
-    switch (c.type) {
-    case 'title':
-        return { type: 'title', widget: null, rows: c.rows };
-    case 'label':
-        return row.Text ? { type: 'label', widget: 'LT_ScrollLabel', rows: [{ Text: row.Text }] } : { type: 'label', widget: null, rows: c.rows || [] };
-    case 'button':
-    case 'dropDownMenu':
-    case 'slider':
-        return { type: 'button', widget: 'LT_Button_MediaEntry_1Row', rows: [MEDIA(text, false)] };
-    case 'checkBox':
-        return { type: 'button', widget: 'LT_Button_MediaEntry_1Row', rows: [MEDIA(text, true)] };
-    default:
-        throw new Error(`${c.name}: no iDrive 8 widget for ${c.type}`);
-    }
-}
+const WIDGET_MAP = {
+    LT_State_Wide: 'LT_State_Wide_List',
+    LT_DropDownMenu_1Row_2Col3070: 'LT_Button_Dropdown',
+    LT_CheckBox_1Row: 'LT_Button_Checkbox'
+};
+const QR_ID = '83';
+const PREVIEW_GROUP_ID = 401;
 
 function generate() {
     const xml7 = fs.readFileSync(path.join(UI, 'ID7', 'application.xml'), 'utf8');
     const ui7 = JSON.parse(fs.readFileSync(path.join(UI, 'ID7', 'uiDescription.json'), 'utf8'));
     const ui8 = { schemaVersion: ui7.schemaVersion, containers: {} };
-    const widgets = {};
     Object.keys(ui7.containers).forEach((cid) => {
         const c7 = ui7.containers[cid];
-        const c8 = { type: c7.type, name: c7.name, components: {} };
-        Object.keys(c7.components).forEach((id) => {
-            const comp = c7.components[id], w = convert(comp);
-            widgets[id] = w;
-            c8.components[id] = { type: w.type, name: comp.name, properties: comp.properties, rows: w.rows };
-        });
-        if (cid === '1') {
-            widgets[MARKER.id] = { type: 'label', widget: 'LT_ScrollLabel' };
-            c8.components[MARKER.id] = { type: 'label', name: MARKER.name,
-                properties: { Visible: { value: 0, type: 'UInt' }, Focusable: { value: 0, type: 'UInt' } }, rows: [{ Text: { value: '', type: 'Text' } }] };
+        const c8 = { type: c7.type, name: c7.name };
+        if (cid === '2') {
+            c8.properties = { Preview: { value: Number(QR_ID), type: 'UInt' } };
         }
+        c8.components = {};
+        Object.keys(c7.components).forEach((id) => {
+            const comp = c7.components[id];
+            if (cid === '2' && id === QR_ID) {
+                c8.components[id] = { type: 'preview', name: comp.name, rows: [{}] };
+            } else {
+                c8.components[id] = comp;
+            }
+        });
         ui8.containers[cid] = c8;
     });
-    /* the XML: iDrive 7's layout with iDrive 8's widgets */
+    /* the XML: iDrive 7's layout with iDrive 8's widgets, no ParentState;
+     * Logs uses LT_State_ListTable with the QR code in ContentPreview
+     * (LT_PreviewTable_QRCode) so it renders full-size beside the list. */
     const out = [];
-    let marker = false;
+    let inLogs = false;
+    let skipQr = false;
     xml7.split('\n').forEach((line) => {
         if (/^<\?xml|^<!--/.test(line)) {
-            return;
-        }
-        let m = /^(\s*)<container id="(\d+)" type="state" widget="[^"]*">$/.exec(line);
-        if (m) {
-            out.push(`${m[1]}<container id="${m[2]}" type="state" widget="LT_State_Wide_List">`);
             return;
         }
         if (/<property id="9" value="\d+"\/>/.test(line)) {
             return;
         }
-        m = /^(\s*)<component id="(\d+)" type="[^"]*"(?: widget="[^"]*")?>$/.exec(line);
-        if (m) {
-            const w = widgets[m[2]];
-            out.push(`${m[1]}<component id="${m[2]}" type="${w.type}"${w.widget ? ` widget="${w.widget}"` : ''}>`);
+        if (/<container id="2"/.test(line)) {
+            inLogs = true;
+            out.push('    <container id="2" type="state" widget="LT_State_ListTable">');
+            out.push(`        <property id="4" value="${QR_ID}"/>`);
             return;
         }
-        if (!marker && /^\s*<\/layoutGroup>$/.test(line) && out.some((l) => /<layoutGroup id="200"/.test(l))) {
-            marker = true;
-            out.push(`            <component id="${MARKER.id}" type="label" widget="LT_ScrollLabel">`,
-                '                <property id="2" value="0"/>', '                <property id="3" value="0"/>', '            </component>');
+        if (inLogs && new RegExp(`<component id="${QR_ID}"`).test(line)) {
+            skipQr = true;
+            return;
         }
-        out.push(line);
+        if (skipQr) {
+            if (/<\/component>/.test(line)) {
+                skipQr = false;
+            }
+            return;
+        }
+        if (inLogs && /<\/container>/.test(line)) {
+            out.push(`        <layoutGroup id="${PREVIEW_GROUP_ID}" name="ContentPreview">`,
+                `            <component id="${QR_ID}" type="preview" widget="LT_PreviewTable_QRCode"/>`,
+                '        </layoutGroup>');
+            inLogs = false;
+        }
+        if (inLogs && /<component id="84"/.test(line)) {
+            out.push('            <component id="84" type="label" widget="LT_ScrollLabel">');
+            return;
+        }
+        out.push(line.replace(/widget="([^"]+)"/, (_, w) => `widget="${WIDGET_MAP[w] || w}"`));
     });
     return { xml: HEADER.concat(out).join('\n'), ui: `${JSON.stringify(ui8, null, 2)}\n` };
 }
