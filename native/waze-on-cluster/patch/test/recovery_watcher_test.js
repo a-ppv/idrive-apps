@@ -391,8 +391,7 @@ test('stopped while the system stops: the armed start ended in order', async (w)
     w.inmem({ proven: true, trial: false });
     w.runs('carplay', 'run-1', 4001);
     w.start();
-    await w.probed();
-    await sleep(300);
+    await until(() => /carplay healthy/.test(w.out), 8000, 'the healthy minute');
     fs.writeFileSync(w.p('stopping'), '');
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     const st = w.state('carplay');
