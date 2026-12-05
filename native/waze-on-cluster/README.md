@@ -17,16 +17,14 @@ iDrive 7 head unit (MGU). It runs as root tools on the head unit and is
 driven from the HMI by the companion app
 [robertn_waze_cluster](../../apps/robertn_waze_cluster).
 
-On an iDrive 8 head unit (MGU21) it does the same for CarPlay 23.12.3 on a
-car coded `KI_KOMBI_VARIANT` 7, such as the facelifted X5 and X6, whose
-cluster is an IC box like every iDrive 8 car's: that carplay reads its
-cluster display from carplay.conf, and its patch is a copy of carplay.conf
-with the IC box's map geometry (840x720, the shape of its 874x749 map
-area) and the map URL beside the variant edit and a self-start
-([patch/PATCH.md](patch/PATCH.md) "carplay.conf"). The map goes to
-cluster-render's `map` target, or the one `id8_cluster_target` names, and
-to its 353x203 `hud`, whose default size is the widest (85 %). iDrive 8
-has no guide hold. Android Auto on iDrive 8 is refused.
+On an iDrive 8 head unit (MGU21) with CarPlay 23.12.3 and an IC box coded
+`KI_KOMBI_VARIANT` 7, the patch is the variant edit alone: CarPlay then
+offers the cluster display, and BMW's own chain asks for the stream at the
+size and layout the IC box gives its map area, and the IC box decodes and
+draws it, as on cars coded 9 ([patch/PATCH.md](patch/PATCH.md)
+"carplay.conf"). The capture and decode below stay idle on iDrive 8 (the
+app shows `Cluster map: Shown by the cluster`), so there is no HUD map
+there. Android Auto on iDrive 8 is refused.
 
 Both send the cluster map only as H.264 video, with no map data, so this is
 a video pipeline:

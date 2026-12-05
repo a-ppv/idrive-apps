@@ -43,7 +43,7 @@
 #include "block_pack.h"
 #include "map_feed.h"
 #include "map_feeds.h"
-#include "map_size.h"
+#include "map_geometry.h"
 #include "map_state.h"
 #include "refused.h"
 #include "video_producer.h"
@@ -54,6 +54,7 @@ using namespace woc;
 using crk::atlas_height;
 using crk::block_bytes;
 using crk::pack_blocks;
+using crk::texture_size_error;
 
 /* component.json's version, given by the target build. */
 #ifndef WOC_VERSION
@@ -77,7 +78,6 @@ std::string status_line(const FeedStatus &s)
            ",\"cluster\":" + (s.cluster ? "1" : "0") +
            ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
            ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
-           (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            /* only while hosted: otherwise the line is as it always was */
@@ -181,18 +181,6 @@ private:
     std::string last_;
 };
 
-/* tex_size: WxH, or auto, the map picture of this head unit's generation
- * (map_size.h). */
-bool tex_size_of(const Config &cfg, uint32_t *w, uint32_t *h)
-{
-    if (cfg.str("tex_size") != "auto")
-        return cfg.size("tex_size", w, h);
-    const MapSize m = map_picture(head_unit_generation());
-    *w = m.w;
-    *h = m.h;
-    return true;
-}
-
 int serve(Config cfg)
 {
     if (cfg.has("log_file"))
@@ -207,13 +195,11 @@ int serve(Config cfg)
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
     vc.drm_device = cfg.str("drm_device");
-    if (!tex_size_of(cfg, &vc.tex_width, &vc.tex_height)) {
-        log_error("tex_size must be WxH or auto");
+    if (!cfg.size("tex_size", &vc.tex_width, &vc.tex_height)) {
+        log_error("tex_size must be WxH");
         return 1;
     }
-    if (cfg.str("tex_size") == "auto")
-        log_info("tex_size auto: %ux%u", vc.tex_width, vc.tex_height);
-    if (const char *e = tex_size_error(vc.tex_width, vc.tex_height)) {
+    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
         log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
         return 1;
     }
@@ -267,7 +253,6 @@ int serve(Config cfg)
 
     FeedConfig fc;
     fc.socket = cfg.str("render_socket");
-    fc.id8_target = cfg.str("id8_cluster_target");
     if (const char *why = parse_map_rect(cfg.str("map_rect"), &fc.rect))
         log_warn("map_rect = %s is ignored: %s; the map area instead", cfg.str("map_rect").c_str(), why);
     fc.hud_width_pct = (unsigned)cfg.num("hud_width_pct");
@@ -511,7 +496,7 @@ void usage()
 int bench_pack(const Config &cfg, const char *path)
 {
     uint32_t w = 0, h = 0;
-    if (!tex_size_of(cfg, &w, &h) || tex_size_error(w, h) || h % 4) {
+    if (!cfg.size("tex_size", &w, &h) || texture_size_error(w, h) || h % 4) {
         std::fprintf(stderr, "bench-pack: tex_size must be a valid map size with a height that is a multiple of 4\n");
         return 2;
     }
@@ -564,7 +549,7 @@ void define_keys(Config *cfg)
     cfg->define("udp_port", "20557");
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
     cfg->define("drm_device", "/dev/dri/renderD128");
-    cfg->define("tex_size", "auto");
+    cfg->define("tex_size", "1088x480");
     cfg->define("src_crop", "");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");
@@ -598,7 +583,6 @@ void define_keys(Config *cfg)
     cfg->define("hud_round_corners", "1");
     cfg->define("hud_black_background", "1");
     cfg->define("render_socket", "/dev/shm/cluster-render/render.sock");
-    cfg->define("id8_cluster_target", "map");
     cfg->define("log_file", "/var/opt/waze-on-cluster/log/waze-on-cluster.log");
     cfg->define("log_file_kb", "512");
 }
@@ -630,7 +614,9 @@ int main(int argc, char **argv)
         std::string why = head_unit_refused();
         if (why.empty())
             why = head_unit_vsomeip3_refused();
-        return why.empty() ? serve(cfg) : serve_refused(cfg, why);
+        if (!why.empty())
+            return serve_refused(cfg, why);
+        return head_unit_generation() == 8 ? serve_native(cfg) : serve(cfg);
     }
     if (i + 2 == argc && !std::strcmp(argv[i], "bench-pack"))
         return bench_pack(cfg, argv[i + 1]);

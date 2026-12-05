@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Installs on iDrive 8 head units with CarPlay 23.12.3 on cars coded KI_KOMBI_VARIANT 7, such as the facelifted X5 and X6: CarPlay's cluster map, sized for the IC box's map area, and the head-up display map. Android Auto stays unsupported on iDrive 8.
+Installs on iDrive 8 head units with CarPlay 23.12.3 and an IC box cluster coded KI_KOMBI_VARIANT 7: CarPlay then offers the cluster map, and the cluster asks for it and draws it itself, at its own size and layout, as on cars coded 9. There is no head-up display map on iDrive 8, and Android Auto stays unsupported there. Save logs includes DidUi's and NavController's lines about the cluster stream.
 
 ## 0.14.29
 

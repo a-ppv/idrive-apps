@@ -3,8 +3,9 @@
 Six edits to carplay let waze-on-cluster receive the CarPlay
 instrument-cluster map, at the size it displays and from the phone's
 connection, on a head unit coded `KI_KOMBI_VARIANT` 7. On iDrive 8's
-carplay, which reads its cluster display from carplay.conf, the edits and
-copies of "carplay.conf" below do the same. This tool applies them in
+carplay, which reads its cluster display from carplay.conf, Edit 1 alone
+makes it offer the cluster display to an IC box that draws the map itself
+("carplay.conf" below). This tool applies them in
 carplay's memory at each start it arms, and `/usr/bin/carplay` stays
 as it ships ("In memory"). `carplay_patch.js` locates and checks them and
 makes the plan the preloaded `libwocpatch.so` applies; it also applies,
@@ -22,7 +23,7 @@ ones, two that disagree, or a command line it cannot read (`head unit:
 unknown variant is not supported (...)`). `head_unit.js` holds
 the rule for the patchers, patchd and boot recovery, cluster-render's
 `src/head_unit.cpp` the same rule for the two native services. The tool
-runs on iDrive 7 only, and also refuses head-unit software without
+also refuses head-unit software without
 vsomeip 3 (no `libvsomeip3.so.3` in `/usr/lib` or `/lib`: 2019 software
 has only vsomeip 2), which `cluster-render-idrive7` and the Android Auto
 relays link (`head unit: software without vsomeip 3 is not supported
@@ -376,7 +377,10 @@ black cluster map or its turn card alone.
 
 `--safe WxH+X+Y` writes another (at least 16x16, inside the frame), `--safe
 full` the whole frame; `--res` scales the default. `patchd` reports `res` and
-`safe`, and the app offers CarPlay's Patch button when either differs from the default.
+`safe`, and `res_want` and `safe_want`, the default that `status` names
+(`want: res 1088x480, safe 504x368+286+72`); the app offers CarPlay's Patch
+button when either differs from it (from 1088x480 and 504x368+286+72 with a
+patchd that does not say).
 A high-panel binary with stock geometry reads as partially patched.
 
 ## Edit 5 — map URL
@@ -565,144 +569,71 @@ list.
 carplay 23.12.3 (iDrive 8) describes the cluster display from
 `/etc/carplay.conf`, or `/etc/carplay_bmw_m.conf` on an M car, and builds
 the second stream's sink and ShowUI's URL from it, so it has no site for
-Edits 2, 4, 5 or 6. Its patch is Edit 1 as above, a self-start of three
-sites, and copies of both files the plan redirects carplay's reads to
-("Redirects"). Its offsets, in the build with build-id
-`b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5` (6 642 928 bytes, sha256
-`1df38d19…`; file offset equals virtual address in its first `PT_LOAD`,
-which holds `.text` and `.rodata` and is `R E`):
+Edits 2, 4, 5 or 6. Its patch is Edit 1 alone: no self-start, no geometry,
+no copy of carplay.conf, and nothing is redirected. In the build with
+build-id `b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5` (6 642 928 bytes,
+sha256 `1df38d19…`; file offset equals virtual address in its first
+`PT_LOAD`):
 
 | | offset | stock | patched |
 |---|---|---|---|
 | variant (slot 7 of 12, table `0x54a114`) | `0x54a130` | `ec b0 ee ff` → OTHER | `bc b0 ee ff` (slot 9's, IC_HIGH) |
-| self-start gate (requestStream) | `0x343539` | `0f 84 89 00 00 00` → `je 0x3435c8` | `e9 95 00 00 00 90` → `jmp 0x3435d3 ; nop` |
-| self-start cave (log string) | `0x462a50` (19 B) | `Head-Unit does not ` | `57 e8 ba db ed ff 5f 48 8d b7 a0 00 00 00 e9 fd 08 ee ff` |
-| self-start call (handleSuggestUiUrls) | `0x341258` | `e8 b3 f3 ff ff` → `call setStreamStatus` (`0x340610`) | `e8 f3 17 12 00` → `call 0x462a50` |
 
-**The cluster display.** The `ICSafeAreaProvider(const KombiVariant::Values&,
-IConfigurationManager::Ptr)` constructor (`0x3f2f70`) calls
-`storeICParameters()` (`0x3f2b70`) for IC_HIGH and IC_MID, which reads
-`SCREENS.KOMBI_DISPLAY.AZV_HIGH` or `AZV_MID`: `RESOLUTION_X/Y`,
-`PHYSICAL_SIZE_X/Y` and `VIEW_SAFE_AREAS` (the M file's with
-`IC_LAYOUT_TYPE`). The plan's copies (`carplay_conf.js`) give every
-`KOMBI_DISPLAY` entry and each of its view/safe areas the IC box's map
-geometry: **840x720 px at 107x92 mm**, the view and safe areas the whole
-frame. `--res` and `--safe` change them (`--res` keeps 107x92 mm and the
-whole frame safe); `--res stock` and `--panel mid` are refused (the M file
-has no `AZV_MID`).
+**The cluster draws the map.** On iDrive 8 the cluster map is BMW's own
+chain, which nothing but carplay's converter ties to the coding:
 
-The cluster behind an iDrive 8 head unit is an IC box (`IC_G5-BOX`, which
-draws its content with RAMSES 27 and takes it by DCSM offers): BMW builds
-the MGU21 head unit with no other cluster. `KI_KOMBI_VARIANT` does not tell
-the IC box's kinds apart from iDrive 7's clusters: the head unit's coding
-(CAFD `00003E52` 008.040.032) gives the X5 and X6 family (main series
-`G005`) 7, `high_4_1`, unconditionally, and their facelifted cars carry an
-IC box and an MGU21; the 3 Series family and the 2 Series coupé get 9,
-`ic_box_high`, from 07/2022, the X1 family 10, `ic_box_mid`. carplay maps
-7 to OTHER, so on those cars it streams nothing to the cluster. iDrive 7's
-cluster (DKOMBI4) draws with RAMSES 19 and takes content through Dcsm2,
-which iDrive 8's software has no client for (no Dcsm2 service in its
-vsomeip configuration), so it shows nothing from an iDrive 8 head unit.
+- carplay maps `KI_KOMBI_VARIANT` (byte 0 of the `KOMBI_HUD` coding block,
+  bits 1–6) to its internal variant and offers the cluster display only for
+  IC_HIGH or IC_MID; Edit 1 gives 7 IC_HIGH, the value a car coded 9 has,
+  and nothing else in carplay reads the coding. When the phone suggests
+  the cluster UI, carplay reports the stream AVAILABLE to NavController.
+- DidUi, the service that draws the cluster's map content for the IC box
+  (RAMSES 27), then asks for the stream: once the IC box shows its map
+  content and the stream is available it calls `requestStream` with the
+  size the IC box gives that content (`dcsm::IContentHandler::CategorySizeInfo`),
+  later `resizeStream` when that size changes, and reports the cluster's
+  decoder status. DidUi reads no `KI_KOMBI_VARIANT`; the IC variant it lays
+  its map out for comes from that size (1792x717 is the mid IC box, any
+  other the high one).
+- NavController forwards those requests and the status to carplay
+  (`ProjectedModeGuiding`, `streamCommandChanged`).
+- carplay's `requestStream(const ProjectedModeStreamConfig&)` starts the
+  stream once the decoder status is 1, sized and laid out as asked
+  (`resizeStream`, carplay.conf's view and safe areas for the layout), to
+  AVB stream 15 (`avb://media_transport.avb_streaming.15`, `?` and
+  `AVB_URL_OPTIONS`), with ShowUI's URL from `2ND_VIDEO_MAIN_SUGGEST_URL`
+  and `SHOW_UI_OPTIONS` (`showCompass=user&showETA=yes&showSpeedLimit=no`).
+- The IC box decodes the stream and DidUi shows it in the cluster's map
+  area, with BMW's own placeholder while the stream is not running. The IC
+  box (`IC_G5-BOX`) runs the same software in every series that has one.
 
-The map shows in cluster-render's `map` target, the IC box's
-`Ca_ComCenter_IC` area, 874x749 and all of it visible. 840x720 is that
-area's shape at most 720 high, the tallest video cluster-render takes, and
-the render scales it to the area; the physical size is the area's at the
-pitch of carplay.conf's own IC_HIGH display (1920x900 px at 234x110 mm).
-waze-on-cluster decodes at the same size (`tex_size = auto`, its
-`src/map_size.h`). The IC box reports the area it gives each offered
-content (canvas, rect, safe rect and layout); cluster-render logs it
-(`dcsm: content 43204041: canvas WxH, rect ..., safe ..., layout N`) and
-`dcsm: content 43204041 shown` once the IC box shows it.
+Hmi8 is not part of it: its CarPlay applet has no cluster content (its
+projected-mode cluster widget is Android Auto's). So the stream, its size,
+its safe area and when it shows are the IC box's, as on a car coded 9, and
+this tool's render stays idle on iDrive 8 (`state: "native"`, the app's
+`Cluster map: Shown by the cluster`). What only a car can show: whether an
+IC box in a car coded 7 asks for and decodes the stream as one coded 9
+does.
 
-**The map URL.** `AlternateDisplays::setShowUiUrl()` (`0x342c90`) builds
-the URL ShowUI sends from `OPTIONS.2ND_VIDEO_MAIN_SUGGEST_URL`
-(`2ND_VIDEO_MAP_SUGGEST_URL` while the HUD shows the phone's guidance), `?`
-and `SHOW_UI_OPTIONS` (`showCompass=user&showETA=yes&showSpeedLimit=no`).
-The copies make `2ND_VIDEO_MAIN_SUGGEST_URL` `maps:/car/instrumentcluster/map`,
-the URL that brings the map from the connection on iDrive 7 (Edit 5), with
-the build's own options. The cluster display's initial URL is an empty
-global `std::string` a static initializer builds in place, as on iDrive 7
-without Edit 5; it stays empty.
-
-**The sink.** The second stream's URL is `avb://media_transport.avb_streaming.15`
-(`0x544bb8`), `?` and carplay.conf's `AVB_URL_OPTIONS`
-(`mime_type=video/H264&packet_burst=5&packet_rate=1400000`), which the
-copies keep: the render joins stream 15. Nothing is edited, and only the
-avb mode is planned (`--sink` and `--capture` are refused).
-
-**Self-start.** BMW's iDrive 8 HMI asks for the cluster stream itself
-(`ProjectedModeStreamConfig`, through NavController) and reports the
-cluster's decoder status; on a car coded 7 it does neither.
-`AlternateDisplays::requestStream(const ProjectedModeStreamConfig&)`
-(`0x343360`) returns while the stream status (`[this+0xf8]`) is STREAMING
-(2) or its key-frame timer runs; then, unless the decoder status
-(`[this+0x108]`) is 1, it logs `Decoder is not enabled, falling back`,
-marks the request pending and returns; with it, it calls
-`resizeStream(this, config)` (`0x3428a0`), `setShowUiUrl()`, starts its
-3000 ms key-frame timer, ShowUI and ForceKeyframe. The gate edit jumps from
-the decoder check straight to `setShowUiUrl()`: the stream starts at the
-size carplay.conf gives, whatever the decoder status.
-`handleSuggestUiUrls(bool)` (`0x3410d0`), when the phone suggests the
-cluster UI, calls `setStreamStatus(this, AVAILABLE)` at `0x341258`; the
-call goes to the cave, which calls `setStreamStatus` with the same
-arguments and then jumps to `requestStream(this, this+0xa0)`, the stored
-stream config the decoder-status handler hands it (requestStream reads it
-only in resizeStream, which the gate skips). `onKeyFrame` (`0x3416a0`)
-then moves AVAILABLE to STREAMING. If no key frame comes in 3 s,
-`onKeyFrameTimeout` (`0x3407b0`) tries once more and then stops the UI for
-the session (CAR-ONLY: whether a car meets that).
-
-The cave takes the first 19 bytes of the 55-byte log string `Head-Unit does
-not support Alternate Displays feature.` (`0x462a50`, `.rodata` in the
-executable segment). Its one reader (`0xb92fa`) hands it to a log stream
-as text, on the path where the alternate-display gate (`0x3e81a0`: variant
-at most IC_MID, and flags of the Wi-Fi band) says no; with the cave, that
-log line shows the cave's bytes up to their first NUL.
+`KI_KOMBI_VARIANT` does not tell an IC box from iDrive 7's clusters: the
+head unit's coding (CAFD `00003E52` 008.040.032) gives the X5 and X6
+family (main series `G005`) 7, `high_4_1`, the name of that family's
+cluster `IC_HIGH_BO_G4.1` (diagnosed as a DKOMBI4), unconditionally; the X7
+(`G007`) 9, `ic_box_high`, from 07/2022, the 3 Series family and the 2
+Series coupé from 07/2022, the iX, 5 Series and 7 Series always; the X1 family 10,
+`ic_box_mid`. iDrive 8's software has no Dcsm2 client, the protocol of
+iDrive 7's clusters.
 
 **Found by.** The build reads carplay.conf when its name strings have the
 two-argument `ICSafeAreaProvider` constructor and not the one-argument one;
 the constructor (the function loading its name) must call
 `storeICParameters` (the function loading its name), and
 `/etc/carplay.conf` and `avb://media_transport.avb_streaming.15` must be
-their own strings, each loaded. The self-start: setStreamStatus,
-`requestStream(const …ProjectedModeStreamConfig&)` and
-`handleSuggestUiUrls(bool)` by their name strings, each loaded within its
-function's first 0x60 bytes, the three within 64 KiB; requestStream loads
-the ShowUI and ForceKeyframe checks.
-
-- The gate: requestStream decodes instruction by instruction and holds
-  exactly one `cmp dword [mem],1` followed by `je rel32` whose target runs
-  `mov rsi,r ; mov rdi,r` (either order) `; call resizeStream ; mov rdi,r ;
-  call setShowUiUrl` (both by their name strings), or (patched) `jmp` to
-  that `mov rdi` and a `nop`. No rel32 branch or call anywhere lands inside
-  its 6 bytes.
-- The config: every direct caller of requestStream that hands it `lea
-  rsi,[rX+disp32] ; mov rdi,rX` hands the same disp32.
-- The cave: the log string found once as its own string, stock or holding
-  the cave (computed for its place) over its first 19 bytes, inside the
-  executable segment; one `lea rsi` loads it, right after a call and
-  followed by `mov rdi,rax ; call` (a log stream's text); nothing else
-  loads inside it, no RELA addend points into it, and no rel32 branch or
-  call lands in it but the self-start call.
-- The call: handleSuggestUiUrls' one call to setStreamStatus or the cave
-  with AVAILABLE stored as its argument (`mov dword [rsp+…],1`) in the 24
-  bytes before it.
-
-The three sites read all stock or all patched; otherwise the self-start is
-unrecognised (`self-start: partly patched`).
-
-**The copies.** `carplay_patch.js plan --conf-out <copy> --mconf-out
-<copy>` checks each file (`carplay_conf.js check`: JSON with
-`SCREENS.KOMBI_DISPLAY.AZV_HIGH` and `OPTIONS.2ND_VIDEO_MAIN_SUGGEST_URL`,
-none of our geometry) and writes the copies beside the plan, which holds
-`redirect /etc/carplay.conf /run/carplay.conf` and `redirect
-/etc/carplay_bmw_m.conf /run/carplay_bmw_m.conf` (a file that is not there
-gets neither copy nor redirect). Its record is version 3, with the copies'
-and the files' SHA-256 (`inmem.js` `conf`, `mconf`): a firmware update that
-replaces a file leaves nothing armed, and arming writes the copies to
-`/run` before the env file. `overlay --conf-copy --mconf-copy` reads the
-geometry (`res:`) and the map URL (`mapurl: PATCHED`) from the copies.
+their own strings, each loaded. Edit 1 is found as on any build. `plan`
+refuses `--panel mid`, `--res`, `--safe`, `--sink` and `--capture` on such
+a build; `status` and `probe` show `selfstart: CLUSTER (…)` and `res:
+CLUSTER (…)`, and `want: the cluster's geometry`, which patchd reports as
+`res_want` and `safe_want` null.
 
 Android Auto on iDrive 8 (aapd 23.16.5) is refused: `aapd_patch.js plan`
 says `not supported on this car (Android Auto on iDrive 8)`.
@@ -973,8 +904,7 @@ replaced only for a read of a redirected file in a process the plan was
 applied to. A write, any other path, a process the plan names no build of
 and one where the plan was not applied go through unchanged. Android
 Auto's plan redirects `/etc/aapd.conf` ("Android Auto in memory"), and
-carplay's on a build that reads carplay.conf its two files ("carplay.conf");
-another carplay's has none. A library of an earlier release refuses a plan with a redirect
+carplay's has none. A library of an earlier release refuses a plan with a redirect
 whole (a kind of line it does not know), so the program runs as it ships.
 
 **Arming.** The tool's drop-in for `carplay.service` has

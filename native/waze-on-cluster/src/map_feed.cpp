@@ -48,25 +48,6 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         status_asked_ = false;
         target_states_.clear();   /* each target's comes again on this connection */
         log_info("render: connected to the cluster renderer (%s; %s)", client_.backend.c_str(), client_.targets.c_str());
-        /* The cluster map on iDrive 8 goes to id8_target while the renderer
-         * offers it, else to `map`. map_rect is in the map slot's pixels:
-         * on another target the map is centred. */
-        bool moved = false;
-        if (cfg_.target != "hud") {
-            uint32_t ww = 0, wh = 0;
-            const bool other = client_.backend == "id8" && !cfg_.id8_target.empty() && cfg_.id8_target != "map";
-            const bool widget = other && target_size(client_.targets, cfg_.id8_target, &ww, &wh);
-            if (other && !widget)
-                log_warn("render: the cluster renderer offers no %s: the map on map", cfg_.id8_target.c_str());
-            const std::string want = widget ? cfg_.id8_target : "map";
-            if (want != cfg_.target) {
-                log_info("render: the cluster map on %s", want.c_str());
-                cfg_.target = want;
-                moved = true;
-                if (widget && cfg_.rect.set())
-                    log_warn("render: map_rect is ignored on %s: the map centred", want.c_str());
-            }
-        }
         /* the target's size in this hello other than the one the layer was
          * made for (cluster-render's HUD found to be the F Series one) */
         uint32_t tw = 0, th = 0;
@@ -77,7 +58,7 @@ MapFeed::MapFeed(const FeedConfig &cfg)
                      tw, th, made_w_, made_h_);
         if (!layer_) {
             make_layer();
-        } else if (resized || moved ||
+        } else if (resized ||
                    (cfg_.always_packed && unpacked_why_ != kOddSize &&
                     (unpacked_why_ == nullptr) != client_.takes_always_packed()) ||
                    layer_fresh_ != client_.takes_fresh_ms()) {
@@ -151,10 +132,9 @@ void MapFeed::make_layer()
     /* The map area: all of the map slot's scene, the centred 1088x480 of a
      * whole-panel one, a fitted centre on the HUD. */
     crk::QuadRect q = quad(tw, th);
-    const bool rect = cfg_.rect.set() && (client_.backend != "id8" || cfg_.target == "map" || cfg_.target == "hud");
-    if (rect && cfg_.rect.fits(tw, th))
+    if (cfg_.rect.set() && cfg_.rect.fits(tw, th))
         q = crk::QuadRect{cfg_.rect.x, cfg_.rect.y, cfg_.rect.w, cfg_.rect.h};
-    else if (rect)
+    else if (cfg_.rect.set())
         log_warn("render: map_rect %u,%u,%u,%u is outside %s (%ux%u); the map area instead", cfg_.rect.x,
                  cfg_.rect.y, cfg_.rect.w, cfg_.rect.h, cfg_.target.c_str(), tw, th);
     /* The HUD, shown smaller than the decoded frame: the frame is scaled to
@@ -302,9 +282,7 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
         return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
     crk::QuadRect q;
-    /* iDrive 8's HUD scene is the HUD's map box itself: the default is the
-     * widest size, not the kit's fitted box */
-    const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct : client_.backend == "id8" ? kHudMaxPct : 0;
+    const unsigned pct = cfg_.hud_width_pct;
     if (!pct) {
         q = crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
     } else {
@@ -729,8 +707,7 @@ FeedStatus MapFeed::status(const std::string &decode, const std::string &stream)
     s.upload_reason = budget_reason_;
     s.guide_hold = cfg_.guide_hold;
     auto g = client_.guide_disabled.find(cfg_.target);
-    s.guide_disabled = client_.connected() && ((g != client_.guide_disabled.end() && g->second) || client_.backend == "id8");
-    s.hud_standard_pct = !client_.connected() ? 0 : client_.backend == "id8" ? kHudMaxPct : kHudStandardPct;
+    s.guide_disabled = client_.connected() && g != client_.guide_disabled.end() && g->second;
     s.disabled = disabled();
     char cap[96] = "";
     if (cap_kb_ && cap_kb_ < max_kb_)

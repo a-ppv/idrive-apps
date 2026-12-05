@@ -103,6 +103,10 @@
  *                    mode (when patched): fifo | udp | avb
  *                    res, safe (when the IC_HIGH geometry is patched): the
  *                    advertised size "WxH" and its safe area "WxH+X+Y", else null
+ *                    res_want, safe_want: the same that CarPlay's Patch button
+ *                    gives this carplay build, null each where the cluster
+ *                    gives the geometry (iDrive 8); absent while carplay's
+ *                    status is unreadable
  *                    carplay (after an apply/revert that changed the binary):
  *                    restarted | deferred (takes effect at the next head-unit
  *                    start; state is unknown with that reason until then)
@@ -777,13 +781,19 @@ function writePending(t, action, run, extra) {
 }
 
 /* The CarPlay state the edit lines of a patcher status say (status or
- * overlay): {state, mode, reason, res, safe, mapurl, panel, ours}. */
+ * overlay): {state, mode, reason, res, safe, mapurl, panel, ours, want}.
+ * want, from status' `want:` line: {res, safe} CarPlay's Patch button
+ * gives this build (null each where the cluster gives the geometry), or
+ * null where the status has no such line. */
 function editState(text, known) {
     var variant = /variant:\s+PATCHED -> IC_(HIGH|MID)/.exec(text);
     var redirect = /sink:\s+REDIRECTED -> (\S+)/.exec(text);
     var sinkRedirected = !!redirect;
     var sinkOriginal = /sink:\s+ORIGINAL/.test(text);
-    var selfstart = /selfstart:\s+SELF-START/.test(text);
+    /* A build that reads carplay.conf: the cluster asks for the stream and
+     * its geometry, and the variant is the whole patch. */
+    var cluster = /^selfstart:\s+CLUSTER /m.test(text) && /^res:\s+CLUSTER /m.test(text);
+    var selfstart = /selfstart:\s+SELF-START/.test(text) || cluster;
     var resMatch = /res:\s+PATCHED \(IC_HIGH advertises (\d+x\d+)/.exec(text);
     var safeMatch = /res:\s+PATCHED \(IC_HIGH advertises [^,\n]*, safe (\d+x\d+) at (\d+),(\d+)\)/.exec(text);
     var resOriginal = /res:\s+ORIGINAL/.test(text);
@@ -802,9 +812,9 @@ function editState(text, known) {
      * safe area than the one CarPlay's Patch button writes is still
      * patched; the app compares the two and offers that button. */
     var safe = safeMatch ? safeMatch[1] + '+' + safeMatch[2] + '+' + safeMatch[3] : null;
-    var resOk = !variant || variant[1] !== 'HIGH' || !!resMatch;
+    var resOk = !variant || variant[1] !== 'HIGH' || !!resMatch || cluster;
     if (!known) state = 'unknown';
-    else if (variant && selfstart && resOk && (sinkRedirected || sinkOriginal)) {
+    else if (variant && selfstart && resOk && (sinkRedirected || sinkOriginal || cluster)) {
         state = 'patched';
         mode = !sinkRedirected ? 'avb' : /^file:\/\//.test(redirect[1]) ? 'fifo'
             : /^udp:\/\//.test(redirect[1]) ? 'udp' : redirect[1].replace(/:.*/, '');
@@ -817,10 +827,12 @@ function editState(text, known) {
         state = 'unknown';
         reason = 'resolution edit missing (older patch); CarPlay\'s Patch button applies it';
     }
-    else if (/variant:\s+ORIGINAL/.test(text) && sinkOriginal) state = 'original';
+    else if (/variant:\s+ORIGINAL/.test(text) && (sinkOriginal || cluster)) state = 'original';
     else state = 'unknown';
+    var wantRes = /^want:\s+res (\d+x\d+), safe (\d+x\d+\+\d+\+\d+)$/m.exec(text);
+    var want = wantRes ? { res: wantRes[1], safe: wantRes[2] } : /^want:\s+the cluster's geometry$/m.test(text) ? { res: null, safe: null } : null;
     return { state: state, mode: mode, reason: reason, res: res, safe: safe, mapurl: mapurl, panel: variant ? variant[1].toLowerCase() : null,
-             ours: !!(variant || selfstart || resMatch || sinkRedirected) };
+             ours: !!(variant || (selfstart && !cluster) || resMatch || sinkRedirected), want: want };
 }
 
 var cpCache = null;          /* { st, key, pid } */
@@ -840,10 +852,10 @@ function statusStatKey(t) {
     var ip = inmem.paths(t.name);
     var files = [t.target, t.target + '.woc-orig', record.recordPath(t.target), t.pending,
         ip.record, ip.plan, ip.env, ip.result, ip.err];
-    if (t === AA) files.push(AAPD_CONF, AAPD_CONF + '.woc-orig', AA_DPI_FILE, AA_CARD_FILE, AA_CROP_ENV);
-    /* each copy and the file it is made from (aapd.conf, carplay.conf) */
-    (ip.copies || []).forEach(function (c) { files.push(c.state, c.run); });
-    files = files.concat(inmem.TARGETS[t.name].inputs);
+    if (t === AA) {
+        files.push(AAPD_CONF, AAPD_CONF + '.woc-orig', AA_DPI_FILE, AA_CARD_FILE, AA_CROP_ENV);
+        if (ip.copies && ip.copies[0]) files.push(ip.copies[0].state, ip.copies[0].run);
+    }
     return statKey(files) + '|' + require('./coding.js').folderKey(KOMBI);
 }
 function cacheHit(t, entry) {
@@ -911,7 +923,7 @@ function readState(cb, fresh) {
         var carplay = null, binary = state;
         var pending = readPending(CP);
         if (pending) { state = 'unknown'; mode = null; reason = pending.reason; carplay = 'deferred'; }
-        var st = { state: state, panel: es.panel, mode: mode, res: res, safe: safe, mapurl: mapurl, reason: reason, carplay: carplay,
+        var st = { state: state, panel: es.panel, mode: mode, res: res, safe: safe, mapurl: mapurl, want: es.want, reason: reason, carplay: carplay,
                         pending: pending ? pending.action || 'apply' : null, pendingBy: pending ? pending.by : null,
                         conflict: conflict, coding: coding, binary: binary, known: known, backup: hasBackup, restorable: restorable, recovered: recovered(TARGET),
                         otherBuild: !!other, replaced: replaced,
@@ -965,7 +977,7 @@ function inmemOverlay(t, st, cb) {
             return;
         }
         var args = t === AA ? ['overlay'].concat(AA_FILES, ['--plan', inmem.paths('aapd').plan, '--conf-copy', inmem.paths('aapd').copies[0].state])
-            : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan].concat(cpCopyArgs());
+            : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan];
         cp.execFile(process.execPath, [t.patcher].concat(args), { timeout: tmo(15000) }, function (err, out) {
             var text = (out || '') + '';
             if (err || !/^overlay:\s+ok$/m.test(text)) {
@@ -1007,13 +1019,6 @@ function inmemOverlay(t, st, cb) {
             cb();
         });
     });
-}
-
-/* The overlay's arguments naming carplay's copies of carplay.conf. */
-function cpCopyArgs() {
-    var out = [];
-    inmem.paths('carplay').copies.forEach(function (c) { out.push('--' + c.key + '-copy', c.state); });
-    return out;
 }
 
 /* What the edit lines of carplay's overlay say: the state, and the fields
@@ -1203,6 +1208,7 @@ function status(extra, aaExtra, opts) {
         var cpBusy = busy === 'carplay';
         var msg = { ev: 'status', state: cpBusy ? 'busy' : st.state, panel: st.panel, mode: st.mode, res: st.res, safe: st.safe, mapurl: st.mapurl,
                     removable: !!(st.restorable || st.removable), busy: busy || (rebooting ? 'restart' : null), restart: restartMsg() };
+        if (st.want) { msg.res_want = st.want.res; msg.safe_want = st.want.safe; }
         if (!cpBusy && st.reason) msg.reason = st.reason;
         if (!cpBusy && st.carplay) msg.carplay = st.carplay;
         if (!cpBusy && st.pending) msg.pending = st.pending;
@@ -2945,5 +2951,10 @@ function main() {
     process.on('SIGINT', quit);
 }
 
-if (process.argv[2] === 'activate' || process.argv[2] === 'deactivate') oneShot(process.argv[2]);
-else main();
+/* editState: for the tests, which require this file without starting it. */
+module.exports = { editState: editState };
+
+if (require.main === module) {
+    if (process.argv[2] === 'activate' || process.argv[2] === 'deactivate') oneShot(process.argv[2]);
+    else main();
+}

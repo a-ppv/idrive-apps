@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /* Host test (Linux: the control socket's accept4) for the service on a head
- * unit that refuses it (refused.h). */
+ * unit that refuses it, and on iDrive 8, where the cluster draws the map
+ * itself (refused.h). */
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -119,6 +120,31 @@ int main()
     ok("still up", waitpid(pid, &code, WNOHANG) == 0);
     kill(pid, SIGTERM);
     ok("a SIGTERM ends it with 0", waitpid(pid, &code, 0) == pid && WIFEXITED(code) && WEXITSTATUS(code) == 0);
+
+    /* iDrive 8: idle the same way, with the native status. */
+    const pid_t npid = fork();
+    if (npid == 0) {
+        cld::Config cfg;
+        cfg.define("fifo_path", "");
+        cfg.define("log_file", "");
+        cfg.define("log_file_kb", "512");
+        std::string err;
+        cfg.set_pair(("fifo_path=" + dir + "/alt.h264").c_str(), &err);
+        cfg.set_pair(("socket_path=" + sock).c_str(), &err);
+        cfg.set_pair("socket_group=", &err);
+        _exit(serve_native(cfg));
+    }
+    const int nowner = connect_to();
+    const std::string nfirst = hear(nowner);
+    std::map<std::string, std::string> ns;
+    ok("iDrive 8: the owner gets the native status: shown by the cluster, the turn box greyed",
+       nfirst == native_status() + "\n" && parse_flat_json(native_status(), &ns) && ns["state"] == "native" &&
+           ns["reason"] == "Shown by the cluster" && ns["guide_disabled"] == "1" && !ns.count("hud"), nfirst);
+    close(nowner);
+    kill(npid, SIGTERM);
+    ok("iDrive 8: a SIGTERM ends it with 0", waitpid(npid, &code, 0) == npid && WIFEXITED(code) && WEXITSTATUS(code) == 0);
+    ok("the generation: 8 with MainApp-21's folder, 7 without it or with a file there",
+       head_unit_generation(dir) == 8 && head_unit_generation(dir + "/none") == 7 && head_unit_generation(dir + "/status.json") == 7);
     if (std::system(("rm -rf '" + dir + "'").c_str()) != 0)
         std::printf("     could not remove %s\n", dir.c_str());
     std::printf("%s\n", failures ? "FAILED" : "all passed");

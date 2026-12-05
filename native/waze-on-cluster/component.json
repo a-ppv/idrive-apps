@@ -75,11 +75,6 @@
       "mode": "0644"
     },
     {
-      "path": "carplay_conf.js",
-      "from": "patch/carplay_conf.js",
-      "mode": "0644"
-    },
-    {
       "path": "coding.js",
       "from": "patch/coding.js",
       "mode": "0644"

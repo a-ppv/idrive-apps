@@ -100,6 +100,13 @@ if command -v journalctl >/dev/null 2>&1; then
         journalctl -b -o short-precise --no-pager -u "$unit" 2>/dev/null |
             grep -v -E '\] (Intercepting function|Blocked function|Notice in function: findThreadByName)' > "$DIR/journal-$unit.txt"
     done
+    # iDrive 8: the cluster map is asked for by DidUi through NavController
+    # (patch/PATCH.md "carplay.conf"); their lines about it, and nothing else.
+    for unit in didui navcontroller; do
+        journalctl -b -o short-precise --no-pager -u "$unit" 2>/dev/null |
+            grep -E 'rojected ?[Mm]ode|requestStream|resizeStream|stopStream|sizeInfo|icVariant|[Ss]tream status|setVideoStatus|[Dd]ecoder' |
+            tail -n 2000 > "$DIR/journal-$unit.txt"
+    done
     journalctl --list-boots --no-pager > "$DIR/boots.txt" 2>/dev/null
 fi
 
