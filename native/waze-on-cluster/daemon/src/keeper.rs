@@ -1184,7 +1184,7 @@ pub fn main() -> ! {
     };
     let p = Patterns::new();
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
-    if args.len() >= 3 && args[1] == "keep" && !args[2].is_empty() && args[2].bytes().all(|c| c.is_ascii_lowercase()) {
+    if args.len() == 3 && args[1] == "keep" && !args[2].is_empty() && args[2].bytes().all(|c| c.is_ascii_lowercase()) {
         match keep(&p, &Ring::new(&cfg.dir), &cfg.kept, &args[2], wall_ms()) {
             Ok(name) => {
                 out(&name.map(|n| format!("journal-keep: kept {}", n)).unwrap_or_else(|| "journal-keep: nothing new to keep".into()));
