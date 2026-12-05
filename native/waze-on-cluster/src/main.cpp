@@ -43,7 +43,7 @@
 #include "block_pack.h"
 #include "map_feed.h"
 #include "map_feeds.h"
-#include "map_geometry.h"
+#include "map_size.h"
 #include "map_state.h"
 #include "refused.h"
 #include "video_producer.h"
@@ -54,7 +54,6 @@ using namespace woc;
 using crk::atlas_height;
 using crk::block_bytes;
 using crk::pack_blocks;
-using crk::texture_size_error;
 
 /* component.json's version, given by the target build. */
 #ifndef WOC_VERSION
@@ -182,6 +181,18 @@ private:
     std::string last_;
 };
 
+/* tex_size: WxH, or auto, the map picture of this head unit's generation
+ * (map_size.h). */
+bool tex_size_of(const Config &cfg, uint32_t *w, uint32_t *h)
+{
+    if (cfg.str("tex_size") != "auto")
+        return cfg.size("tex_size", w, h);
+    const MapSize m = map_picture(head_unit_generation());
+    *w = m.w;
+    *h = m.h;
+    return true;
+}
+
 int serve(Config cfg)
 {
     if (cfg.has("log_file"))
@@ -196,11 +207,13 @@ int serve(Config cfg)
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
     vc.drm_device = cfg.str("drm_device");
-    if (!cfg.size("tex_size", &vc.tex_width, &vc.tex_height)) {
-        log_error("tex_size must be WxH");
+    if (!tex_size_of(cfg, &vc.tex_width, &vc.tex_height)) {
+        log_error("tex_size must be WxH or auto");
         return 1;
     }
-    if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
+    if (cfg.str("tex_size") == "auto")
+        log_info("tex_size auto: %ux%u", vc.tex_width, vc.tex_height);
+    if (const char *e = tex_size_error(vc.tex_width, vc.tex_height)) {
         log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
         return 1;
     }
@@ -498,7 +511,7 @@ void usage()
 int bench_pack(const Config &cfg, const char *path)
 {
     uint32_t w = 0, h = 0;
-    if (!cfg.size("tex_size", &w, &h) || texture_size_error(w, h) || h % 4) {
+    if (!tex_size_of(cfg, &w, &h) || tex_size_error(w, h) || h % 4) {
         std::fprintf(stderr, "bench-pack: tex_size must be a valid map size with a height that is a multiple of 4\n");
         return 2;
     }
@@ -551,7 +564,7 @@ void define_keys(Config *cfg)
     cfg->define("udp_port", "20557");
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
     cfg->define("drm_device", "/dev/dri/renderD128");
-    cfg->define("tex_size", "1088x480");
+    cfg->define("tex_size", "auto");
     cfg->define("src_crop", "");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");

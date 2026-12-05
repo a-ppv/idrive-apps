@@ -58,6 +58,8 @@ function confText(m) {
             AVB_URL_OPTIONS: 'mime_type=video/H264', SHOW_UI_OPTIONS: 'showETA=yes' } }, null, 4);
 }
 var G = { w: 1088, h: 480, mmw: 138, mmh: 61, safew: 504, safeh: 368, safex: 286, safey: 72 };
+/* What the plan writes on this build: the IC box's map geometry (carplay_patch.js RES_ID8), the whole frame safe. */
+var G8 = { w: 840, h: 720, mmw: 107, mmh: 92, safew: 840, safeh: 720, safex: 0, safey: 0 };
 
 /* ---- the locator ---- */
 var s = S.build(), loc = L.locate(s.buf);
@@ -200,15 +202,23 @@ check('plan: the variant and the three self-start sites; redirects of both files
     assert.strictEqual(sum.record, 3);
     assert.deepStrictEqual(Object.keys(sum.copies), ['conf', 'mconf']);
     assert.deepStrictEqual(Object.keys(sum.inputs), ['conf', 'mconf']);
-    assert.strictEqual(sum.writes.res, '1088x480/138x61/504x368+286+72');
+    assert.strictEqual(sum.writes.res, '840x720/107x92/840x720+0+0');
     assert(text.indexOf('redirect ' + CONF + ' ' + process.env.WOC_CARPLAY_RUN_CONF + '\n') >= 0);
     assert(text.indexOf('redirect ' + MCONF + ' ' + process.env.WOC_CARPLAY_RUN_MCONF + '\n') >= 0);
-    assert.deepStrictEqual(conf.edited(confText(false), fs.readFileSync(path.join(dir, 'p.conf'), 'utf8')), G);
-    assert.deepStrictEqual(conf.edited(confText(true), fs.readFileSync(path.join(dir, 'p.mconf'), 'utf8')), G);
+    assert.deepStrictEqual(conf.edited(confText(false), fs.readFileSync(path.join(dir, 'p.conf'), 'utf8')), G8);
+    assert.deepStrictEqual(conf.edited(confText(true), fs.readFileSync(path.join(dir, 'p.mconf'), 'utf8')), G8);
     var o = patcher(['overlay', '--target', process.env.WOC_CARPLAY, '--plan', r.plan, '--conf-copy', path.join(dir, 'p.conf'), '--mconf-copy', path.join(dir, 'p.mconf')]).out;
     assert(/^overlay:\s+ok$/m.test(o), o);
-    assert(/^res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm, safe 504x368 at 286,72\)$/m.test(o), o);
+    assert(/^res:\s+PATCHED \(IC_HIGH advertises 840x720 at 107x92mm, safe 840x720 at 0,0\)$/m.test(o), o);
     assert(/^mapurl:\s+PATCHED /m.test(o) && /^selfstart:\s+SELF-START/m.test(o) && /^sink:\s+ORIGINAL/m.test(o));
+});
+check('plan: --res keeps the IC box\'s physical size and the whole frame safe; --safe sets the safe area', function () {
+    var r = plan(['--res', '720x616']);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(JSON.parse(r.out.trim().split('\n').pop()).writes.res, '720x616/107x92/720x616+0+0');
+    r = plan(['--safe', '600x500+120+110']);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(JSON.parse(r.out.trim().split('\n').pop()).writes.res, '840x720/107x92/600x500+120+110');
 });
 check('overlay: a copy that is not our edit of its file: NO', function () {
     var r = plan();

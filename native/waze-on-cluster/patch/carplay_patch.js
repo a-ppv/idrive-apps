@@ -74,7 +74,7 @@
  * gate jumps straight to the stream's start, a cave in a log string calls
  * setStreamStatus and then requestStream, and handleSuggestUiUrls'
  * setStreamStatus(AVAILABLE) call goes to the cave. It plans the high
- * panel in the avb mode only.
+ * panel in the avb mode only, with the IC box's map geometry (RES_ID8).
  *
  * The sites are found in each build by carplay_locate.js; a build where one
  * of the first four is not found, or reads as neither stock nor this patch,
@@ -163,6 +163,16 @@ var RES_DEFAULT = { w: 1088, h: 480, mmw: 138, mmh: 61 };
  * safe area 0.10.6 wrote (476x306 at 306,72) reads as patched, and the patch
  * rewrites it. */
 var SAFE_DEFAULT = { x: 286, y: 72, w: 504, h: 368 };
+/* The geometry on a build that reads carplay.conf (iDrive 8, PATCH.md
+ * "carplay.conf"), whose cluster is an IC box: the map shows in
+ * cluster-render's `map` target, the IC box's 874x749 Ca_ComCenter_IC
+ * area, all of it visible. 840x720 is that area's shape (within 0.02 %)
+ * at most 720 high, the tallest video cluster-render takes; the renderer
+ * scales it to the area. The physical size is the area's at the pitch of
+ * carplay.conf's own IC_HIGH display (1920x900 px at 234x110 mm). The
+ * safe area is the whole frame. src/map_size.h holds the same size for
+ * the decoder. */
+var RES_ID8 = { w: 840, h: 720, mmw: 107, mmh: 92 };
 /* The files a build that reads carplay.conf reads, and where the plan
  * points it instead (inmem.js TARGETS.carplay). */
 var CONF_FILES = [
@@ -481,12 +491,15 @@ function sinkUrlFor(capture, sink) {
  * geometry (--res stock and the mid panel; the mid builder is never
  * rewritten). The high panel advertises this tool's display size: --res WxH,
  * or the default, at the map area's physical size, with the default safe
- * area scaled to that size, --safe WxH+X+Y, or --safe full (the whole frame). */
-function resFor(panel, res, safe) {
+ * area scaled to that size, --safe WxH+X+Y, or --safe full (the whole frame).
+ * config: a build that reads carplay.conf, whose default is RES_ID8 with
+ * the whole frame safe. */
+function resFor(panel, res, safe, config) {
     if (res !== undefined && panel !== 'high') die('--res rewrites the IC_HIGH geometry; it goes with --panel high');
     if (safe !== undefined && (panel !== 'high' || res === 'stock')) die('--safe sets the safe area of the advertised size; it goes with --panel high, not --res stock');
     if (panel !== 'high' || res === 'stock') return null;
-    var w = RES_DEFAULT.w, h = RES_DEFAULT.h;
+    var base = config ? RES_ID8 : RES_DEFAULT;
+    var w = base.w, h = base.h;
     if (res !== undefined) {
         var m = /^([0-9]+)x([0-9]+)$/.exec(res || '');
         if (!m) die('--res needs WxH (e.g. 1088x480) or "stock"');
@@ -498,8 +511,8 @@ function resFor(panel, res, safe) {
     var d = SAFE_DEFAULT, dw = RES_DEFAULT.w, dh = RES_DEFAULT.h;
     var x0 = Math.round(d.x * w / dw), x1 = Math.round((d.x + d.w) * w / dw);
     var y0 = Math.round(d.y * h / dh), y1 = Math.round((d.y + d.h) * h / dh);
-    var g = { w: w, h: h, mmw: RES_DEFAULT.mmw, mmh: RES_DEFAULT.mmh, safew: x1 - x0, safeh: y1 - y0, safex: x0, safey: y0 };
-    if (safe === 'full') {
+    var g = { w: w, h: h, mmw: base.mmw, mmh: base.mmh, safew: x1 - x0, safeh: y1 - y0, safex: x0, safey: y0 };
+    if (safe === 'full' || (config && safe === undefined)) {
         g.safew = w; g.safeh = h; g.safex = 0; g.safey = 0;
     } else if (safe !== undefined) {
         var sm = /^([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)$/.exec(safe || '');
@@ -892,7 +905,7 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile, cop
     if (config && panel !== 'high') die('refusing: this carplay reads the cluster display from carplay.conf; it is patched for the high panel only');
     if (config && res === 'stock') die('refusing: this carplay reads the cluster display from carplay.conf; --res stock does not apply');
     if (config && (capture !== undefined || sink !== undefined)) die('refusing: this carplay sends the cluster stream to AVB stream 15 only (the avb mode)');
-    var wantRes = resFor(panel, res, safe);
+    var wantRes = resFor(panel, res, safe, config);
     var sinkUrl = sinkUrlFor(capture, sink);
     if (sinkUrl !== undefined && Buffer.byteLength(sinkUrl, 'latin1') > locator.SINK_STOCK.length) die('sink URL too long');
     if (bad.length) die('refusing: ' + bad.join('; '));

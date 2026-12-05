@@ -585,16 +585,35 @@ IConfigurationManager::Ptr)` constructor (`0x3f2f70`) calls
 `SCREENS.KOMBI_DISPLAY.AZV_HIGH` or `AZV_MID`: `RESOLUTION_X/Y`,
 `PHYSICAL_SIZE_X/Y` and `VIEW_SAFE_AREAS` (the M file's with
 `IC_LAYOUT_TYPE`). The plan's copies (`carplay_conf.js`) give every
-`KOMBI_DISPLAY` entry and each of its view/safe areas this tool's geometry,
-Edit 4's: 1088x480 px at 138x61 mm, the view area the whole frame, and the
-safe area **504x368 at (286, 72)** ("Safe area"). A car coded
-`KI_KOMBI_VARIANT` 7 has the cluster that geometry was measured on
-(`high_4_1`, iDrive 7's DKOMBI4) whichever head unit drives it. `--res` and
-`--safe` change them as on iDrive 7; `--res stock` and `--panel mid` are
-refused (the M file has no `AZV_MID`). Which of cluster-render's iDrive 8
-targets that cluster shows the map on is CAR-ONLY: the render draws on
-`map` unless `id8_cluster_target` names another target cluster-render
-offers.
+`KOMBI_DISPLAY` entry and each of its view/safe areas the IC box's map
+geometry: **840x720 px at 107x92 mm**, the view and safe areas the whole
+frame. `--res` and `--safe` change them (`--res` keeps 107x92 mm and the
+whole frame safe); `--res stock` and `--panel mid` are refused (the M file
+has no `AZV_MID`).
+
+The cluster behind an iDrive 8 head unit is an IC box (`IC_G5-BOX`, which
+draws its content with RAMSES 27 and takes it by DCSM offers): BMW builds
+the MGU21 head unit with no other cluster. `KI_KOMBI_VARIANT` does not tell
+the IC box's kinds apart from iDrive 7's clusters: the head unit's coding
+(CAFD `00003E52` 008.040.032) gives the X5 and X6 family (main series
+`G005`) 7, `high_4_1`, unconditionally, and their facelifted cars carry an
+IC box and an MGU21; the 3 Series family and the 2 Series coupé get 9,
+`ic_box_high`, from 07/2022, the X1 family 10, `ic_box_mid`. carplay maps
+7 to OTHER, so on those cars it streams nothing to the cluster. iDrive 7's
+cluster (DKOMBI4) draws with RAMSES 19 and takes content through Dcsm2,
+which iDrive 8's software has no client for (no Dcsm2 service in its
+vsomeip configuration), so it shows nothing from an iDrive 8 head unit.
+
+The map shows in cluster-render's `map` target, the IC box's
+`Ca_ComCenter_IC` area, 874x749 and all of it visible. 840x720 is that
+area's shape at most 720 high, the tallest video cluster-render takes, and
+the render scales it to the area; the physical size is the area's at the
+pitch of carplay.conf's own IC_HIGH display (1920x900 px at 234x110 mm).
+waze-on-cluster decodes at the same size (`tex_size = auto`, its
+`src/map_size.h`). The IC box reports the area it gives each offered
+content (canvas, rect, safe rect and layout); cluster-render logs it
+(`dcsm: content 43204041: canvas WxH, rect ..., safe ..., layout N`) and
+`dcsm: content 43204041 shown` once the IC box shows it.
 
 **The map URL.** `AlternateDisplays::setShowUiUrl()` (`0x342c90`) builds
 the URL ShowUI sends from `OPTIONS.2ND_VIDEO_MAIN_SUGGEST_URL`
