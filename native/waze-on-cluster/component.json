@@ -39,6 +39,11 @@
       "mode": "0755"
     },
     {
+      "path": "woc-recovery",
+      "from": "build/target/woc-recovery",
+      "mode": "0755"
+    },
+    {
       "path": "waze-on-cluster.conf",
       "from": "waze-on-cluster.conf",
       "mode": "0644"

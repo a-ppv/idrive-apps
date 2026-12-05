@@ -18,14 +18,21 @@
  *                      The carplay step also keeps a copy of recmgr's and
  *                      crashhandler's restart records for Save logs
  *                      (keepRestartRecords).
- *   recovery.js        waze-on-cluster-recovery.service: watches both for
- *                      the rest of the boot, records each crash the moment
- *                      it is seen and a healthy start once the service has
- *                      run HEALTHY_MS. A run that healthy of a patch on
- *                      trial (patch_record.js) records the patch proven.
- *                      Where recmgr loaded a service's entry
- *                      it also restores at the threshold and starts the
- *                      service again, for as long as the head unit stays up.
+ *   recovery.js        the watcher: watches both for the rest of the boot,
+ *                      records each crash the moment it is seen and a
+ *                      healthy start once the service has run HEALTHY_MS. A
+ *                      run that healthy of a patch on trial
+ *                      (patch_record.js) records the patch proven. Where
+ *                      recmgr loaded a service's entry it also restores at
+ *                      the threshold and starts the service again, for as
+ *                      long as the head unit stays up.
+ *                      waze-on-cluster-recovery.service runs the same
+ *                      watcher natively (woc-recovery, ../recovery/), which
+ *                      runs this file's watcher-start and restore below for
+ *                      the boot decision and a restore of the files; this
+ *                      entry is what the unit runs where current/ holds no
+ *                      woc-recovery (an earlier release rolled back to), and
+ *                      what an earlier release's unit runs.
  *
  * The boot step decides from small files only: the backup's presence, the
  * patch record (patch_record.js: whether the binary about to start is our
@@ -1764,16 +1771,79 @@ function whenCoding(ms, cb) {
  * service's next start. */
 function runWatcher() {
     var names = ['carplay'].concat(exists(TARGETS.aapd.target) ? ['aapd'] : []);
-    watch(names.map(function (n) {
-        var r = new Recovery({ target: TARGETS[n] });
-        r.before = function (go) {
-            var rec = inmem.readRecord(n);
-            if (rec && rec.needsPlan && rec.enabled === true) retryPlan(n, function () { go(); }, 120000, 60000, true, r);
-            else go();
-        };
-        r.after = function () { whenCoding(120000, function () { codingMoved(n, function (moved) { if (moved) retryPlan(n, function () {}, 0, 60000, true, r); }); }); };
-        return r;
-    }));
+    watch(names.map(function (n) { return watcherOf(n); }));
+}
+
+/* Service n's Recovery for the watcher, with its `before` and `after`;
+ * counter: whose count a new plan starts at nothing (the Recovery itself
+ * unless given). */
+function watcherOf(n, counter) {
+    var r = new Recovery({ target: TARGETS[n] });
+    counter = counter || r;
+    r.before = function (go) {
+        var rec = inmem.readRecord(n);
+        if (rec && rec.needsPlan && rec.enabled === true) retryPlan(n, function () { go(); }, 120000, 60000, true, counter);
+        else go();
+    };
+    r.after = function () { whenCoding(120000, function () { codingMoved(n, function (moved) { if (moved) retryPlan(n, function () {}, 0, 60000, true, counter); }); }); };
+    return r;
+}
+
+/* The native watcher's (woc-recovery) JavaScript, each a line of JSON on
+ * fd 3 for it:
+ *
+ *   recovery.js watcher-start <service>...
+ *        watch()'s part for each service before its polls: its `before`, its
+ *        boot decision ({"service", "booting": true} as it begins,
+ *        {"service", "started": true} once it is made), then its `after`. A
+ *        new plan's count starts at nothing here, and in the watcher, which
+ *        keeps this boot's crashes ({"service", "reset": true}). SIGTERM
+ *        ends it once no decision is under way; a decision not begun is not
+ *        made.
+ *   recovery.js restore <service> <fails> <why>
+ *        the watcher's restore of a patch written to the files
+ *        (restoreTarget): {"err": null | "...", "outcome": "..."}. */
+function tell(o) { try { fs.writeSync(3, JSON.stringify(o) + '\n'); } catch (e) {} }
+
+function watcherStart(names) {
+    var stopping = false;
+    var all = names.filter(function (n) {
+        if (!TARGETS[n]) log('unknown service ' + n);
+        return !!TARGETS[n];
+    }).map(function (n) {
+        var s = { name: n, booting: false };
+        s.r = watcherOf(n, { resetCount: function () { s.r.resetCount(); tell({ service: n, reset: true }); } });
+        return s;
+    });
+    function exitIfStopped() {
+        if (!stopping || all.some(function (s) { return s.booting; })) return;
+        all.forEach(function (s) { s.r._stateUnlock(); });
+        process.exit(0);
+    }
+    process.on('SIGTERM', function () { stopping = true; exitIfStopped(); });
+    all.forEach(function (s) {
+        s.r.before(function () {
+            if (stopping) return;
+            s.booting = true;
+            tell({ service: s.name, booting: true });
+            s.r.startBoot(function () {
+                s.booting = false;
+                tell({ service: s.name, started: true });
+                s.r._stateUnlock();
+                if (stopping) exitIfStopped();
+                else s.r.after();
+            });
+        });
+    });
+}
+
+function watcherRestore(name, fails, why) {
+    var t = TARGETS[name];
+    if (!t) { tell({ err: 'unknown service ' + name }); process.exit(0); }
+    restoreTarget(t, false, Number(fails) || 0, function (err, outcome) {
+        tell({ err: err ? err.message : null, outcome: outcome || null });
+        process.exit(0);
+    }, 0, why || undefined);
 }
 
 /* Follows each Recovery of recs: its `before` first, then its boot
@@ -1827,5 +1897,7 @@ function watch(recs) {
 
 if (require.main === module) {
     if (process.argv[2] === 'boot') runBoot(process.argv[3]);
+    else if (process.argv[2] === 'watcher-start') watcherStart(process.argv.slice(3));
+    else if (process.argv[2] === 'restore') watcherRestore(process.argv[3], process.argv[4], process.argv[5]);
     else runWatcher();
 }

@@ -18,8 +18,8 @@
 #                             DLT capture against the firmware's own dlt-daemon,
 #                             libdlt, dlt-receive, dlt-control and /etc/dlt.conf,
 #                             in Docker
-#   make target               head-unit binaries build/target/waze-on-cluster
-#                             and woc-aa-relays,
+#   make target               head-unit binaries build/target/waze-on-cluster,
+#                             woc-aa-relays and woc-recovery,
 #                             built in Docker (Ubuntu 18.04 amd64: gcc 7.5,
 #                             glibc 2.27, the unit's libstdc++ ABI), linked
 #                             against stubs of the unit's libmfxhw64, libva,
@@ -87,24 +87,28 @@ test:
 	$(MAKE) -j$(JOBS) test-bin
 	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(CPP_RUNS) $(NODE_RUNS)
 
-test-bin: $(CPP_TESTS)
+test-bin: $(CPP_TESTS) $(BUILD)/host/woc-recovery
 	$(MAKE) -C $(CR) test-kit-bin BUILD=$(abspath $(BUILD))/kit
 
 # The patchers, patchd and boot recovery under the umask an installer may
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
-	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery \
+	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery recovery_watcher \
 	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
-test-node:
+test-node: $(BUILD)/host/woc-recovery
 	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(NODE_RUNS)
 
+# The tests that run the watcher run the native one (WOC_WATCHER), built for
+# this host.
+WATCHER_ENV = WOC_WATCHER=$(abspath $(BUILD))/host/woc-recovery
+
 node-rollback.%:
-	umask 077 && $(NODE) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS))
+	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS))
 
 node-%:
-	umask 077 && $(NODE) patch/test/$*_test.js
+	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/$*_test.js
 
 CPP_RUNS = $(patsubst $(BUILD)/host/%_test,run-%,$(filter-out $(LINUX_TESTS),$(CPP_TESTS))) run-linux run-kit
 
@@ -256,7 +260,7 @@ target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
 
-target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/libwocpatch.so
+target-in-docker: $(T)/waze-on-cluster $(T)/woc-aa-relays $(T)/woc-recovery $(T)/libwocpatch.so
 
 # The in-memory carplay patch (preload/wocpatch.c, PATCH.md "In memory"):
 # C, no C++ runtime, libc and libdl only; exports only the open functions its
@@ -354,6 +358,23 @@ RELAYS_FLAGS = $(filter-out -g,$(CXXFLAGS)) -g0 -Os -mtune=intel -fvisibility=hi
 
 $(T)/woc-aa-relays: src/aa_relays.cpp src/aa_relays.h $(T)/stub/libvsomeip3.so.3
 	g++ $(RELAYS_FLAGS) $(WOC_LINK) -o $@ src/aa_relays.cpp $(T)/stub/libvsomeip3.so.3
+	strip $@
+	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
+
+# Boot recovery's watcher (recovery/, PATCH.md "Boot recovery"): C++, libc and
+# libstdc++ only. The host build is what the Node tests run.
+REC_SRC = recovery/watcher.cpp recovery/files.cpp recovery/json.cpp recovery/sha256.cpp recovery/sys.cpp
+REC_HDR = recovery/files.h recovery/json.h recovery/sha256.h recovery/sys.h
+
+$(BUILD)/host/woc-recovery: $(REC_SRC) $(REC_HDR)
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -o $@ $(REC_SRC)
+
+REC_FLAGS = $(filter-out -g,$(CXXFLAGS)) -g0 -Os -mtune=intel -fvisibility=hidden -ffunction-sections -fdata-sections
+
+$(T)/woc-recovery: $(REC_SRC) $(REC_HDR)
+	@mkdir -p $(@D)
+	g++ $(REC_FLAGS) $(WOC_LINK) -o $@ $(REC_SRC)
 	strip $@
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 

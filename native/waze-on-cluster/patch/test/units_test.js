@@ -141,7 +141,9 @@ assert.deepStrictEqual(pd.Restart, ['always']);
 assert.deepStrictEqual(pd.ExecStopPost, ["-/bin/sh -c '[ -e /etc/systemd/system/waze-on-cluster-capture.service ] || " +
     "systemctl -q is-active waze-on-cluster-capture.service || exec /usr/bin/node /var/opt/waze-on-cluster/current/dlt_capture.js restore'"]);
 var rec = unit('waze-on-cluster-recovery.service');
-assert.deepStrictEqual(rec.ExecStart, ['/usr/bin/node /var/opt/waze-on-cluster/current/recovery.js']);
+assert.deepStrictEqual(rec.ExecStart, ['/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-recovery" ] && exec "$$d/woc-recovery"; exec /usr/bin/node "$$d/recovery.js"\'']);
+assert(c.files.some(function (f) { return f.path === 'woc-recovery' && f.from === 'build/target/woc-recovery' && f.mode === '0755'; }), 'woc-recovery installed');
+assert(c.files.some(function (f) { return f.path === 'recovery.js'; }), 'recovery.js installed: the boot steps, the watcher\'s boot decision, an earlier release\'s unit');
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-recovery.service'; }) && c.restart.indexOf('waze-on-cluster-recovery.service') >= 0);
 assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ExecStart, ['/usr/bin/node /var/opt/waze-on-cluster/current/journal_keep.js']);
 ['waze-on-cluster.service', 'waze-on-cluster-patchd.service', 'waze-on-cluster-recovery.service'].forEach(function (name) {
