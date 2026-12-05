@@ -27,7 +27,7 @@ std::string parked_reason(Holder h)
 std::string stall_text(bool accepted)
 {
     return std::string(accepted ? "fetch accepted but never completed"
-                                : "no answer after a fetch accepted and never completed") +
+                                : "no answer after a stalled fetch") +
            " in " + std::to_string((long long)SlotManager::kStartTimeoutMs) + " ms";
 }
 

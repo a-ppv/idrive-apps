@@ -156,13 +156,13 @@
  * - Stalled fetches: a request the display accepted whose fetch never
  *   completed (Port::fetch_accepted) is, at kStartTimeoutMs, taken down and
  *   asked for again on the ladder as any no answer, and counted, as is any
- *   no answer that follows it. So is a fetch the display fails
+ *   no answer that follows a counted one. So is a fetch the display fails
  *   (Refusal::FetchFailed) outside the fresh and not-ready retries while no
  *   renderer is subscribed to the scene: the KOMBI's renderer, gone from the
  *   participant session as the KOMBI restarted, never joined again, and
- *   the KOMBI failed every fetch (seen on the car). From the second in a row its scene is
- *   unpublished, so the next request publishes it fresh; every
- *   kReconnectAfter-th in a row of a wanted target (a load nothing wants
+ *   the KOMBI failed every fetch (seen on the car). From the second in a
+ *   row its scene is unpublished, so the next request publishes it fresh;
+ *   every kReconnectAfter-th in a row of a wanted target (a load nothing wants
  *   never counts) the unit reconnects its RAMSES framework
  *   (on_renderer_stuck): a display in that state ignored
  *   every later fetch of the participant session until a new one. The
@@ -278,8 +278,8 @@
  *   fast re-map, full request or shown again by the display; released
  *   unwanted first, or Loading or Loaded (not on screen) unwanted: "INCIDENT
  *   target <name> not back: released after <ms> ms". A stalled fetch (above): "INCIDENT target <name> stalled: fetch
- *   accepted but never completed ..." (a failed one: "... stalled: fetch failed ..."); a reconnect: "INCIDENT target <name>
- *   reconnecting the RAMSES framework: <why>". The wording stays: log
+ *   accepted but never completed ..." (a failed one: "... stalled: fetch failed ..."); a reconnect:
+ *   "INCIDENT target <name> reconnecting the RAMSES framework: <why>". The wording stays: log
  *   exports grep for it.
  *
  * Everything here is host-testable: the display's placement service (Port)
@@ -844,9 +844,9 @@ private:
     /* Moves the rendering state on; a shown target not rendered is
      * released and asked for again. */
     void verify(int i, int64_t now_ms);
-    /* A request whose fetch the display accepted and never completed, a no answer after one, or a failed fetch of a
-     * scene no renderer is subscribed to (what, for the log): counted, the scene unpublished from the second in a
-     * row, the framework reconnected every kReconnectAfter-th. */
+    /* A request whose fetch the display accepted and never completed, a no answer after a counted one, or a failed
+     * fetch of a scene no renderer is subscribed to (what, for the log): counted, the scene unpublished from the
+     * second in a row, the framework reconnected every kReconnectAfter-th. */
     void stalled_fetch(int i, const std::string &what, int64_t now_ms);
     /* on_renderer_stuck, logged with why, unless the last was within kReconnectGapMs. */
     void reconnect(int i, const std::string &why, int64_t now_ms);

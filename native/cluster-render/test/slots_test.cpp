@@ -4136,8 +4136,8 @@ static void stalled_fetches()
     n.run(5000);
     ok("no answer after a stall: 2 in a row, republished",
        calls_are("release map; unpublish map") &&
-           has(logged(), "INCIDENT target map stalled: no answer after a fetch accepted and never completed in 5000 "
-                         "ms, 2 in a row; republishing its scene"));
+           has(logged(), "INCIDENT target map stalled: no answer after a stalled fetch in 5000 ms, 2 in a row; "
+                         "republishing its scene"));
 
     n.port.up = false;   /* the display service gone and back: the count starts over */
     n.m.on_availability(false, n.now);
@@ -4252,6 +4252,20 @@ static void failed_fetches()
     r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
     ok("fetch failed after a showing: 1 in a row again, its scene kept",
        r.m.published(0) && stuck == 1 && has(logged(), "1 in a row; its scene kept"));
+
+    Rig n;   /* the display answering nothing after a failed fetch: counted as a stall */
+    n.m.want(0, true, true);
+    n.m.tick(n.now);
+    n.run(2500);
+    n.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", n.now);
+    until_acquiring(n, 0);
+    joined();
+    logged();
+    n.run(5000);
+    ok("no answer after a failed fetch: 2 in a row, republished",
+       calls_are("release map; unpublish map") &&
+           has(logged(), "INCIDENT target map stalled: no answer after a stalled fetch in 5000 ms, 2 in a row; "
+                         "republishing its scene"));
 
     Rig s;   /* the renderer subscribed to the scene: the session works, nothing counted */
     s.m.on_renderer_stuck = [&stuck](int64_t) { stuck++; };
