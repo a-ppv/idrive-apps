@@ -75,8 +75,8 @@
  *
  * The units run the native keeper, woc-journal (../daemon/), which keeps
  * the same lines in the same files (journal_keep_native_test.js holds it to
- * this file); they run this file where current/ holds no woc-journal, and
- * an earlier release's units run it.
+ * this file); they run this file where current/ holds no woc-journal that
+ * runs and knows the mode (--check), and an earlier release's units run it.
  *
  * Node 8 on the unit. No dependencies.
  */

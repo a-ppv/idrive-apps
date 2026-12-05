@@ -158,16 +158,6 @@ fn text(v: &Json) -> String {
     }
 }
 
-/// Number(v) of a field
-fn js_num(v: &Json) -> f64 {
-    match v {
-        Json::Num(n) => *n,
-        Json::Undef => f64::NAN,
-        Json::Null => 0.0,
-        _ => js_number_of(&v.js_string()),
-    }
-}
-
 /// msg with each run of \r and \n as one space
 fn one_line(m: &str) -> String {
     let mut out = String::with_capacity(m.len());
@@ -212,7 +202,7 @@ struct Line {
 
 /// format(entry, msg): the entry as one line, None when it has no time
 fn format(e: &Json, msg: Option<&str>) -> Option<Line> {
-    let us = js_num(e.get("__REALTIME_TIMESTAMP"));
+    let us = e.get("__REALTIME_TIMESTAMP").to_number();
     #[allow(clippy::neg_cmp_op_on_partial_ord)] /* NaN too, as in the JavaScript */
     if !(us > 0.0) {
         return None;
@@ -280,9 +270,9 @@ impl Filter {
         let mut out = Vec::new();
         let msg = one_line(&text(e.get("MESSAGE")));
         let kernel = e.get("_TRANSPORT").str_is("kernel");
-        let src = js_num(e.get("_SOURCE_MONOTONIC_TIMESTAMP"));
+        let src = e.get("_SOURCE_MONOTONIC_TIMESTAMP").to_number();
         let in_boot = kernel && (0.0..BOOT_S * 1e6).contains(&src);
-        if self.in_boot_log && !in_boot && js_num(e.get("__MONOTONIC_TIMESTAMP")) >= BOOT_S * 1e6 {
+        if self.in_boot_log && !in_boot && e.get("__MONOTONIC_TIMESTAMP").to_number() >= BOOT_S * 1e6 {
             self.end_boot(&mut out);
         }
         if kernel {
@@ -300,7 +290,7 @@ impl Filter {
             if msg.starts_with("Kernel command line: ") {
                 return out;
             }
-            let prio = if e.get("PRIORITY").is_undef() { 6.0 } else { js_num(e.get("PRIORITY")) };
+            let prio = if e.get("PRIORITY").is_undef() { 6.0 } else { e.get("PRIORITY").to_number() };
             if first || prio <= 3.0 || p.boot_keep.is_match(&msg) || msg.starts_with("Command line: ") {
                 out.extend(format(e, Some(&cmdline(&msg))));
                 self.last = None;
@@ -448,7 +438,8 @@ impl Ring {
             let size = f.metadata().map_err(|e| io_err(&e, "fstat", &p, None))?.len() as usize;
             let n = size.min(2 * LINE_MAX);
             let mut b = vec![0u8; n];
-            read_full(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", &p, None))?;
+            let got = read_full_at(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", &p, None))?;
+            b.truncate(got);
             let text = utf8(&b);
             for l in text.split('\n').rev() {
                 if !l.is_empty() && is_line_start(l) && !is_own_line(l) {
@@ -516,23 +507,9 @@ fn read_end(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     let size = m.len() as usize;
     let n = size.min(max);
     let mut b = vec![0u8; n];
-    let got = read_full(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", file, None))?;
+    let got = read_full_at(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", file, None))?;
     b.truncate(got);
     Ok(Some(b))
-}
-
-/// readSync until buf is full or the file ends, EINTR retried
-fn read_full(f: &fs::File, buf: &mut [u8], at: u64) -> std::io::Result<usize> {
-    let mut got = 0;
-    while got < buf.len() {
-        match f.read_at(&mut buf[got..], at + got as u64) {
-            Ok(0) => break,
-            Ok(n) => got += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(got)
 }
 
 /// why a line is worth writing to /var/opt

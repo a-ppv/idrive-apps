@@ -22,7 +22,7 @@
  *                      hands this entry a boot that needs more than
  *                      counting, arming or turning the patch in memory
  *                      off, and run this entry where current/ holds no
- *                      woc-recovery.
+ *                      woc-recovery that runs and knows the step (--check).
  *   recovery.js        the watcher: watches both for the rest of the boot,
  *                      records each crash the moment it is seen and a
  *                      healthy start once the service has run HEALTHY_MS. A
@@ -36,7 +36,8 @@
  *                      runs this file's watcher-start and restore below for
  *                      the boot decision and a restore of the files; this
  *                      entry is what the unit runs where current/ holds no
- *                      woc-recovery (an earlier release rolled back to), and
+ *                      woc-recovery that runs and knows the watcher
+ *                      (--check; an earlier release rolled back to), and
  *                      what an earlier release's unit runs.
  *
  * The boot step decides from small files only: the backup's presence, the
@@ -847,10 +848,11 @@ function newArm(id, patch, inMem, at) {
 }
 
 /* waze-on-cluster 0.7.5 and earlier wrote the arm as {boot, state:
- * unconfirmed|confirmed|clean}; a unit updated mid-boot still holds one. */
+ * unconfirmed|confirmed|clean}; a unit updated mid-boot still holds one.
+ * Counts are read as numbers, whatever a damaged file holds. */
 function normArm(a) {
     if (!a || typeof a !== 'object') return null;
-    return { boot: a.boot, at: a.at || 0, patch: a.patch || 'unknown', crashes: a.crashes || 0, ran: !!a.ran, confirmed: !!(a.confirmed || a.state === 'confirmed'),
+    return { boot: a.boot, at: a.at || 0, patch: a.patch || 'unknown', crashes: Number(a.crashes) || 0, ran: !!a.ran, confirmed: !!(a.confirmed || a.state === 'confirmed'),
         crashKey: typeof a.crashKey === 'number' ? a.crashKey : null,
         clean: !!(a.clean || a.state === 'clean'), own: !!a.own, inmem: !!a.inmem };
 }
@@ -1025,7 +1027,7 @@ Recovery.prototype._load = function () {
         /* A state without unknown is 0.8.1's or older, counted by other
          * rules: its counts start again. */
         var legacy = !!st && typeof st === 'object' && !('unknown' in st);
-        if (st && typeof st === 'object') return { fails: legacy ? 0 : st.fails || 0, unknown: legacy ? 0 : st.unknown || 0, arm: normArm(st.arm),
+        if (st && typeof st === 'object') return { fails: legacy ? 0 : Number(st.fails) || 0, unknown: legacy ? 0 : Number(st.unknown) || 0, arm: normArm(st.arm),
             prev: normArm(st.prev), starts: st.starts || null, ended: st.ended || null, log: logOf(st), read: true };
     } catch (e) { read = e.code === 'ENOENT'; }
     return { fails: 0, unknown: 0, arm: null, prev: null, starts: null, ended: null, log: [], read: read };

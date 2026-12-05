@@ -357,11 +357,30 @@ pub fn readdir_sorted(d: &str) -> io::Result<Vec<String>> {
     Ok(v)
 }
 
+/// readSync at at until buf is full or the file ends, EINTR retried: the
+/// bytes read (the rest of buf stays as it was)
+pub fn read_full_at(f: &fs::File, buf: &mut [u8], at: u64) -> io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    let mut got = 0;
+    while got < buf.len() {
+        let pos = at.checked_add(got as u64).ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+        match f.read_at(&mut buf[got..], pos) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
+}
+
 /// child_process.spawnSync / execFileSync of file with args: stdin empty,
 /// stdout read whole, stderr the parent's (or none), run in cwd; killed with
-/// kill_sig past timeout_ms. (exit status or None when a signal ended it or
-/// it was killed, stdout), or None when it could not be started.
+/// kill_sig past timeout_ms, and SIGKILL KILL_GRACE_MS later if that did not
+/// end it, so the bound is hard. (exit status or None when a signal ended it
+/// or it was killed, stdout), or None when it could not be started.
 pub fn run_sync(file: &str, args: &[&str], cwd: Option<&str>, timeout_ms: u64, kill_sig: i32, stderr: bool) -> Option<(Option<i32>, Vec<u8>)> {
+    const KILL_GRACE_MS: f64 = 500.0;
     use std::os::unix::io::AsRawFd;
     use std::process::{Command, Stdio};
     let mut c = Command::new(file);
@@ -374,9 +393,11 @@ pub fn run_sync(file: &str, args: &[&str], cwd: Option<&str>, timeout_ms: u64, k
     let fd = out.as_raw_fd();
     unsafe { libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) };
     let mut buf = Vec::new();
+    /* what the pipe holds now, a bounded amount per call, so a child that
+     * writes without end cannot keep the deadline from being checked */
     let drain = |out: &mut std::process::ChildStdout, buf: &mut Vec<u8>| {
         let mut chunk = [0u8; 4096];
-        loop {
+        for _ in 0..64 {
             match out.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -395,7 +416,16 @@ pub fn run_sync(file: &str, args: &[&str], cwd: Option<&str>, timeout_ms: u64, k
         }
         if mono_ms() >= deadline {
             unsafe { libc::kill(child.id() as i32, kill_sig) };
-            let _ = child.wait();
+            let grace = mono_ms() + KILL_GRACE_MS;
+            while !matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                if mono_ms() >= grace {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                drain(&mut out, &mut buf);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             drain(&mut out, &mut buf);
             return Some((None, buf));
         }

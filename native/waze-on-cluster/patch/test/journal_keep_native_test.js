@@ -198,20 +198,45 @@ test('a restart: only what follows the newest line kept, over the other keeper\'
     assert.strictEqual(text(rings[1]), text(rings[2]), 'native, then js over its files: as js alone');
 });
 
-test('a live flood past the tools\' share: the same lines kept and the same drops counted', async (impls) => {
+/* A flood of tool lines past the tools' share. The bucket refills while the
+ * flood is read (RATE / 2 a minute, about 2.2 bytes a ms), so how many of
+ * the lines past the first full bucket get through depends on how fast
+ * each keeper reads: every flood line is cut to LINE_MAX, the backlog holds
+ * no tool line, so the first RATE / 2 / LINE_MAX are kept by both; the rest,
+ * and the drops counted, may differ by what each run's own time can have
+ * refilled, and everything else must be the same. */
+test('a live flood past the tools\' share: the same lines kept and the drops counted', async (impls) => {
     if (impls.length < 2) return;
+    const jk = require('../journal_keep.js'), FIT = jk.RATE / 2 / jk.LINE_MAX, N = FIT + 12;
     seed = 5; i = 0;
-    const backlog = journal(50);
+    const backlog = journal(0);
     const live = [];
-    for (let k = 0; k < 400; k++) live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'waze-on-cluster.service', SYSLOG_IDENTIFIER: 'woc', _PID: '7', MESSAGE: 'flood ' + k + ' ' + 'x'.repeat(880) })));
-    live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'cluster-render.service', SYSLOG_IDENTIFIER: 'cr', _PID: '5', MESSAGE: 'INCIDENT after the flood' })));
+    for (let k = 0; k < N; k++) live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'waze-on-cluster.service', SYSLOG_IDENTIFIER: 'woc', _PID: '7', MESSAGE: 'flood ' + k + ' ' + 'x'.repeat(1100) })));
+    live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'carplay.service', SYSLOG_IDENTIFIER: 'carplay', _PID: '5', MESSAGE: 'INCIDENT after the flood' })));
     const runs = [];
-    for (const impl of impls) runs.push(await service(impl, backlog, live));
-    const lines = (dir) => Object.keys(files(dir)).filter((n) => /^journal\.log/.test(n)).sort().reverse().map((n) => fs.readFileSync(path.join(dir, n), 'latin1')).join('')
-        .split('\n').map((l) => l.replace(/^\S+ (journal-keep: dropped)/, '$1'));
-    const a = lines(runs[0].ram), b = lines(runs[1].ram);
-    assert(a.some((l) => /^journal-keep: dropped \d+ tool lines/.test(l)), 'the flood was cut: ' + a.filter((l) => /dropped/.test(l)));
-    assert.deepStrictEqual(b, a, 'the same lines kept and the same drops counted');
+    for (const impl of impls) {
+        const t0 = Date.now(), r = await service(impl, backlog, live);
+        runs.push(Object.assign(r, { ms: Date.now() - t0 }));
+    }
+    const lines = (dir) => Object.keys(files(dir)).filter((n) => /^journal\.log/.test(n)).sort().reverse().map((n) => fs.readFileSync(path.join(dir, n), 'latin1')).join('').split('\n');
+    const read = (r) => {
+        const all = lines(r.ram), flood = [], rest = [];
+        let dropped = 0;
+        all.forEach((l) => {
+            const m = /^\S+ waze-on-cluster\.service woc\[7\]: flood (\d+) x+$/.exec(l), d = /^\S+ journal-keep: dropped (\d+) tool lines/.exec(l);
+            if (m) flood.push(Number(m[1])); else if (d) dropped += Number(d[1]); else rest.push(l);
+        });
+        return { flood, dropped, rest };
+    };
+    const a = read(runs[0]), b = read(runs[1]);
+    assert.deepStrictEqual(b.rest, a.rest, 'everything but the flood the same');
+    assert(a.rest.some((l) => /INCIDENT after the flood/.test(l)), 'the line after the flood kept');
+    [a, b].forEach((x, k) => {
+        const slack = Math.ceil(runs[k].ms * (jk.RATE / 2) / 60000 / jk.LINE_MAX);
+        assert.deepStrictEqual(x.flood.slice(0, FIT), Array.from({ length: FIT }, (v, j) => j), impls[k].name + ': the first full bucket kept, in order');
+        assert(x.flood.length <= FIT + slack && x.dropped > 0 && x.flood.length + x.dropped === N,
+            impls[k].name + ': ' + x.flood.length + ' kept, ' + x.dropped + ' dropped, of ' + N + ' in ' + runs[k].ms + ' ms');
+    });
 });
 
 test('keep shutdown over the same files: the same file kept, condensed, windowed and cut alike', async (impls) => {

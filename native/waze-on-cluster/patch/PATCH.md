@@ -1764,8 +1764,9 @@ before it reads anything else: a head unit that refuses our parts, a file
 that lacks its user's access, our backup beside the service's files,
 restart records to keep, a plan to make or adopt, or a cluster coding not
 published, other than high_4_1 or other than the plan was made for. Where
-`current/` holds no `woc-recovery` (a rollback to an earlier release keeps
-the newer unit), the unit runs `recovery.js boot`.
+`current/` holds no `woc-recovery` that runs and knows the step
+(`woc-recovery --check boot`; a rollback to an earlier release keeps the
+newer unit), the unit runs `recovery.js boot`.
 
 A start counts as failed only on evidence of a crash. The evidence is the
 restart record recmgr or crashhandler writes when it asks for a head-unit
@@ -1978,8 +1979,9 @@ as it starts (the same as the boot step's, plus a plan still to make and the
 cluster coding's check) and a restore of a patch written to a file run as
 `recovery.js` (`watcher-start`, `restore`), in a Node process that ends
 once they are done; a patch in memory it turns off itself. Where `current/`
-holds no `woc-recovery` (a rollback to an earlier release keeps the newer
-unit), the unit runs `recovery.js`'s own watcher. It follows CarPlay by run
+holds no `woc-recovery` that runs and knows the watcher (`woc-recovery
+--check watch`; a rollback to an earlier release keeps the newer unit), the
+unit runs `recovery.js`'s own watcher. It follows CarPlay by run
 (systemd's `InvocationID`). While a
 run is active it checks every second that its main PID is in `/proc` and
 asks systemd every 60 s, or at once when the PID is gone; while CarPlay is

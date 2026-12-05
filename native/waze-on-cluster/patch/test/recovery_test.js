@@ -2738,7 +2738,7 @@ test('the units: before their service, never blocking it, timeouts covering the 
         assert.strictEqual(val('Before'), svc + '.service');
         assert(!/^(Requires|BindsTo|Requisite|RequiredBy)=/m.test(unit), svc + ' does not depend on it');
         assert.strictEqual(val('Type'), 'oneshot');
-        assert.strictEqual(val('ExecStart'), '-/bin/sh -c \'d=/var/opt/waze-on-cluster/current; "$$d/woc-recovery" --check 2>/dev/null && exec "$$d/woc-recovery" boot ' + svc +
+        assert.strictEqual(val('ExecStart'), '-/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ "$$("$$d/woc-recovery" --check boot 2>/dev/null)" = boot ] && exec "$$d/woc-recovery" boot ' + svc +
             '; exec /usr/bin/node "$$d/recovery.js" boot ' + svc + '\'');
         assert(parseInt(val('TimeoutStartSec'), 10) * 1000 > recovery.BOOT_EXIT_MS + 5000, 'the step exits by its bound, inside the start timeout');
         assert(parseInt(val('TimeoutStopSec'), 10) * 1000 > recovery.BOOT_EXIT_MS, 'a stop mid-restore lets it finish');

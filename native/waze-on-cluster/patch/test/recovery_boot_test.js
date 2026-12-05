@@ -112,6 +112,15 @@ function world(impl) {
         const t = new Date(Date.now() - msAgo);
         fs.utimesSync(f, t, t);
     };
+    /* the step started, not waited for: {child, exit (a promise of its code and signal)} */
+    w.start = (name) => {
+        const c = impl.boot(w.env, name);
+        w.out = '';
+        const child = cp.spawn(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
+        child.stdout.on('data', (d) => { w.out += d; });
+        child.stderr.on('data', (d) => { w.out += d; });
+        return { child, exit: new Promise((r) => child.on('exit', (code, signal) => r({ code, signal }))) };
+    };
     w.run = (name) => {
         const c = impl.boot(w.env, name);
         const r = cp.spawnSync(c.file, c.args, { env: c.env, encoding: 'utf8', timeout: 90000 });
@@ -128,16 +137,7 @@ function outcome(w) {
     const norm = (t) => t.split(w.dir).join('<W>').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>').replace(/ up \d+ s/g, '')
         .replace(/"(at|ino|mtime)":\d+/g, '"$1":<n>').replace(/\.tmp\.\d+/g, '.tmp.<pid>');
     const files = {};
-    (function walk(d, rel) {
-        let names = [];
-        try { names = fs.readdirSync(d).sort(); } catch (e) { return; }
-        names.forEach((n) => {
-            const f = path.join(d, n), r = rel ? rel + '/' + n : n, st = fs.lstatSync(f);
-            if (st.isDirectory()) { files[r + '/'] = (st.mode & 0o7777).toString(8); walk(f, r); return; }
-            files[r] = (st.mode & 0o7777).toString(8) + ' ' + norm(fs.readFileSync(f, 'utf8'));
-        });
-    })(w.p('var'), 'var');
-    (function walk(d, rel) {
+    function walk(d, rel) {
         let names = [];
         try { names = fs.readdirSync(d).sort(); } catch (e) { return; }
         names.forEach((n) => {
@@ -145,7 +145,8 @@ function outcome(w) {
             if (st.isDirectory()) { files[r + '/'] = (st.mode & 0o7777).toString(8); walk(f, r); return; }
             files[r] = (st.mode & 0o7777).toString(8) + ' ' + norm(fs.readFileSync(f, 'utf8'));
         });
-    })(w.p('run'), 'run');
+    }
+    ['var', 'run', 'shm'].forEach((d) => walk(w.p(d), d));
     ['carplay', 'aapd', 'aapd.conf'].forEach((n) => { files['bin/' + n] = (fs.statSync(w.p('bin', n)).mode & 0o7777).toString(8) + ' ' + sha(fs.readFileSync(w.p('bin', n))); });
     let mounts = '';
     try { mounts = fs.readFileSync(w.p('mount.log'), 'utf8'); } catch (e) {}
@@ -327,6 +328,62 @@ test('a patch turned off by the user: nothing armed, the count cleared', 'native
 
 test('an unknown service: nothing', 'native', (w) => { w.run('radio'); });
 
+test('the count unparseable: counted from nothing, written whole again', 'native', (w) => {
+    w.inmem('carplay');
+    fs.writeFileSync(w.p('var', 'boot-recovery.json'), '{"fails": 2, "arm": {');
+    w.run('carplay');
+});
+
+test('an arm with fields of other types', 'native', (w) => {
+    w.inmem('carplay', { proven: false });
+    w.state('carplay', { fails: 1, arm: { boot: 5, at: String(Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3), patch: 7, crashes: 0, ran: 1, confirmed: 'yes', clean: 0, crashKey: '7', own: 'x', inmem: [] } });
+    w.run('carplay');
+});
+
+test('an arm that is no object', 'native', (w) => {
+    w.inmem('carplay');
+    w.state('carplay', { fails: 1, unknown: 1, arm: 'boot-0', prev: 'boot-0' });
+    w.run('carplay');
+});
+
+test('crashes held as the string "2"', 'native', (w) => {
+    w.inmem('carplay', { proven: false });
+    w.state('carplay', { fails: 0, arm: w.arm({ crashes: '2', ran: true }) });
+    w.run('carplay');
+});
+
+test('the count held as strings', 'native', (w) => {
+    w.inmem('carplay', { proven: false });
+    w.state('carplay', { fails: '2', unknown: '1', arm: w.arm({ ran: true }) });
+    w.run('carplay');
+});
+
+test('a hung sqlite3: recmgr\'s table unreadable once it is killed', 'native', (w) => {
+    w.inmem('carplay');
+    w.state('carplay', { arm: w.arm({ confirmed: true, ran: true, crashKey: 5 }) });
+    fs.writeFileSync(w.p('sin', 'recmgr', 'recmgr_stats.db'), 'db');
+    fs.writeFileSync(w.p('sqlite3'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    w.env.WOC_SQLITE = w.p('sqlite3');
+    w.run('carplay');
+});
+
+test('a hung systemctl: not armed once it is killed', 'native', (w) => {
+    w.inmem('carplay');
+    fs.writeFileSync(w.p('systemctl'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+    w.run('carplay');
+});
+
+test('the preload library where the step is installed', 'native', (w) => {
+    w.inmem('carplay');
+    delete w.env.WOC_PRELOAD_LIB;
+    w.run('carplay');
+});
+
+test('a v2 record of a plan made while the coding was unreadable', 'native', (w) => {
+    w.inmem('carplay', { v: 2, coding: 'unreadable' });
+    w.run('carplay');
+});
+
 /* ---- the boots it hands to recovery.js ---- */
 
 test('a head unit that refuses our parts', 'js', (w) => {
@@ -405,7 +462,75 @@ test('a plan made for another coding', 'js', (w) => {
     w.run('aapd');
 });
 
-function main() {
+/* ---- what only the native step can be made to meet here ---- */
+
+const nativeCases = [];
+/* a case for the native step alone, asserting what it does */
+function nativeTest(name, fn) { nativeCases.push({ name, fn }); }
+
+const CLOCK_FLOOR_MS = Date.UTC(2025, 0, 1);
+const elapsed = (t0) => Date.now() - t0;
+
+nativeTest('the wall clock set during the wait: the step waits for it, then arms', async (w) => {
+    w.inmem('carplay');
+    w.env.WOC_WALL_OFFSET_MS = String(CLOCK_FLOOR_MS - Date.now() - 600);
+    w.run('carplay');
+    assert(/recovery: carplay: wall clock set after \d+ ms\n/.test(w.out), w.out);
+    const ms = Number(/wall clock set after (\d+) ms/.exec(w.out)[1]);
+    assert(ms >= 300 && ms < 5000, w.out);
+    assert(/carplay boot check: armed \(proven patch, 0 failed\)/.test(w.out), w.out);
+    assert(readJson(w.p('var', 'boot-recovery.json')).arm.at >= CLOCK_FLOOR_MS);
+});
+
+nativeTest('the wall clock still unset after the wait: the step goes on and arms', async (w) => {
+    w.inmem('carplay');
+    w.env.WOC_WALL_OFFSET_MS = String(-3650 * 86400e3);
+    w.env.WOC_RECOVERY_STEP_MS = '700';
+    const t0 = Date.now();
+    w.run('carplay');
+    assert(/recovery: carplay: wall clock still unset after \d+ ms; continuing\n/.test(w.out), w.out);
+    assert(/carplay boot check: armed/.test(w.out) && elapsed(t0) >= 700, w.out);
+});
+
+nativeTest('no patch: no wait for the wall clock', async (w) => {
+    w.env.WOC_WALL_OFFSET_MS = String(-3650 * 86400e3);
+    const t0 = Date.now();
+    w.run('carplay');
+    assert(!/wall clock/.test(w.out) && /carplay boot check: idle/.test(w.out) && elapsed(t0) < 3000, w.out);
+});
+
+nativeTest('a stop while it waits for the wall clock: it ends at once, deciding nothing', async (w) => {
+    w.inmem('carplay');
+    w.env.WOC_WALL_OFFSET_MS = String(-3650 * 86400e3);
+    const s = w.start('carplay');
+    await new Promise((r) => setTimeout(r, 400));
+    const t0 = Date.now();
+    s.child.kill('SIGTERM');
+    assert.deepStrictEqual(await s.exit, { code: 0, signal: null });
+    assert(elapsed(t0) < 1000, 'ended at once');
+    assert(!fs.existsSync(w.p('var', 'boot-recovery.json')) && !fs.existsSync(w.p('run', 'woc-preload')), 'nothing decided');
+    assert(!/boot check/.test(w.out), w.out);
+    assert.deepStrictEqual(fs.readdirSync(w.p('shm')), [], 'no lock left');
+});
+
+nativeTest('a systemctl that ignores SIGTERM: killed past its bound, not armed', async (w) => {
+    w.inmem('carplay');
+    fs.writeFileSync(w.p('systemctl'), '#!/bin/sh\ntrap "" TERM\nexec sleep 60\n', { mode: 0o755 });
+    const t0 = Date.now();
+    w.run('carplay');
+    assert(elapsed(t0) < 14000, 'bounded: ' + elapsed(t0) + ' ms');
+    assert(/carplay: not armed \(cannot read carplay\.service's environment\); it starts stock/.test(w.out), w.out);
+});
+
+nativeTest('unknown arguments: refused, nothing run', async (w) => {
+    w.inmem('carplay');
+    const c = w.impl.boot(w.env, 'carplay');
+    const r = cp.spawnSync(c.file, ['boot', 'carplay', 'extra'], { env: c.env, encoding: 'utf8', timeout: 5000 });
+    assert.deepStrictEqual([r.status, r.stdout], [2, '']);
+    assert(!fs.existsSync(w.p('var', 'boot-recovery.json')));
+});
+
+async function main() {
     const impls = watcher.implementations();
     if (impls.length < 2) console.log('note: WOC_WATCHER unset: recovery.js\'s step only');
     const only = process.env.TEST_ONLY;
@@ -429,6 +554,18 @@ function main() {
         } catch (e) {
             failed++;
             console.log('FAIL ' + c.name + '\n     ' + (e && e.stack));
+        }
+    }
+    const native = impls.filter((i) => i.name === 'native')[0];
+    for (const c of native ? nativeCases.filter((x) => !only || x.name.indexOf(only) >= 0) : []) {
+        ran++;
+        const w = world(native);
+        try {
+            await c.fn(w);
+            console.log('ok   native: ' + c.name);
+        } catch (e) {
+            failed++;
+            console.log('FAIL native: ' + c.name + '\n     ' + (e && e.stack) + '\n--- its log:\n' + w.out);
         }
     }
     console.log(`${ran - failed}/${ran} passed`);

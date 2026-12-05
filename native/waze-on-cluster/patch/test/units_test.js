@@ -26,30 +26,43 @@ function unit(name) {
     return keys;
 }
 /* cmd, a unit's sh command, run with a current/ holding the native daemon
- * bin that runs, one that does not run, none, and none but a file of that
- * name that is not executable: the daemon runs (exec'd, with args) in the
- * first, node with js and args in the others. */
-function fallback(cmd, bin, js, args) {
+ * bin that runs and knows the unit's mode (--check mode prints it), one
+ * that knows the binary's other mode only, one that answers every --check
+ * (a build of the binary before it had modes), one that does not run,
+ * none, and none but a file of that name that is not executable: the daemon
+ * runs (exec'd, with args) in the first, node with js and args in the
+ * others. modes: the modes bin knows. */
+function fallback(cmd, bin, js, args, modes) {
     var cp = require('child_process'), os = require('os');
     var m = /^\/bin\/sh -c '(.*)'$/.exec(cmd);
     assert(m, 'a sh command: ' + cmd);
+    var mode = (/ --check (\w+) /.exec(m[1]) || [])[1];
+    assert(modes.indexOf(mode) >= 0, 'the unit checks a mode the binary knows: ' + cmd);
     var tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woc-units-')), node = path.join(tmp, 'node');
     fs.writeFileSync(node, '#!/bin/sh\necho "node $*"\n', { mode: 0o755 });
+    function knows(list) {
+        return '#!/bin/sh\nif [ "$1" = --check ]; then case "$2" in ' + list.join('|') + ') echo "$2"; exit 0;; esac; exit 2; fi\necho "native $*"\n';
+    }
     function run(kind) {
-        var cur = path.join(tmp, kind);
+        var cur = path.join(tmp, kind), f = path.join(cur, bin);
         fs.mkdirSync(cur);
-        if (kind === 'runs') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\n[ "$1" = --check ] && exit 0\necho "native $*"\n', { mode: 0o755 });
-        if (kind === 'fails') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-        if (kind === 'unexecutable') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\necho "native $*"\n', { mode: 0o644 });
+        if (kind === 'runs') fs.writeFileSync(f, knows(modes), { mode: 0o755 });
+        if (kind === 'other-mode') fs.writeFileSync(f, knows(modes.filter(function (x) { return x !== mode; })), { mode: 0o755 });
+        if (kind === 'no-modes') fs.writeFileSync(f, '#!/bin/sh\n[ "$1" = --check ] && exit 0\necho "native $*"\n', { mode: 0o755 });
+        if (kind === 'fails') fs.writeFileSync(f, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        if (kind === 'unexecutable') fs.writeFileSync(f, '#!/bin/sh\necho "native $*"\n', { mode: 0o644 });
         /* systemd turns $$ into $ */
         var sh = m[1].replace(/\$\$/g, '$').split('/var/opt/waze-on-cluster/current').join(cur).split('/usr/bin/node').join(node);
         return cp.execFileSync('/bin/sh', ['-c', sh], { encoding: 'utf8' }).trim();
     }
     var want = 'node ' + path.join(tmp, '%s', js) + (args ? ' ' + args : '');
     assert.strictEqual(run('runs'), ('native ' + args).trim(), cmd);
-    ['fails', 'missing', 'unexecutable'].forEach(function (k) { assert.strictEqual(run(k), want.replace('%s', k), k + ': ' + cmd); });
+    ['other-mode', 'no-modes', 'fails', 'missing', 'unexecutable'].forEach(function (k) { assert.strictEqual(run(k), want.replace('%s', k), k + ': ' + cmd); });
     cp.execFileSync('rm', ['-rf', tmp]);
+    checked.push({ bin: bin, mode: mode });
 }
+var checked = [];
+var RECOVERY_MODES = ['watch', 'boot'], JOURNAL_MODES = ['follow', 'keep'];
 function list(u, k) { return (u[k] || []).join(' ').split(/\s+/).filter(Boolean); }
 
 NEW.forEach(function (name) {
@@ -120,8 +133,8 @@ assert.strictEqual(ro.ExecStartPre[0], '-/bin/sh /var/opt/waze-on-cluster/curren
 /* The native daemon, or the JavaScript where current/ holds none that runs
  * (a rollback to an earlier release keeps the newer units), each command
  * run as systemd runs it, over a current/ of each kind. */
-fallback(ro.ExecStartPre[1].replace(/^-/, ''), 'woc-journal', 'journal_keep.js', 'keep shutdown');
-fallback(unit('waze-on-cluster-journal.service').ExecStart[0], 'woc-journal', 'journal_keep.js', '');
+fallback(ro.ExecStartPre[1].replace(/^-/, ''), 'woc-journal', 'journal_keep.js', 'keep shutdown', JOURNAL_MODES);
+fallback(unit('waze-on-cluster-journal.service').ExecStart[0], 'woc-journal', 'journal_keep.js', '', JOURNAL_MODES);
 assert(c.files.some(function (f) { return f.path === 'woc-journal' && f.from === 'build/target/woc-journal' && f.mode === '0755'; }), 'woc-journal installed');
 /* The daemons' third-party notices ship beside them, naming every crate
  * Cargo.lock locks at its version (daemon/tools/notices.js writes them). */
@@ -183,11 +196,11 @@ assert.deepStrictEqual(pd.ExecStopPost, ["-/bin/sh -c '[ -e /etc/systemd/system/
     "systemctl -q is-active waze-on-cluster-capture.service || exec /usr/bin/node /var/opt/waze-on-cluster/current/dlt_capture.js restore'"]);
 var rec = unit('waze-on-cluster-recovery.service');
 assert.strictEqual(rec.ExecStart.length, 1);
-fallback(rec.ExecStart[0], 'woc-recovery', 'recovery.js', '');
+fallback(rec.ExecStart[0], 'woc-recovery', 'recovery.js', '', RECOVERY_MODES);
 ['carplay', 'aapd'].forEach(function (svc) {
     var b = unit(svc === 'aapd' ? 'waze-on-cluster-aa-boot.service' : 'waze-on-cluster-boot.service').ExecStart;
     assert.strictEqual(b.length, 1);
-    fallback(b[0].replace(/^-/, ''), 'woc-recovery', 'recovery.js', 'boot ' + svc);
+    fallback(b[0].replace(/^-/, ''), 'woc-recovery', 'recovery.js', 'boot ' + svc, RECOVERY_MODES);
 });
 assert(c.files.some(function (f) { return f.path === 'woc-recovery' && f.from === 'build/target/woc-recovery' && f.mode === '0755'; }), 'woc-recovery installed');
 assert(c.files.some(function (f) { return f.path === 'recovery.js'; }), 'recovery.js installed: the boot steps, the watcher\'s boot decision, an earlier release\'s unit');
@@ -200,3 +213,26 @@ assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-recovery.
 });
 assert(c.files.some(function (f) { return f.path === 'coding.js' && f.from === 'patch/coding.js'; }), 'coding.js installed');
 console.log('ok   the DLT capture in patchd (root, after dlt.service, restored at its stop), its recmgr name kept; recovery and the journal keeper on their own');
+
+/* The real daemons (make test builds them for the host: WOC_WATCHER,
+ * WOC_JOURNAL_KEEPER) answer each unit's --check with its mode, so the
+ * units run them and not the JavaScript, and refuse every argument they do
+ * not know. */
+(function () {
+    var cp = require('child_process');
+    var real = { 'woc-recovery': process.env.WOC_WATCHER, 'woc-journal': process.env.WOC_JOURNAL_KEEPER };
+    if (!real['woc-recovery'] || !real['woc-journal']) { console.log('note: WOC_WATCHER or WOC_JOURNAL_KEEPER unset: the daemons\' own --check not run'); return; }
+    function run(bin, args) { return cp.spawnSync(real[bin], args, { encoding: 'utf8', timeout: 5000, env: Object.assign({}, process.env, { WOC_STATE_DIR: '/nonexistent' }) }); }
+    assert.strictEqual(checked.length, 5, 'every unit command checked');
+    checked.forEach(function (x) {
+        var r = run(x.bin, ['--check', x.mode]);
+        assert.deepStrictEqual([r.status, r.stdout], [0, x.mode + '\n'], x.bin + ' --check ' + x.mode);
+    });
+    [['woc-recovery', ['--check']], ['woc-recovery', ['--check', 'keep']], ['woc-recovery', ['--check', 'boot', 'x']], ['woc-recovery', ['watcher-start']],
+        ['woc-recovery', ['boot', 'carplay', 'x']], ['woc-recovery', ['--bogus']],
+        ['woc-journal', ['--check']], ['woc-journal', ['--check', 'boot']], ['woc-journal', ['--check', 'keep', 'x']], ['woc-journal', ['--bogus']]].forEach(function (c) {
+        var r = run(c[0], c[1]);
+        assert.deepStrictEqual([r.status, r.signal, r.stdout], [2, null, ''], c[0] + ' ' + c[1].join(' ') + ': ' + r.stderr);
+    });
+    console.log('ok   the daemons answer each unit\'s --check with its mode and refuse arguments they do not know');
+})();

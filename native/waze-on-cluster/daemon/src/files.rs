@@ -14,7 +14,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 
 use crate::json::Json;
 use crate::sha256::sha256_hex;
@@ -150,9 +150,10 @@ fn proc_start_time(pid: u32) -> Option<String> {
     f.get(19).filter(|x| all_digits(x)).map(|x| x.to_string())
 }
 
-/// whether a process is pid (EPERM: one of another user); a number no
-/// process can have (0, negative, past i32) is none, as Node's process.kill
-/// throws for it
+/// whether a process is pid (EPERM: one of another user). A pid past i32
+/// is none: Node's process.kill throws for a pid that is no int32, which the
+/// locks read as not alive. Both locks look only at pids above 0 (kill of 0
+/// or a negative pid signals a process group); those are none here too.
 pub fn process_exists(pid: i64) -> bool {
     if pid <= 0 || pid > i32::MAX as i64 {
         return false;
@@ -447,16 +448,21 @@ fn unit_props(systemctl: &str, unit: &str) -> Option<(String, Option<String>)> {
     Some((pre.captures(&out).map(|c| c[1].to_string()).unwrap_or_default(), usr.captures(&out).map(|c| c[1].to_string())))
 }
 
-/// uidOf: the user's uid and gid in the passwd file
-fn uid_of(passwd: &str, user: &str) -> Option<(u32, u32)> {
+/// uidOf: the user's uid and gid in the passwd file, each as parseInt reads
+/// it (None: NaN)
+fn uid_of(passwd: &str, user: &str) -> Option<(Option<i64>, Option<i64>)> {
     for l in read_text(passwd).split('\n') {
         let f: Vec<&str> = l.split(':').collect();
         if f[0] == user && f.len() > 3 {
-            let id = |s: &str| parse_int_js(s).map(|v| v as u32).unwrap_or(u32::MAX);
-            return Some((id(f[2]), id(f[3])));
+            return Some((parse_int_js(f[2]), parse_int_js(f[3])));
         }
     }
     None
+}
+
+/// an id fs.chownSync takes (Node 8: an unsigned 32-bit int), or its error
+fn chown_id(v: Option<i64>, what: &str) -> Result<u32, String> {
+    v.filter(|n| (0..=u32::MAX as i64).contains(n)).map(|n| n as u32).ok_or_else(|| format!("{} must be an unsigned int", what))
 }
 
 /// arm: the service's next starts this boot armed with the current record,
@@ -508,6 +514,7 @@ pub fn inmem_arm(name: &str, lib: &str, systemctl: &str, passwd: &str) -> Arm {
             fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&t.result).map_err(|e| sys_err(&e, "open", &t.result, None).message)?;
             chmod(&t.result, 0o644).map_err(|e| sys_err(&e, "chmod", &t.result, None).message)?;
             if unsafe { libc::getuid() } == 0 {
+                let (uid, gid) = (chown_id(uid, "uid")?, chown_id(gid, "gid")?);
                 std::os::unix::fs::chown(&t.result, Some(uid), Some(gid)).map_err(|e| sys_err(&e, "chown", &t.result, None).message)?;
             }
         }
@@ -672,16 +679,9 @@ pub fn inmem_mem_state(name: &str, pid: i64) -> Option<&'static str> {
     let (mut patched, mut stock, mut other, mut changed) = (0, 0, 0, 0);
     for e in &edits {
         let at = base.checked_add(e.va?)?;
+        /* a short read leaves the rest zeros, as a short readSync does */
         let mut b = vec![0u8; e.stock.len()];
-        let mut got = 0;
-        while got < b.len() {
-            match mem.read_at(&mut b[got..], at.checked_add(got as u64)?) {
-                Ok(0) => break, /* the rest reads as zeros, as a short readSync leaves it */
-                Ok(n) => got += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return None,
-            }
-        }
+        read_full_at(&mem, &mut b, at).ok()?;
         if e.stock == e.patched {
             if b != e.stock {
                 other += 1;
@@ -698,4 +698,16 @@ pub fn inmem_mem_state(name: &str, pid: i64) -> Option<&'static str> {
         }
     }
     Some(if other > 0 { "mixed" } else if patched == changed { "patched" } else if stock == changed { "stock" } else { "mixed" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn process_exists_only_for_a_pid_a_process_can_have() {
+        assert!(process_exists(std::process::id() as i64));
+        for pid in [0, -1, -(1 << 40), i32::MAX as i64 + 1, 1 << 32, (1 << 32) + std::process::id() as i64, 1 << 40, i64::MAX, i64::MIN] {
+            assert!(!process_exists(pid), "{}", pid);
+        }
+    }
 }

@@ -18,7 +18,8 @@
 //! crashhandler's restart records for the carplay step to keep; a plan still
 //! to make or one for the file to adopt; a cluster coding not yet published,
 //! other than high_4_1, or other than the plan was made for. WOC_NODE and
-//! WOC_RECOVERY_JS name the two for tests.
+//! WOC_RECOVERY_JS name the two for tests; WOC_WALL_OFFSET_MS sets the wall
+//! clock ahead of the system's (negative: behind).
 //!
 //! It always exits 0 and never waits on more than the wall clock (up to
 //! STEP_MS), the state lock, recmgr's crash table (SQLITE_MS) and systemctl
@@ -41,6 +42,11 @@ const EXEC: u32 = 0o755;
 const READ: u32 = 0o644;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// the wall clock, WOC_WALL_OFFSET_MS ahead of the system's for tests
+fn wall() -> f64 {
+    wall_ms() + env_number("WOC_WALL_OFFSET_MS", 0.0)
+}
 
 extern "C" fn on_term(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
@@ -157,17 +163,6 @@ fn hand_over(b: &Boot) -> ! {
 
 /* ---- how the armed boot ended (recovery.js endOf, tally) ---- */
 
-/// ToNumber of a value the state holds
-fn js_num(j: &Json) -> f64 {
-    match j {
-        Json::Num(n) => *n,
-        Json::Bool(v) => *v as i32 as f64,
-        Json::Null => 0.0,
-        Json::Str(s) => js_number_of(s),
-        _ => f64::NAN,
-    }
-}
-
 struct Mark {
     state: String,
     crash: bool,
@@ -207,7 +202,7 @@ fn restart_recorded(b: &Boot, arm: &Json, now: f64, started: Option<f64>, seen: 
     if !arm.get("at").truthy() {
         return false;
     }
-    let at0 = js_num(arm.get("at"));
+    let at0 = arm.get("at").to_number();
     restart_times(b, seen).iter().any(|&at| at >= at0 - FS_CLOCK_MS && at <= now + FS_CLOCK_MS && started.map(|s| at <= s + FS_CLOCK_MS).unwrap_or(true))
 }
 
@@ -215,7 +210,7 @@ fn restart_undated(b: &Boot, arm: &Json, seen: &[f64]) -> bool {
     if !arm.get("at").truthy() {
         return false;
     }
-    let at0 = js_num(arm.get("at"));
+    let at0 = arm.get("at").to_number();
     restart_times(b, seen).iter().any(|&at| at >= at0 - FS_CLOCK_MS)
 }
 
@@ -229,7 +224,7 @@ fn other_crashed(b: &Boot, boot: &Json) -> bool {
     if arms.is_empty() {
         return false;
     }
-    arms.iter().any(|a| js_num(a.get("crashes")) > 0.0) || mark_of(&b.other, boot).map(|m| m.state == "failed").unwrap_or(false)
+    arms.iter().any(|a| a.get("crashes").to_number() > 0.0) || mark_of(&b.other, boot).map(|m| m.state == "failed").unwrap_or(false)
 }
 
 /// recmgrCrashKey: recmgr's newest crash key, None when it cannot be read
@@ -273,7 +268,7 @@ fn end_of(b: &Boot, arm: &Json, now: f64, started: Option<f64>, seen: &[f64]) ->
         undated = restart_undated(b, arm, seen);
         let key = if arm.get("crashKey").num().is_some() { crash_key() } else { None };
         untold = key.is_none();
-        failure = key.map(|k| k > js_num(arm.get("crashKey"))).unwrap_or(false);
+        failure = key.map(|k| k > arm.get("crashKey").to_number()).unwrap_or(false);
     }
     End {
         state: m.as_ref().map(|m| m.state.clone()),
@@ -297,7 +292,7 @@ struct Tally {
 }
 
 fn tally(fails: f64, unknown: f64, arm: &Json, end: &End) -> Tally {
-    let crashes = if arm.get("crashes").truthy() { js_num(arm.get("crashes")) } else if end.state.as_deref() == Some("failed") { 1.0 } else { 0.0 };
+    let crashes = if arm.get("crashes").truthy() { arm.get("crashes").to_number() } else if end.state.as_deref() == Some("failed") { 1.0 } else { 0.0 };
     let t = |fails: f64, unknown: f64, why: &str| Tally { fails, unknown, own: false, why: why.into() };
     if crashes != 0.0 && !crashes.is_nan() {
         return Tally { fails: fails + crashes, unknown: 0.0, own: true, why: format!("saw {} crash{} of the service", num(crashes), if crashes == 1.0 { "" } else { "es" }) };
@@ -325,7 +320,7 @@ fn tally(fails: f64, unknown: f64, arm: &Json, end: &End) -> Tally {
 
 /// endText: how the armed boot ended, for the log
 fn end_text(arm: &Json, end: &End) -> String {
-    let crashes = js_num(arm.get("crashes"));
+    let crashes = arm.get("crashes").to_number();
     let mark = match &end.mark {
         Some(m) => {
             let re = regex::Regex::new(r"^\S+ ").unwrap();
@@ -369,7 +364,10 @@ fn idle() -> Outcome {
 /// _waitClock: up to STEP_MS for the wall clock to be set, where there is a
 /// patch to arm; false when a stop came meanwhile
 fn wait_clock(b: &Boot) -> bool {
-    if wall_ms() >= CLOCK_FLOOR_MS || inmem_kind(&b.t.name).is_none() {
+    if STOP.load(Ordering::SeqCst) {
+        return false;
+    }
+    if wall() >= CLOCK_FLOOR_MS || inmem_kind(&b.t.name).is_none() {
         return true;
     }
     let t0 = mono_ms();
@@ -378,7 +376,7 @@ fn wait_clock(b: &Boot) -> bool {
         if STOP.load(Ordering::SeqCst) {
             return false;
         }
-        if wall_ms() >= CLOCK_FLOOR_MS {
+        if wall() >= CLOCK_FLOOR_MS {
             log(&format!("{}: wall clock set after {} ms", b.t.name, (mono_ms() - t0 + 0.5).floor()));
             return true;
         }
@@ -399,7 +397,7 @@ fn decide(b: &mut Boot, seen: &[f64]) -> Outcome {
     if st.arm.truthy() && !b.rec.armed(&st) {
         let (was, was_unknown) = (st.fails, st.unknown);
         let arm = st.arm.clone();
-        let end = end_of(b, &arm, wall_ms(), boot_time(), seen);
+        let end = end_of(b, &arm, wall(), boot_time(), seen);
         let r = tally(st.fails, st.unknown, &arm, &end);
         note(&mut st, &boot_id, &format!("{}: {}: failed {} -> {}, no record {} -> {} ({})", name, end_text(&arm, &end), num(was), num(r.fails), num(was_unknown), num(r.unknown), r.why));
         st.fails = r.fails;
@@ -427,7 +425,7 @@ fn decide(b: &mut Boot, seen: &[f64]) -> Outcome {
     };
     let mut dirty = tallied;
     if !st.arm.truthy() {
-        st.arm = new_arm(&boot_id, kind, wall_ms());
+        st.arm = new_arm(&boot_id, kind, wall());
         st.arm.set("inmem", Json::Bool(true));
         st.arm.set("crashKey", crash_key().map(Json::Num).unwrap_or(Json::Null));
         dirty = true;
@@ -490,11 +488,12 @@ pub fn main(name: Option<String>) -> ! {
         log(&format!("unknown service {}", name));
         std::process::exit(0);
     }
-    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
     let mut b = make_boot(&name);
     if needs_js(&b) {
         hand_over(&b);
     }
+    /* a stop from here on ends the step before it decides, or once it has */
+    unsafe { libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t) };
     let t0 = mono_ms();
     /* the restart records as the step found them before it waited:
      * recmgr and crashhandler delete theirs when they start, in parallel */

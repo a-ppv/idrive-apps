@@ -113,6 +113,16 @@ impl Json {
             o.push((k.to_string(), v));
         }
     }
+    /// Number(v)
+    pub fn to_number(&self) -> f64 {
+        match self {
+            Json::Num(n) => *n,
+            Json::Undef => f64::NAN,
+            Json::Null => 0.0,
+            Json::Bool(b) => *b as i32 as f64,
+            _ => crate::sys::js_number_of(&self.js_string()),
+        }
+    }
     /// String(v), for the few places that concatenate one
     pub fn js_string(&self) -> String {
         match self {

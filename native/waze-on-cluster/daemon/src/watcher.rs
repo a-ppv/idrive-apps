@@ -402,8 +402,10 @@ pub(crate) struct State {
     pub(crate) read: bool,
 }
 
+/// Number(j) || 0
 fn num_or0(j: &Json) -> f64 {
-    j.num().filter(|n| !n.is_nan()).unwrap_or(0.0)
+    let n = j.to_number();
+    if n.is_nan() { 0.0 } else { n }
 }
 
 /// normArm: the arm as every release since 0.7.6 writes it
@@ -415,7 +417,7 @@ pub(crate) fn norm_arm(a: &Json) -> Json {
     r.set("boot", a.get("boot").clone());
     r.set("at", if a.get("at").truthy() { a.get("at").clone() } else { Json::Num(0.0) });
     r.set("patch", if a.get("patch").truthy() { a.get("patch").clone() } else { Json::str("unknown") });
-    r.set("crashes", if a.get("crashes").truthy() { a.get("crashes").clone() } else { Json::Num(0.0) });
+    r.set("crashes", Json::Num(num_or0(a.get("crashes"))));
     r.set("ran", Json::Bool(a.get("ran").truthy()));
     r.set("confirmed", Json::Bool(a.get("confirmed").truthy() || a.get("state").str_is("confirmed")));
     r.set("crashKey", if a.get("crashKey").num().is_some() { a.get("crashKey").clone() } else { Json::Null });
