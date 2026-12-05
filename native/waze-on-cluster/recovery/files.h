@@ -37,7 +37,6 @@ Json patchRecord(const std::string &target);
 bool remountTryAcquire();
 void remountRelease();
 bool inUse(const std::string &file);
-bool holds(const std::string &link, const std::string &target);
 
 /* ---- inmem.js ---- */
 struct InmemTarget {

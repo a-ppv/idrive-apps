@@ -67,8 +67,9 @@ std::string bootId() { return trim(readText(env("WOC_BOOT_ID", "/proc/sys/kernel
 
 bool bootTime(double &ms) {
     for (const auto &l : splitOn(readText(env("WOC_PROC_STAT", "/proc/stat")), '\n')) {
-        if (l.compare(0, 6, "btime ") != 0 || !allDigits(l.substr(6))) continue;
-        ms = double(std::stoll(l.substr(6))) * 1000;
+        long s;
+        if (l.compare(0, 6, "btime ") != 0 || !digitsToLong(l.substr(6), s)) continue;
+        ms = double(s) * 1000;
         return true;
     }
     return false;
@@ -181,8 +182,10 @@ bool remountTryAcquire() {
         if (fd >= 0) {
             std::string start = procStartTime(getpid());
             std::string line = std::to_string(getpid()) + (start.empty() ? "" : " " + start) + " " + isoNow() + "\n";
-            bool ok = write(fd, line.data(), line.size()) == ssize_t(line.size());
+            bool ok = writeFull(fd, line);
             close(fd);
+            /* a lock that names no holder would hold everyone off for STALE_MS */
+            if (!ok) unlink(lock.c_str());
             return ok;
         }
         if (errno == ENOENT) {
@@ -225,12 +228,6 @@ bool inUse(const std::string &file) {
     return statOf(file, st) && runs(st);
 }
 
-bool holds(const std::string &link, const std::string &target) {
-    Stat a, b;
-    if (!statOf(link, a)) return false;
-    bool hasB = statOf(target, b);
-    return !(hasB && a.ino == b.ino && a.dev == b.dev) && inUse(link);
-}
 
 /* ---- inmem.js ---- */
 
@@ -467,7 +464,14 @@ std::string inmemMemState(const std::string &name, int pid) {
     for (const auto &e : edits) {
         if (e.va == ~0ULL) { close(fd); return ""; }
         std::string b(e.stock.size(), '\0');
-        if (!b.empty() && pread(fd, &b[0], b.size(), off_t(base + e.va)) < 0) { close(fd); return ""; }
+        size_t got = 0;
+        while (got < b.size()) {
+            ssize_t r = pread(fd, &b[got], b.size() - got, off_t(base + e.va + got));
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0) { close(fd); return ""; }
+            if (r == 0) break;   /* the rest reads as zeros, as a short readSync leaves it */
+            got += size_t(r);
+        }
         if (e.stock == e.patched) { if (b != e.stock) other++; continue; }
         changed++;
         if (b == e.patched) patched++;

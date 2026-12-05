@@ -1812,7 +1812,7 @@ function watcherStart(names) {
         return !!TARGETS[n];
     }).map(function (n) {
         var s = { name: n, booting: false };
-        s.r = watcherOf(n, { resetCount: function () { s.r.resetCount(); tell({ service: n, reset: true }); } });
+        s.r = watcherOf(n, { resetCount: function () { s.r.resetCount(); s.r._stateUnlock(); tell({ service: n, reset: true }); } });
         return s;
     });
     function exitIfStopped() {
@@ -1828,8 +1828,8 @@ function watcherStart(names) {
             tell({ service: s.name, booting: true });
             s.r.startBoot(function () {
                 s.booting = false;
-                tell({ service: s.name, started: true });
                 s.r._stateUnlock();
+                tell({ service: s.name, started: true });
                 if (stopping) exitIfStopped();
                 else s.r.after();
             });

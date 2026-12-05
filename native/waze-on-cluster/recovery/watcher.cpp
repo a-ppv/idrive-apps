@@ -288,25 +288,19 @@ Ids serviceIds(const std::string &show, const std::string &passwd, const std::st
             at = e + 1;
         }
     };
-    auto digits = [](const std::string &s) {
-        if (s.empty()) return false;
-        for (char c : s) if (!isdigit((unsigned char)c)) return false;
-        return true;
-    };
     Ids id;
     std::string user = showProp(show, "User"), gname = showProp(show, "Group");
     if (user.empty()) { id.err = "no User="; return id; }
     auto pw = entry(passwd, user);
-    if (pw.empty() || !digits(pw.size() > 2 ? pw[2] : "") || !digits(pw.size() > 3 ? pw[3] : "")) { id.err = "no user " + user; return id; }
-    long gid = std::stol(pw[3]);
+    long uid, gid;
+    if (pw.size() < 4 || !digitsToLong(pw[2], uid) || !digitsToLong(pw[3], gid)) { id.err = "no user " + user; return id; }
     if (!gname.empty()) {
         auto gr = entry(group, gname);
-        if (gr.empty() || !digits(gr.size() > 2 ? gr[2] : "")) { id.err = "no group " + gname; return id; }
-        gid = std::stol(gr[2]);
+        if (gr.size() < 3 || !digitsToLong(gr[2], gid)) { id.err = "no group " + gname; return id; }
     }
     id.user = user;
     id.group = gname.empty() ? std::to_string(gid) : gname;
-    id.uid = std::stol(pw[2]);
+    id.uid = uid;
     id.gid = gid;
     return id;
 }
@@ -420,7 +414,7 @@ class Recovery {
 public:
     explicit Recovery(const Target &t) : t_(t) {
         statePath_ = t.state;
-        lockPath_ = t.stateLock.empty() ? statePath_ + ".lock" : t.stateLock;
+        lockPath_ = t.stateLock;
         bootId_ = bootId();
     }
 
@@ -438,9 +432,9 @@ public:
         for (;;) {
             int fd = open(lockPath_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
             if (fd >= 0) {
-                bool wrote = write(fd, pid.data(), pid.size()) == ssize_t(pid.size());
+                bool wrote = writeFull(fd, pid);
                 close(fd);
-                if (!wrote) unlink(lockPath_.c_str());
+                if (!wrote) { unlink(lockPath_.c_str()); return; }
                 break;
             }
             if (errno == ENOENT) {
@@ -929,8 +923,6 @@ public:
         });
     }
 
-    bool defaultProbe = true;
-
 private:
     static std::string num(double v) { return Json::num(v).dump(); }
     void log_(const std::string &l) { logLine(l); }
@@ -975,10 +967,13 @@ bool allSettled() {
 }
 
 /* The service's boot decision made: it is followed from now on. */
-void onStarted(Start &s) {
-    if (s.started) return;
+void markStarted(Start &s) {
     s.started = true;
     s.r->watching = true;
+}
+void onStarted(Start &s) {
+    if (s.started) return;
+    markStarted(s);
     if (g_stopping && allSettled()) finish();
 }
 
@@ -992,6 +987,8 @@ void startServices() {
     for (auto &s : g_starts) args.push_back(s->r->target().name);
     ExecOpts o;
     o.inherit = true;
+    /* it ends with the watcher, a decision under way first (its SIGTERM) */
+    o.dieWithParent = true;
     o.onLine = [](const std::string &l) {
         Json j;
         if (!Json::parse(l, j) || !j.isObj()) return;
@@ -1008,17 +1005,16 @@ void startServices() {
             if (!g_stopping) logLine(s->r->target().name + ": its boot decision ended before it was made (" +
                                      (r.spawnErr.set() ? r.spawnErr.message : r.signal ? std::string(signalName(r.signal)) : "status " + std::to_string(r.code)) +
                                      "); watching it");
-            if (!g_stopping || s->booting) onStarted(*s);
+            if (!g_stopping || s->booting) markStarted(*s);
         }
-        if (g_stopping && allSettled()) finish();
+        if (g_stopping) finish();
     });
     if (g_starter < 0) g_starterExited = true;
 }
 
 void exitAll() {
     for (auto *r : g_recs) r->stateUnlock();
-    /* a check after the decisions ends with the watcher */
-    if (g_starter > 0 && !g_starterExited) kill(g_starter, SIGTERM);
+    if (g_starter > 0 && Loop::get().running(g_starter)) kill(g_starter, SIGTERM);
     Loop::get().exit(0);
 }
 
@@ -1038,7 +1034,7 @@ void stop() {
     if (g_stopping) return;
     g_stopping = true;
     /* a decision not begun is not made; one under way finishes first */
-    if (g_starter > 0 && !g_starterExited) kill(g_starter, SIGTERM);
+    if (g_starter > 0 && Loop::get().running(g_starter)) kill(g_starter, SIGTERM);
     if (allSettled()) finish();
 }
 
@@ -1048,7 +1044,7 @@ void stop() {
 void poll() {
     double now = monoMs();
     std::vector<Recovery *> due;
-    for (auto *r : g_recs) if (r->watching && r->defaultProbe && r->needsProbe(now)) due.push_back(r);
+    for (auto *r : g_recs) if (r->watching && r->needsProbe(now)) due.push_back(r);
     if (due.size() > 1) {
         std::vector<const Target *> ts;
         for (auto *r : due) { r->busy = true; ts.push_back(&r->target()); }

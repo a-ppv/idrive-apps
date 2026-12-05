@@ -104,10 +104,10 @@ test-node: $(BUILD)/host/woc-recovery
 # this host.
 WATCHER_ENV = WOC_WATCHER=$(abspath $(BUILD))/host/woc-recovery
 
-node-rollback.%:
+node-rollback.%: $(BUILD)/host/woc-recovery
 	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS))
 
-node-%:
+node-%: $(BUILD)/host/woc-recovery
 	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/$*_test.js
 
 CPP_RUNS = $(patsubst $(BUILD)/host/%_test,run-%,$(filter-out $(LINUX_TESTS),$(CPP_TESTS))) run-linux run-kit

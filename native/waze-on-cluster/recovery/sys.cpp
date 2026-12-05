@@ -12,6 +12,9 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -169,10 +172,15 @@ void fsyncPath(const std::string &path, Err *err) {
     close(fd);
 }
 
-bool unlinkFile(const std::string &path, Err *err) {
-    if (unlink(path.c_str()) == 0) return true;
-    if (err) *err = sysErr(errno, "unlink", path);
-    return false;
+bool writeFull(int fd, const std::string &data) {
+    size_t off = 0;
+    while (off < data.size()) {
+        ssize_t n = write(fd, data.data() + off, data.size() - off);
+        if (n < 0) { if (errno == EINTR) continue; return false; }
+        if (n == 0) { errno = EIO; return false; }
+        off += size_t(n);
+    }
+    return true;
 }
 
 bool mkdirOne(const std::string &dir, int mode, Err *err) {
@@ -187,12 +195,7 @@ bool writeWhole(const std::string &file, const std::string &data, int mode, bool
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode_t(mode));
     if (fd < 0) e = sysErr(errno, "open", tmp);
     else {
-        size_t off = 0;
-        while (off < data.size()) {
-            ssize_t n = write(fd, data.data() + off, data.size() - off);
-            if (n < 0) { if (errno == EINTR) continue; e = sysErr(errno, "write", tmp); break; }
-            off += size_t(n);
-        }
+        if (!writeFull(fd, data)) e = sysErr(errno, "write", tmp);
         close(fd);
         if (!e.set() && chmod(tmp.c_str(), mode_t(mode)) != 0) e = sysErr(errno, "chmod", tmp);
         if (!e.set() && sync) fsyncPath(tmp, &e);
@@ -281,6 +284,17 @@ bool parseIntJs(const std::string &s, long long &out) {
     long long v = 0;
     while (i < s.size() && isdigit((unsigned char)s[i])) { v = v * 10 + (s[i] - '0'); i++; }
     out = neg ? -v : v;
+    return true;
+}
+
+bool digitsToLong(const std::string &s, long &out) {
+    if (s.empty() || s.size() > 18) return false;
+    long v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        v = v * 10 + (c - '0');
+    }
+    out = v;
     return true;
 }
 
@@ -382,18 +396,31 @@ pid_t Loop::exec(const std::string &file, const std::vector<std::string> &args, 
     std::vector<char *> argv;
     for (auto &a : argvS) argv.push_back(const_cast<char *>(a.c_str()));
     argv.push_back(nullptr);
+    pid_t parent = getpid();
     pid_t pid = fork();
+    int forkErr = errno;
     if (pid == 0) {
         /* libuv's child set-up: default signal actions, no supplementary
-         * groups when the user changes, then the program */
+         * groups when the user changes, then the program. Every fd it
+         * passes on is first moved above 9, so none lands on another's
+         * target when this process started with 0-2 closed. */
         for (int s = 1; s < 32; s++) if (s != SIGKILL && s != SIGSTOP) signal(s, SIG_DFL);
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
-        int devnull = open("/dev/null", O_RDWR);
+#ifdef __linux__
+        if (opts.dieWithParent && (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parent)) _exit(127);
+#else
+        (void)parent;
+#endif
+        auto high = [](int fd) { return fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 10); };
+        int rep = high(report[1]), devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+        devnull = high(devnull);
+        int o = opts.inherit ? -1 : high(out[1]), er = opts.inherit ? -1 : high(err[1]), ln = opts.onLine ? high(line[1]) : -1;
         if (devnull >= 0) dup2(devnull, 0);
-        if (!opts.inherit) { dup2(out[1], 1); dup2(err[1], 2); }
-        if (opts.onLine) dup2(line[1], 3);
+        if (o >= 0) dup2(o, 1);
+        if (er >= 0) dup2(er, 2);
+        if (ln >= 0) dup2(ln, 3);
         int e = 0;
         if (opts.asUser) {
             if (setgroups(0, nullptr) != 0 && errno != EPERM) e = errno;
@@ -401,7 +428,7 @@ pid_t Loop::exec(const std::string &file, const std::vector<std::string> &args, 
             if (!e && setuid(opts.uid) != 0) e = errno;
         }
         if (!e) { execvp(file.c_str(), argv.data()); e = errno; }
-        if (write(report[1], &e, sizeof e) < 0) {}
+        if (write(rep, &e, sizeof e) < 0) {}
         _exit(127);
     }
     close(report[1]);
@@ -413,8 +440,8 @@ pid_t Loop::exec(const std::string &file, const std::vector<std::string> &args, 
     do { n = read(report[0], &e, sizeof e); } while (n < 0 && errno == EINTR);
     close(report[0]);
     if (pid < 0 || n == sizeof e) {
-        int code = pid < 0 ? errno : e;
-        if (pid > 0) { int st; waitpid(pid, &st, 0); }
+        int code = pid < 0 ? forkErr : e;
+        if (pid > 0) { int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {} }
         for (int fd : {out[0], err[0], line[0]}) if (fd >= 0) close(fd);
         failed.spawnErr = plainErr(std::string("spawn ") + file + " " + codeName(code));
         failed.spawnErr.code = codeName(code);

@@ -44,7 +44,8 @@ bool statOf(const std::string &path, Stat &st);
 /* the file written whole: <file>.tmp.<pid>, mode, fsynced unless !sync,
  * renamed over it, the folder fsynced */
 bool writeWhole(const std::string &file, const std::string &data, int mode, bool sync, Err *err);
-bool unlinkFile(const std::string &path, Err *err = nullptr);
+/* write() until all of data is written; false (errno set) when it cannot */
+bool writeFull(int fd, const std::string &data);
 void fsyncPath(const std::string &path, Err *err = nullptr);
 /* mkdirSync(d, mode); EEXIST is no error */
 bool mkdirOne(const std::string &dir, int mode, Err *err = nullptr);
@@ -65,6 +66,8 @@ std::string trim(const std::string &s);
 std::string sliceUnits(const std::string &s, size_t n);
 /* parseInt(s, 10): the leading integer, false when there is none */
 bool parseIntJs(const std::string &s, long long &out);
+/* s as a decimal number of digits only that fits a long */
+bool digitsToLong(const std::string &s, long &out);
 
 /* "SIGTERM" for 15, as Node names a signal */
 const char *signalName(int sig);
@@ -92,6 +95,8 @@ struct ExecOpts {
     bool inherit = false;
     /* a pipe at fd 3 whose lines go to onLine */
     std::function<void(const std::string &)> onLine;
+    /* the child is sent SIGTERM when this process ends (Linux) */
+    bool dieWithParent = false;
 };
 
 class Loop {
@@ -103,6 +108,8 @@ public:
     /* child_process.execFile: cb once it has ended and its output is read */
     pid_t exec(const std::string &file, const std::vector<std::string> &args, const ExecOpts &opts,
                std::function<void(const ExecResult &)> cb);
+    /* whether pid is a child of ours that has not ended */
+    bool running(pid_t pid) const { return children_.count(pid) && !children_.at(pid).exited; }
     /* SIGTERM and SIGINT */
     void onStop(std::function<void()> fn) { onStop_ = fn; }
     /* run after every callback the loop makes (the end of a turn) */

@@ -88,11 +88,17 @@ function world(impl, opts) {
     fs.writeFileSync(p('mount'), '#!/bin/sh\necho "$*" >> "' + p('mount.log') + '"\ncase "$*" in *remount,rw*) echo "/dev/root / ext4 rw 0 0" > "' + p('mounts') +
         '";; *remount,ro*) echo "/dev/root / ext4 ro 0 0" > "' + p('mounts') + '";; esac\n', { mode: 0o755 });
     const list = '[Whitelist]\ncarplay\naapd\n[WhitelistExitSuccess]\ncarplay\naapd\n';
-    if (opts.recmgr) {
-        fs.writeFileSync(p('recmgr.conf'), list);
-        fs.writeFileSync(p('recmgr-at-boot.json'), JSON.stringify({ boot: BOOT, text: list }));
+    /* recmgr's list as it stood at boot: the deploy tool's copy of this boot
+     * (true), its record of the list in an earlier boot ('seen'), or the
+     * list older than the boot ('btime') */
+    if (opts.recmgr) fs.writeFileSync(p('recmgr.conf'), list);
+    if (opts.recmgr === true) fs.writeFileSync(p('recmgr-at-boot.json'), JSON.stringify({ boot: BOOT, text: list }));
+    if (opts.recmgr === 'seen') fs.writeFileSync(p('recmgr-seen.json'), JSON.stringify({ boot: 'boot-0', sha256: sha(Buffer.from(list)) }));
+    if (opts.recmgr === 'btime') {
+        fs.utimesSync(p('recmgr.conf'), new Date(Date.now() - 3600e3), new Date(Date.now() - 3600e3));
+        fs.writeFileSync(p('proc-stat'), 'cpu 1 2 3\nbtime ' + Math.floor(Date.now() / 1000 - 60) + '\nprocesses 9\n');
     }
-    const w = { dir, p, impl, bin: {}, carplay: p('bin', 'carplay'), aapd: p('bin', 'aapd'), aapdConf: p('bin', 'aapd.conf'), proc: null };
+    const w = { dir, p, impl, bin: {}, carplay: p('bin', 'carplay'), aapd: p('bin', 'aapd'), aapdConf: p('bin', 'aapd.conf'), proc: null, patchId: {} };
     w.bin.carplay = synthetic('carplay');
     fs.writeFileSync(w.carplay, w.bin.carplay.original, { mode: 0o755 });
     fs.chmodSync(w.carplay, 0o755);
@@ -103,17 +109,17 @@ function world(impl, opts) {
     w.env = Object.assign({}, process.env, {
         WOC_CARPLAY: w.carplay, WOC_AAPD: w.aapd, WOC_AAPD_CONF: w.aapdConf, WOC_AAPD_RUN_CONF: p('run', 'aapd.conf'),
         WOC_STATE_DIR: p('var'), WOC_PATCH_SOCK: p('shm', 'patch.sock'), WOC_PRELOAD_DIR: p('run'), WOC_PRELOAD_LIB: p('libwocpatch.so'),
-        WOC_PROC: p('proc'), WOC_BOOT_ID: p('boot_id'), WOC_PROC_STAT: p('no-stat'), WOC_SYSTEMCTL: p('systemctl'),
+        WOC_PROC: p('proc'), WOC_BOOT_ID: p('boot_id'), WOC_PROC_STAT: p('proc-stat'), WOC_SYSTEMCTL: p('systemctl'),
         WOC_PASSWD: p('passwd'), WOC_GROUP: p('group'), WOC_RECMGR_CONF: p('recmgr.conf'), WOC_RECMGR_AT_BOOT: p('recmgr-at-boot.json'),
-        WOC_RECMGR_SEEN: p('no-seen'), WOC_REMOUNT_LOCK: p('shm', 'remount.lock'), WOC_MOUNT: p('mount'), WOC_PROC_MOUNTS: p('mounts'),
+        WOC_RECMGR_SEEN: p('recmgr-seen.json'), WOC_REMOUNT_LOCK: p('shm', 'remount.lock'), WOC_MOUNT: p('mount'), WOC_PROC_MOUNTS: p('mounts'),
         WOC_SIN_DIR: p('sin'), WOC_AA_RELAYS: p('relays'), WOC_RECOVERY_TICK_MS: '50', WOC_RECOVERY_HEALTHY_MS: '400', WOC_SQLITE: p('no-sqlite'),
     });
     delete w.env.WOC_RECOVERY_STATE;
     w.state = (name) => readJson(p('var', name === 'aapd' ? 'aa-boot-recovery.json' : 'boot-recovery.json'));
-    w.record = () => readJson(p('var', 'inmem-carplay.json'));
+    w.record = (name) => readJson(p('var', 'inmem-' + (name || 'carplay') + '.json'));
     w.calls = () => { try { return fs.readFileSync(p('calls'), 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } };
     w.started = () => { try { return fs.readFileSync(p('started'), 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } };
-    w.armed = () => fs.existsSync(p('run', 'carplay.env'));
+    w.armed = (name) => fs.existsSync(p('run', (name || 'carplay') + '.env'));
 
     /* The unit as systemctl shows it. */
     w.unit = (name, props) => fs.writeFileSync(p('units', name + '.service'), Object.keys(props).map((k) => k + '=' + props[k]).join('\n') + '\n');
@@ -126,10 +132,10 @@ function world(impl, opts) {
         const mem = fs.openSync(path.join(d, 'mem'), 'w');
         fs.writeSync(mem, Buffer.from('2233', 'hex'), 0, 2, BASE + 0x10);
         fs.closeSync(mem);
-        fs.writeFileSync(path.join(d, 'environ'), 'PATH=/bin\0');
+        fs.writeFileSync(path.join(d, 'environ'), 'PATH=/bin\0' + (w.patchId[name] ? 'WOC_PATCH_ID=' + w.patchId[name] + '\0' : ''));
         w.unit(name, { InvocationID: run, ExecMainStartTimestampMonotonic: '1000', MainPID: pid, ActiveState: 'active', Result: 'success', ExecMainCode: '0',
             ExecMainStatus: '0', User: 'me', Group: 'mine' });
-        if (name === 'carplay') fs.writeFileSync(p('run', 'carplay.result'), JSON.stringify({ v: 1, pid, applied: true, edits: ['variant'] }) + '\n');
+        fs.writeFileSync(p('run', name + '.result'), JSON.stringify({ v: 1, pid, applied: true, edits: ['variant'] }) + '\n');
     };
     /* The run ends: its process gone, the unit as systemd leaves it. */
     w.ends = (name, run, pid, how) => {
@@ -146,11 +152,30 @@ function world(impl, opts) {
         fs.writeFileSync(p('var', 'inmem-carplay.plan'), PLAN);
         fs.writeFileSync(p('var', 'inmem-carplay.json'), JSON.stringify(Object.assign({ v: 1, enabled: true, target: w.carplay, ino: st.ino, size: st.size,
             mtime: st.mtime.getTime(), sha256: sha(w.bin.carplay.original), build: '00112233', planSha256: planSha, edits: ['variant'], args: ['--panel', 'high'],
-            inputs: [], copies: {} }, fields, { at: '2026-01-01T00:00:00.000Z' })) + '\n');
+            inputs: [], copies: {}, future: { kept: [1, 'two'] } }, fields, { at: '2026-01-01T00:00:00.000Z' })) + '\n');
         fs.writeFileSync(p('run', 'carplay.plan'), PLAN);
         fs.writeFileSync(p('run', 'carplay.env'), `LD_PRELOAD=${p('libwocpatch.so')}\nWOC_PATCH_PLAN=${p('run', 'carplay.plan')}\nWOC_PATCH_RESULT=${p('run', 'carplay.result')}\n` +
             `WOC_PATCH_ID=${sha(Buffer.from(planSha))}\n`);
         w.armState('carplay', fields.proven && !fields.trial ? 'proven' : 'unproven', true, fails);
+    };
+    /* aapd's patch in memory as patchd leaves it, with the copy of
+     * aapd.conf it reads (an input and a copy, the run started with their
+     * WOC_PATCH_ID), and this boot armed with it. */
+    w.aaInmem = (fields, fails, starts) => {
+        const st = fs.statSync(w.aapd), cst = fs.statSync(w.aapdConf), planSha = sha(Buffer.from(PLAN)), copy = Buffer.from('{"redirected":1}\n');
+        fs.writeFileSync(p('var', 'inmem-aapd.plan'), PLAN);
+        fs.writeFileSync(p('var', 'inmem-aapd.conf'), copy);
+        const rec = Object.assign({ v: 3, enabled: true, target: w.aapd, ino: st.ino, size: st.size, mtime: st.mtime.getTime(), sha256: 'aa', build: '00112233',
+            planSha256: planSha, edits: ['gate'], writes: { dpi: 180 }, args: ['--conf', w.aapdConf],
+            inputs: [{ file: w.aapdConf, ino: cst.ino, size: cst.size, mtime: cst.mtime.getTime(), sha256: sha(fs.readFileSync(w.aapdConf)) }],
+            copies: { conf: sha(copy) }, future: 'kept', rev: 3, coding: 7 }, fields, { at: '2026-01-01T00:00:00.000Z' });
+        fs.writeFileSync(p('var', 'inmem-aapd.json'), JSON.stringify(rec) + '\n');
+        w.patchId.aapd = sha(Buffer.from(planSha + ' conf=' + sha(copy)));
+        fs.writeFileSync(p('run', 'aapd.plan'), PLAN);
+        fs.writeFileSync(p('run', 'aapd.conf'), copy);
+        fs.writeFileSync(p('run', 'aapd.env'), `LD_PRELOAD=${p('libwocpatch.so')}\nWOC_PATCH_PLAN=${p('run', 'aapd.plan')}\nWOC_PATCH_RESULT=${p('run', 'aapd.result')}\n` +
+            `WOC_PATCH_ID=${w.patchId.aapd}\n`);
+        w.armState('aapd', fields.proven && !fields.trial ? 'proven' : 'unproven', true, fails, starts);
     };
     /* A patch of carplay's file as an earlier release wrote it: the
      * original in our backup with its record, and the patch record. */
@@ -165,12 +190,14 @@ function world(impl, opts) {
         w.armState('carplay', 'unproven', false, fails);
     };
     /* the counter as the boot step leaves it for this boot */
-    w.armState = (name, patch, inMem, fails) => {
+    w.armState = (name, patch, inMem, fails, starts) => {
         const arm = { boot: BOOT, at: Date.now(), patch, crashes: 0, ran: false, confirmed: false, clean: false, crashKey: 0 };
         if (inMem) arm.inmem = true;
         fs.writeFileSync(p('var', name === 'aapd' ? 'aa-boot-recovery.json' : 'boot-recovery.json'),
-            JSON.stringify({ fails: fails || 0, unknown: 0, arm, prev: null, starts: null, ended: null, log: [] }) + '\n');
+            JSON.stringify({ fails: fails || 0, unknown: 0, arm, prev: null, starts: starts ? { boot: BOOT, n: starts } : null, ended: null, log: [] }) + '\n');
     };
+    /* the shutdown mark of this boot, as shutdown_mark.sh writes it */
+    w.mark = (name, text) => fs.writeFileSync(p('var', name === 'aapd' ? 'shutdown-aapd' : 'shutdown'), BOOT + ' ' + text + '\n');
     /* `systemctl start` runs the unit again as run, pid */
     w.onStart = (name, run, pid) => {
         fs.writeFileSync(p('on-start'), `#!/bin/sh\n[ "$1" = "${name}.service" ] || exit 0\nnode -e ${JSON.stringify(`
@@ -210,12 +237,22 @@ function outcome(w) {
         return s;
     };
     const lines = w.out.split('\n').filter((l) => / recovery: /.test(l)).map((l) => l.replace(/^\[[^\]]*\] /, '').split(w.dir).join('<W>')
-        .replace(/ in \d+ ms/g, ' in <n> ms').replace(/\.tmp\.\d+/g, '.tmp.<pid>'));
+        .replace(/ in \d+ ms/g, ' in <n> ms').replace(/\.tmp\.\d+/g, '.tmp.<pid>').replace(/ held by \d+ /g, ' held by <pid> '));
     const rec = norm(w.record());
     if (rec) { delete rec.ino; delete rec.mtime; }
-    return { carplay: st('carplay'), aapd: st('aapd'), record: rec, armed: w.armed(), started: w.started(),
+    /* each file as written, byte for byte but for the world's times, inodes and pids: the keys in the same order */
+    const raw = {};
+    ['boot-recovery.json', 'aa-boot-recovery.json', 'inmem-carplay.json', 'inmem-aapd.json'].forEach((n) => {
+        let t = null;
+        try { t = fs.readFileSync(p2(w, 'var', n), 'utf8'); } catch (e) { return; }
+        raw[n] = t.split(w.dir).join('<W>').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>').replace(/ up \d+ s/g, '')
+            .replace(/"(at|ino|mtime)":\d+/g, '"$1":<n>');
+    });
+    return { raw, carplay: st('carplay'), aapd: st('aapd'), record: rec, armed: w.armed(), aaArmed: w.armed('aapd'), started: w.started(),
         carplayFile: sha(fs.readFileSync(w.carplay)) === sha(w.bin.carplay.original) ? 'original' : 'other', log: lines };
 }
+
+function p2(w, ...x) { return path.join(w.dir, ...x); }
 
 const cases = [];
 function test(name, fn, opts) { cases.push({ name, fn, opts }); }
@@ -406,6 +443,142 @@ test('a stop during a restore of carplay\'s file waits for it: / read-only again
     assert(/restored the original carplay/.test(w.out), w.out);
 });
 
+
+test('aapd\'s patch in memory on trial: a healthy run records it proven and makes its next start quick again; its first crash turns it off', async (w) => {
+    w.runs('carplay', 'run-c', 4001);
+    w.aaInmem({ proven: false, trial: true }, 0, 2);
+    w.runs('aapd', 'run-a1', 5001);
+    w.onStart('aapd', 'run-a2', 5002);
+    w.start();
+    await until(() => { const r = w.record('aapd'), s = w.state('aapd'); return r && r.proven === true && s && s.starts && s.starts.n === 0; }, 10000, 'proven, starts again quick');
+    w.ends('aapd', 'run-a1', 5001, 'crash');
+    await until(() => w.started().indexOf('aapd.service') >= 0, 8000, 'the start');
+    await sleep(300);
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    const rec = w.record('aapd');
+    assert(rec.enabled === false && rec.by === 'recovery' && rec.fails === 1 && rec.why === 'crash' && rec.future === 'kept', JSON.stringify(rec));
+    assert(!w.armed('aapd'), 'the next start runs stock');
+    assert(/aapd crashes while patched: 1/.test(w.out) && /starting aapd in 2 s/.test(w.out), w.out);
+}, { aapd: true });
+
+test('recmgr\'s list as it stood in an earlier boot (recmgr-seen.json): a crash turns the patch off and carplay is started again', async (w) => {
+    w.inmem({ proven: false, trial: false });
+    w.runs('carplay', 'run-1', 4001);
+    w.onStart('carplay', 'run-2', 4002);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    w.ends('carplay', 'run-1', 4001, 'crash');
+    await until(() => w.started().length > 0, 9000, 'the start');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(w.record().enabled === false && w.record().future.kept[1] === 'two', JSON.stringify(w.record()));
+}, { recmgr: 'seen' });
+
+test('recmgr\'s list older than the boot (btime): a crash turns the patch off and carplay is started again', async (w) => {
+    w.inmem({ proven: false, trial: false });
+    w.runs('carplay', 'run-1', 4001);
+    w.onStart('carplay', 'run-2', 4002);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    w.ends('carplay', 'run-1', 4001, 'crash');
+    await until(() => w.started().length > 0, 9000, 'the start');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(w.record().enabled === false);
+}, { recmgr: 'btime' });
+
+test('the state lock held by a live process is taken over after 2 s, by a dead one at once; the crash is counted either way', async (w) => {
+    w.inmem({ proven: true, trial: false });
+    w.runs('carplay', 'run-1', 4001);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    const holder = cp.spawn('sleep', ['30']);
+    fs.writeFileSync(w.p('shm', 'boot-recovery.json.lock'), String(holder.pid));
+    w.ends('carplay', 'run-1', 4001, 'crash');
+    await until(() => { const s = w.state('carplay'); return s && s.arm && s.arm.crashes === 1; }, 8000, 'the crash counted');
+    holder.kill();
+    assert(/boot-recovery\.json\.lock held by \d+ for 2000 ms: taken over/.test(w.out), w.out);
+    fs.writeFileSync(w.p('shm', 'aa-boot-recovery.json.lock'), '999999');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+}, { recmgr: false });
+
+test('the remount lock held by a live process defers recording the trial proven; a dead holder\'s lock is taken over', async (w) => {
+    w.inmem({ proven: false, trial: true });
+    w.runs('carplay', 'run-1', 4001);
+    const holder = cp.spawn('sleep', ['30']);
+    fs.writeFileSync(w.p('shm', 'remount.lock'), holder.pid + ' ' + new Date().toISOString() + '\n');
+    w.start();
+    await until(() => /recording it proven failed: remount lock held; deferring/.test(w.out), 8000, 'the deferral');
+    holder.kill();
+    assert.strictEqual(w.record().trial, true, 'still on trial');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    /* a dead holder: its lock goes, the trial is recorded proven at the next run's healthy minute */
+    fs.writeFileSync(w.p('shm', 'remount.lock'), '999999 2026-01-01T00:00:00.000Z\n');
+    w.start();
+    await until(() => w.record().proven === true, 8000, 'proven');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(!fs.existsSync(w.p('shm', 'remount.lock')), 'released');
+}, { sameLog: false });
+
+test('a crash after this boot\'s shutdown mark is written (an NSM shutdown under way) is no crash', async (w) => {
+    w.inmem({ proven: false, trial: false });
+    w.runs('carplay', 'run-1', 4001);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    w.mark('carplay', 'running');
+    w.ends('carplay', 'run-1', 4001, 'crash');
+    await until(() => { const s = w.state('carplay'); return s && s.ended && s.ended.run === 'run-1'; }, 8000, 'the end handled');
+    await sleep(300);
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(w.state('carplay').arm.crashes === 0 && w.record().enabled === true && !/ended: core-dump/.test(w.out), w.out);
+});
+
+test('a trial that runs healthy in a boot that is not clean stays on trial', async (w) => {
+    w.inmem({ proven: false, trial: true }, 1);
+    w.runs('carplay', 'run-1', 4001);
+    w.start();
+    await until(() => /the patch stays on trial/.test(w.out), 8000, 'the trial kept');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(w.record().trial === true && w.record().proven === false);
+    assert(/this boot is not clean \(failed starts and crashes 1\)/.test(w.out), w.out);
+});
+
+test('carplay started 3 times this boot already: after another crash it stays down', async (w) => {
+    w.inmem({ proven: true, trial: false });
+    w.armState('carplay', 'proven', true, 0, 3);
+    w.runs('carplay', 'run-4', 4001);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    w.ends('carplay', 'run-4', 4001, 'crash');
+    await until(() => /carplay stays down: started 3 times this boot already/.test(w.out), 8000, 'stays down');
+    await sleep(500);
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert.deepStrictEqual(w.started(), []);
+});
+
+/* The native watcher only: killed outright, its boot decision's Node
+ * process gets SIGTERM (it ends once no decision is under way), so a
+ * restarted watcher never runs beside a leftover one (Linux). */
+async function starterDiesWithWatcher() {
+    if (!process.env.WOC_WATCHER || process.platform !== 'linux') return 'skipped (Linux, the native watcher)';
+    const impl = watcher.implementations().find((x) => x.name === 'native');
+    const w = world(impl, {});
+    const fake = w.p('fake-recovery.js'), pidFile = w.p('starter.pid'), term = w.p('starter.term');
+    fs.writeFileSync(fake, 'var fs = require("fs"); fs.writeFileSync(' + JSON.stringify(pidFile) + ', String(process.pid));\n' +
+        'process.on("SIGTERM", function () { fs.writeFileSync(' + JSON.stringify(term) + ', "term"); process.exit(0); });\nsetTimeout(function () {}, 30000);\n');
+    w.env.WOC_RECOVERY_JS = fake;
+    const c = impl.command(w.env);
+    c.env.WOC_RECOVERY_JS = fake;
+    const child = cp.spawn(c.file, c.args, { env: c.env, stdio: 'ignore' });
+    await until(() => fs.existsSync(pidFile), 5000, 'the starter');
+    child.kill('SIGKILL');
+    await until(() => fs.existsSync(term), 5000, 'the starter told to end');
+    return 'ok';
+}
+
 async function main() {
     const impls = watcher.implementations();
     if (impls.length < 2) console.log('note: WOC_WATCHER unset: recovery.js\'s watcher only');
@@ -432,6 +605,10 @@ async function main() {
             failed++;
             console.log('FAIL ' + c.name + '\n     ' + (e && e.stack));
         }
+    }
+    if (!only) {
+        try { const r = await starterDiesWithWatcher(); console.log('ok   the boot decision\'s Node process ends with a watcher killed outright: ' + r); ran++; }
+        catch (e) { ran++; failed++; console.log('FAIL the boot decision\'s Node process ends with a watcher killed outright\n     ' + (e && e.stack)); }
     }
     console.log(`${ran - failed}/${ran} passed`);
     process.exit(failed ? 1 : 0);
