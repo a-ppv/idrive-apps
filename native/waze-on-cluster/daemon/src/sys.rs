@@ -357,6 +357,54 @@ pub fn readdir_sorted(d: &str) -> io::Result<Vec<String>> {
     Ok(v)
 }
 
+/// child_process.spawnSync / execFileSync of file with args: stdin empty,
+/// stdout read whole, stderr the parent's (or none), run in cwd; killed with
+/// kill_sig past timeout_ms. (exit status or None when a signal ended it or
+/// it was killed, stdout), or None when it could not be started.
+pub fn run_sync(file: &str, args: &[&str], cwd: Option<&str>, timeout_ms: u64, kill_sig: i32, stderr: bool) -> Option<(Option<i32>, Vec<u8>)> {
+    use std::os::unix::io::AsRawFd;
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(file);
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(if stderr { Stdio::inherit() } else { Stdio::null() });
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
+    let mut child = c.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let fd = out.as_raw_fd();
+    unsafe { libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) };
+    let mut buf = Vec::new();
+    let drain = |out: &mut std::process::ChildStdout, buf: &mut Vec<u8>| {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match out.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    };
+    let deadline = mono_ms() + timeout_ms as f64;
+    let status = loop {
+        drain(&mut out, &mut buf);
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {}
+            Err(_) => break None,
+        }
+        if mono_ms() >= deadline {
+            unsafe { libc::kill(child.id() as i32, kill_sig) };
+            let _ = child.wait();
+            drain(&mut out, &mut buf);
+            return Some((None, buf));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    drain(&mut out, &mut buf);
+    Some((status.and_then(|s| s.code()), buf))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

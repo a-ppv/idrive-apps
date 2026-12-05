@@ -44,58 +44,58 @@ const AA_RELAYS_MS: f64 = 10000.0;
 const LOG_MAX: usize = 16;
 const LOG_LINE: usize = 240;
 
-fn threshold(kind: &str) -> f64 {
+pub(crate) fn threshold(kind: &str) -> f64 {
     if kind == "unproven" { THRESHOLD_UNPROVEN } else { THRESHOLD_PROVEN }
 }
 fn crash_threshold(kind: &str) -> f64 {
     if kind == "unproven" { CRASH_THRESHOLD_UNPROVEN } else { CRASH_THRESHOLD_PROVEN }
 }
 
-fn log(line: &str) {
+pub(crate) fn log(line: &str) {
     let s = format!("[{}] recovery: {}\n", iso_now(), line);
     let mut o = std::io::stdout();
     let _ = o.write_all(s.as_bytes());
     let _ = o.flush();
 }
 
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     crate::json::js_number(v)
 }
 
 #[derive(Clone)]
 pub struct Cfg {
-    healthy_ms: f64,
-    tick_ms: f64,
-    step_ms: f64,
-    lock_wait_ms: f64,
-    systemctl: String,
-    proc: String,
-    node: String,
-    recovery_js: String,
-    aa_relays: String,
-    passwd: String,
-    group: String,
+    pub(crate) healthy_ms: f64,
+    pub(crate) tick_ms: f64,
+    pub(crate) step_ms: f64,
+    pub(crate) lock_wait_ms: f64,
+    pub(crate) systemctl: String,
+    pub(crate) proc: String,
+    pub(crate) node: String,
+    pub(crate) recovery_js: String,
+    pub(crate) aa_relays: String,
+    pub(crate) passwd: String,
+    pub(crate) group: String,
 }
 
 /* ---- what is watched (recovery.js targets) ---- */
 
 #[derive(Clone)]
-struct Target {
-    name: String,
-    unit: String,
-    target: String,
-    state: String,
-    state_lock: String,
-    mark: String,
-    pending: String,
-    killed: String,
-    backups: Vec<String>,
-    aapd: bool,
+pub(crate) struct Target {
+    pub(crate) name: String,
+    pub(crate) unit: String,
+    pub(crate) target: String,
+    pub(crate) state: String,
+    pub(crate) state_lock: String,
+    pub(crate) mark: String,
+    pub(crate) pending: String,
+    pub(crate) killed: String,
+    pub(crate) backups: Vec<String>,
+    pub(crate) aapd: bool,
     /* aapd: restored at its first crash, started after every end, its
      * input relays freed before each start */
-    own_crash_threshold: f64,
-    restart_on_exit: bool,
-    input_relays: bool,
+    pub(crate) own_crash_threshold: f64,
+    pub(crate) restart_on_exit: bool,
+    pub(crate) input_relays: bool,
 }
 
 impl Target {
@@ -115,7 +115,7 @@ struct Info {
     started: bool,
 }
 
-fn make_target(name: &str) -> Target {
+pub(crate) fn make_target(name: &str) -> Target {
     let state = env("WOC_RECOVERY_STATE", &join(&env("WOC_STATE_DIR", "/var/opt/waze-on-cluster"), "boot-recovery.json"));
     let sock = env("WOC_PATCH_SOCK", "/dev/shm/waze-on-cluster/patch.sock");
     let (dir, shm) = (dirname(&state), dirname(&sock));
@@ -391,15 +391,15 @@ fn signal_name(s: i32) -> &'static str {
 
 /* ---- the counter's file (Recovery _load, _save, the state lock) ---- */
 
-struct State {
-    fails: f64,
-    unknown: f64,
-    arm: Json,
-    prev: Json,
-    starts: Json,
-    ended: Json,
-    log: Vec<String>,
-    read: bool,
+pub(crate) struct State {
+    pub(crate) fails: f64,
+    pub(crate) unknown: f64,
+    pub(crate) arm: Json,
+    pub(crate) prev: Json,
+    pub(crate) starts: Json,
+    pub(crate) ended: Json,
+    pub(crate) log: Vec<String>,
+    pub(crate) read: bool,
 }
 
 fn num_or0(j: &Json) -> f64 {
@@ -407,7 +407,7 @@ fn num_or0(j: &Json) -> f64 {
 }
 
 /// normArm: the arm as every release since 0.7.6 writes it
-fn norm_arm(a: &Json) -> Json {
+pub(crate) fn norm_arm(a: &Json) -> Json {
     if !a.object_like() {
         return Json::Null;
     }
@@ -425,7 +425,7 @@ fn norm_arm(a: &Json) -> Json {
     r
 }
 
-fn new_arm(id: &str, patch: &str, at: f64) -> Json {
+pub(crate) fn new_arm(id: &str, patch: &str, at: f64) -> Json {
     let mut a = Json::obj();
     a.set("boot", Json::str(id));
     a.set("at", Json::Num(at));
@@ -448,7 +448,7 @@ fn log_of(st: &Json) -> Vec<String> {
     out
 }
 
-fn note(st: &mut State, boot: &str, what: &str) {
+pub(crate) fn note(st: &mut State, boot: &str, what: &str) {
     let up = parse_int_js(&read_text("/proc/uptime"));
     let id = if boot.is_empty() { "?" } else { boot };
     let line = format!("{} boot {}{}: {}", iso_now(), slice_units(id, 8), up.filter(|u| *u >= 0).map(|u| format!(" up {} s", u)).unwrap_or_default(), what);
@@ -463,7 +463,7 @@ type Then = Box<dyn FnOnce(&mut W, &mut Lp<W>)>;
 
 pub struct Rec {
     t: Target,
-    boot_id: String,
+    pub(crate) boot_id: String,
     watching: bool,
     restoring: bool,
     busy: bool,
@@ -488,7 +488,7 @@ pub struct Rec {
 }
 
 impl Rec {
-    fn new(t: Target) -> Rec {
+    pub(crate) fn new(t: Target) -> Rec {
         Rec {
             t,
             boot_id: boot_id(),
@@ -599,7 +599,7 @@ impl Rec {
         self.state_locked = true;
     }
 
-    fn state_unlock(&mut self) {
+    pub(crate) fn state_unlock(&mut self) {
         if !self.state_locked {
             return;
         }
@@ -609,7 +609,7 @@ impl Rec {
         }
     }
 
-    fn load(&mut self, cfg: &Cfg) -> State {
+    pub(crate) fn load(&mut self, cfg: &Cfg) -> State {
         self.state_lock(cfg.lock_wait_ms);
         let empty = |read| State { fails: 0.0, unknown: 0.0, arm: Json::Null, prev: Json::Null, starts: Json::Null, ended: Json::Null, log: vec![], read };
         let text = match read_file(&self.t.state) {
@@ -634,7 +634,7 @@ impl Rec {
     }
 
     /// atomically, fsynced; false when it cannot be written
-    fn save(&mut self, cfg: &Cfg, st: &mut State) -> bool {
+    pub(crate) fn save(&mut self, cfg: &Cfg, st: &mut State) -> bool {
         self.state_lock(cfg.lock_wait_ms);
         let path = self.t.state.clone();
         let dir = dirname(&path);
@@ -681,14 +681,14 @@ impl Rec {
         true
     }
 
-    fn armed(&self, st: &State) -> bool {
+    pub(crate) fn armed(&self, st: &State) -> bool {
         st.arm.truthy() && st.arm.get("boot").str_is(&self.boot_id)
     }
     fn this_boot(&self, rec: &Json) -> bool {
         rec.truthy() && rec.get("boot").str_is(&self.boot_id)
     }
 
-    fn clear(&mut self, cfg: &Cfg, what: &str) {
+    pub(crate) fn clear(&mut self, cfg: &Cfg, what: &str) {
         let mut st = self.load(cfg);
         if !what.is_empty() {
             note(&mut st, &self.boot_id.clone(), what);
@@ -1451,13 +1451,13 @@ fn schedule_poll(w: &mut W, lp: &mut Lp<W>) {
     }));
 }
 
-fn self_dir() -> String {
+pub(crate) fn self_dir() -> String {
     std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| dirname(&p.to_string_lossy())).unwrap_or_else(|| ".".into())
 }
 
-pub fn main() -> ! {
+pub(crate) fn cfg() -> Cfg {
     let here = self_dir();
-    let cfg = Cfg {
+    Cfg {
         healthy_ms: env_int("WOC_RECOVERY_HEALTHY_MS", 60000) as f64,
         tick_ms: env_int("WOC_RECOVERY_TICK_MS", 1000) as f64,
         step_ms: env_int("WOC_RECOVERY_STEP_MS", 10000) as f64,
@@ -1469,7 +1469,11 @@ pub fn main() -> ! {
         aa_relays: env("WOC_AA_RELAYS", &join(&here, "woc-aa-relays")),
         passwd: env("WOC_PASSWD", "/etc/passwd"),
         group: env("WOC_GROUP", "/etc/group"),
-    };
+    }
+}
+
+pub fn main() -> ! {
+    let cfg = cfg();
     let mut targets = vec![make_target("carplay")];
     let aa = make_target("aapd");
     if exists(&aa.target) {

@@ -17,7 +17,12 @@
  *                      and, at the threshold, restore the original first.
  *                      The carplay step also keeps a copy of recmgr's and
  *                      crashhandler's restart records for Save logs
- *                      (keepRestartRecords).
+ *                      (keepRestartRecords). The units run the same step
+ *                      natively (woc-recovery boot, ../daemon/), which
+ *                      hands this entry a boot that needs more than
+ *                      counting, arming or turning the patch in memory
+ *                      off, and run this entry where current/ holds no
+ *                      woc-recovery.
  *   recovery.js        the watcher: watches both for the rest of the boot,
  *                      records each crash the moment it is seen and a
  *                      healthy start once the service has run HEALTHY_MS. A

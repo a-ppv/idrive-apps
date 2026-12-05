@@ -406,6 +406,130 @@ pub fn inmem_disarm(name: &str) -> bool {
     ok
 }
 
+/// armed: this boot's next start is armed with rec and this version's library
+fn inmem_armed(name: &str, rec: &Json, lib: &str) -> bool {
+    let t = inmem_target(name);
+    let plan = match read_file(&t.run_plan) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let envf = match read_file(&t.env) {
+        Ok(e) if !e.is_empty() => utf8(&e),
+        _ => return false,
+    };
+    let first = envf.split('\n').next().unwrap_or("");
+    rec.get("planSha256").str_is(&sha256_hex(&plan))
+        && first.split(|c: char| c == '=' || is_js_space(c)).any(|x| x == lib)
+        && envf.split('\n').any(|l| l == format!("WOC_PATCH_ID={}", inmem_patch_id(rec)))
+        && t.copies.iter().all(|(key, run, _)| match read_file(run) {
+            Ok(b) => rec.get("copies").get(key).str_is(&sha256_hex(&b)),
+            Err(_) => false,
+        })
+}
+
+/// arm's result: armed, already armed, or why not
+pub enum Arm {
+    Armed,
+    Already,
+    Not(String),
+}
+
+/// unitProps: (LD_PRELOAD, User) the unit sets itself, None when systemctl
+/// cannot be read
+fn unit_props(systemctl: &str, unit: &str) -> Option<(String, Option<String>)> {
+    let (code, out) = run_sync(systemctl, &["show", unit, "-p", "Environment", "-p", "User"], None, 10000, libc::SIGTERM, true)?;
+    if code != Some(0) {
+        return None;
+    }
+    let out = utf8(&out);
+    let pre = regex::Regex::new(r"(?m)(?:^Environment=|\s)LD_PRELOAD=(\S+)").unwrap();
+    let usr = regex::Regex::new(r"(?m)^User=(\S+)").unwrap();
+    Some((pre.captures(&out).map(|c| c[1].to_string()).unwrap_or_default(), usr.captures(&out).map(|c| c[1].to_string())))
+}
+
+/// uidOf: the user's uid and gid in the passwd file
+fn uid_of(passwd: &str, user: &str) -> Option<(u32, u32)> {
+    for l in read_text(passwd).split('\n') {
+        let f: Vec<&str> = l.split(':').collect();
+        if f[0] == user && f.len() > 3 {
+            let id = |s: &str| parse_int_js(s).map(|v| v as u32).unwrap_or(u32::MAX);
+            return Some((id(f[2]), id(f[3])));
+        }
+    }
+    None
+}
+
+/// arm: the service's next starts this boot armed with the current record,
+/// its plan, the result file and last the env file in the preload folder; a
+/// failure disarms and is kept in the arm-error file. lib: the preload
+/// library.
+pub fn inmem_arm(name: &str, lib: &str, systemctl: &str, passwd: &str) -> Arm {
+    let t = inmem_target(name);
+    let unit = format!("{}.service", name);
+    let rec = match inmem_current(name) {
+        Some(r) => r,
+        None => return Arm::Not(format!("no enabled in-memory patch for {} as it is", t.target)),
+    };
+    if inmem_armed(name, &rec, lib) {
+        return Arm::Already;
+    }
+    let keep_result = matches!(read_file(&t.run_plan), Ok(p) if rec.get("planSha256").str_is(&sha256_hex(&p))) && read_file(&t.result).is_ok();
+    let run_dir = env("WOC_PRELOAD_DIR", "/run/woc-preload");
+    let r = (|| -> Result<(), String> {
+        if !exists(lib) {
+            return Err(format!("{} missing", lib));
+        }
+        let (pre, user) = unit_props(systemctl, &unit).ok_or_else(|| format!("cannot read {}'s environment", unit))?;
+        if lib.chars().any(is_js_space) {
+            return Err(format!("unusable preload path {}", lib));
+        }
+        let pre: Vec<&str> = pre.split(|c: char| c == ':' || is_js_space(c)).filter(|x| !x.is_empty() && *x != lib).collect();
+        let pre = pre.join(" ");
+        let (uid, gid) = user.and_then(|u| uid_of(passwd, &u)).ok_or_else(|| format!("no user for {}", unit))?;
+        mkdir_one(&run_dir, 0o755).map_err(|e| e.message)?;
+        let rd = fs::symlink_metadata(&run_dir).map_err(|e| sys_err(&e, "lstat", &run_dir, None).message)?;
+        if !rd.is_dir() || std::os::unix::fs::MetadataExt::uid(&rd) != unsafe { libc::getuid() } {
+            return Err(format!("{} is not our folder", run_dir));
+        }
+        chmod(&run_dir, 0o755).map_err(|e| sys_err(&e, "chmod", &run_dir, None).message)?;
+        for (key, run, state) in &t.copies {
+            let b = read_file(state).map_err(|e| sys_err(&e, "open", state, None).message)?;
+            if !rec.get("copies").get(key).str_is(&sha256_hex(&b)) {
+                return Err(format!("{} is not the copy the plan was made with", state));
+            }
+            if read_file(run).ok().as_deref() != Some(&b[..]) {
+                write_whole(run, &b, 0o644, false).map_err(|e| e.message)?;
+            }
+        }
+        if !keep_result {
+            let plan = read_file(&t.plan).map_err(|e| sys_err(&e, "open", &t.plan, None).message)?;
+            write_whole(&t.run_plan, &plan, 0o644, false).map_err(|e| e.message)?;
+            let _ = fs::remove_file(&t.result);
+            fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&t.result).map_err(|e| sys_err(&e, "open", &t.result, None).message)?;
+            chmod(&t.result, 0o644).map_err(|e| sys_err(&e, "chmod", &t.result, None).message)?;
+            if unsafe { libc::getuid() } == 0 {
+                std::os::unix::fs::chown(&t.result, Some(uid), Some(gid)).map_err(|e| sys_err(&e, "chown", &t.result, None).message)?;
+            }
+        }
+        let text = format!("LD_PRELOAD={}{}\nWOC_PATCH_PLAN={}\nWOC_PATCH_RESULT={}\nWOC_PATCH_ID={}\n", if pre.is_empty() { String::new() } else { pre + " " }, lib,
+            t.run_plan, t.result, inmem_patch_id(&rec));
+        write_whole(&t.env, text.as_bytes(), 0o644, false).map_err(|e| e.message)?;
+        let _ = fs::remove_file(join(&env("WOC_STATE_DIR", "/var/opt/waze-on-cluster"), &format!("inmem-{}.armerror", name)));
+        Ok(())
+    })();
+    match r {
+        Ok(()) => Arm::Armed,
+        Err(why) => {
+            inmem_disarm(name);
+            let state = env("WOC_STATE_DIR", "/var/opt/waze-on-cluster");
+            if mkdir_one(&state, 0o755).is_ok() {
+                let _ = write_whole(&join(&state, &format!("inmem-{}.armerror", name)), format!("{}\n", why).as_bytes(), 0o644, true);
+            }
+            Arm::Not(why)
+        }
+    }
+}
+
 pub fn inmem_result(name: &str) -> Option<Json> {
     let r = Json::parse(&utf8(&read_file(&inmem_target(name).result).ok()?))?;
     if r.truthy() && r.get("v").num_is(1.0) { Some(r) } else { None }
