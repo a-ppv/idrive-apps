@@ -109,7 +109,7 @@ function build(o) {
     fn('last'); b(0xc3);
     /* the spare string, in the executable segment (as carplay's .rodata) */
     pc += 16;
-    if (o.spareInData) str('spare', SPARE);
+    if (o.spareInData) { pd++; str('spare', SPARE); }
     else { buf[pc - 1] = 0; labels.spare = pc; pc += buf.write(SPARE, pc, 'latin1') + 1; }
     if (pc > DATA) throw new Error('synthetic code overruns its segment');
 

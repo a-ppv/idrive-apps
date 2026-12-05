@@ -63,10 +63,8 @@ MapFeed::MapFeed(const FeedConfig &cfg)
                 log_info("render: the cluster map on %s", want.c_str());
                 cfg_.target = want;
                 moved = true;
-                if (widget && cfg_.rect.set()) {
+                if (widget && cfg_.rect.set())
                     log_warn("render: map_rect is ignored on %s: the map centred", want.c_str());
-                    cfg_.rect = MapRect();
-                }
             }
         }
         /* the target's size in this hello other than the one the layer was
@@ -153,9 +151,10 @@ void MapFeed::make_layer()
     /* The map area: all of the map slot's scene, the centred 1088x480 of a
      * whole-panel one, a fitted centre on the HUD. */
     crk::QuadRect q = quad(tw, th);
-    if (cfg_.rect.set() && cfg_.rect.fits(tw, th))
+    const bool rect = cfg_.rect.set() && (client_.backend != "id8" || cfg_.target == "map" || cfg_.target == "hud");
+    if (rect && cfg_.rect.fits(tw, th))
         q = crk::QuadRect{cfg_.rect.x, cfg_.rect.y, cfg_.rect.w, cfg_.rect.h};
-    else if (cfg_.rect.set())
+    else if (rect)
         log_warn("render: map_rect %u,%u,%u,%u is outside %s (%ux%u); the map area instead", cfg_.rect.x,
                  cfg_.rect.y, cfg_.rect.w, cfg_.rect.h, cfg_.target.c_str(), tw, th);
     /* The HUD, shown smaller than the decoded frame: the frame is scaled to

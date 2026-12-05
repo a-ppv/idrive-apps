@@ -683,9 +683,7 @@ gets neither copy nor redirect). Its record is version 3, with the copies'
 and the files' SHA-256 (`inmem.js` `conf`, `mconf`): a firmware update that
 replaces a file leaves nothing armed, and arming writes the copies to
 `/run` before the env file. `overlay --conf-copy --mconf-copy` reads the
-geometry (`res:`) and the map URL (`mapurl: PATCHED`) from the copies, and
-`status`, `probe` and `overlay` name the size and safe area CarPlay's Patch
-button writes on the build (`default:`), which patchd reports as `want`.
+geometry (`res:`) and the map URL (`mapurl: PATCHED`) from the copies.
 
 Android Auto on iDrive 8 (aapd 23.16.5) is refused: `aapd_patch.js plan`
 says `not supported on this car (Android Auto on iDrive 8)`.

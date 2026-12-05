@@ -307,12 +307,6 @@ function safeText(g) { return 'safe ' + g.safew + 'x' + g.safeh + ' at ' + g.saf
 function geomText(g) { return g.w + 'x' + g.h + ' at ' + g.mmw + 'x' + g.mmh + 'mm, ' + safeText(g); }
 /* A geometry as one string, for the patch record. */
 function resKey(g) { return g.w + 'x' + g.h + '/' + g.mmw + 'x' + g.mmh + '/' + g.safew + 'x' + g.safeh + '+' + g.safex + '+' + g.safey; }
-/* The size and safe area CarPlay's Patch button writes on this build, as
- * patchd reports them ("WxH", "WxH+X+Y"). */
-function defaultLine(c) {
-    var r = RES_DEFAULT, sd = SAFE_DEFAULT;
-    return r.w + 'x' + r.h + ', safe ' + sd.w + 'x' + sd.h + '+' + sd.x + '+' + sd.y;
-}
 
 function classify(buf) {
     var loc = locator.locate(buf);
@@ -437,7 +431,6 @@ function cmdStatus(target, kombiDir) {
     line('known', bad.length ? 'NO — ' + brief(bad) : bakWhy ? 'NO — ' + bakWhy
         : why ? 'yes, modified build (' + why + ')' : 'yes, pristine ' + label(c));
     EDITS.concat(URL_EDITS).forEach(function (e) { line(e, describe(e, c[e])); });
-    line('default', defaultLine(c));
     line('backup', hasBak ? bak : 'none');
 }
 
@@ -490,11 +483,10 @@ function sinkUrlFor(capture, sink) {
  * or the default, at the map area's physical size, with the default safe
  * area scaled to that size, --safe WxH+X+Y, or --safe full (the whole frame). */
 function resFor(panel, res, safe) {
-    var RD = RES_DEFAULT, SD = SAFE_DEFAULT;
     if (res !== undefined && panel !== 'high') die('--res rewrites the IC_HIGH geometry; it goes with --panel high');
     if (safe !== undefined && (panel !== 'high' || res === 'stock')) die('--safe sets the safe area of the advertised size; it goes with --panel high, not --res stock');
     if (panel !== 'high' || res === 'stock') return null;
-    var w = RD.w, h = RD.h;
+    var w = RES_DEFAULT.w, h = RES_DEFAULT.h;
     if (res !== undefined) {
         var m = /^([0-9]+)x([0-9]+)$/.exec(res || '');
         if (!m) die('--res needs WxH (e.g. 1088x480) or "stock"');
@@ -503,10 +495,10 @@ function resFor(panel, res, safe) {
             die('--res ' + res + ' out of range: width 16..1920, height 16..1080, both even (H.264)');
     }
     /* The default safe area's edges, scaled from the default size. */
-    var d = SD, dw = RD.w, dh = RD.h;
+    var d = SAFE_DEFAULT, dw = RES_DEFAULT.w, dh = RES_DEFAULT.h;
     var x0 = Math.round(d.x * w / dw), x1 = Math.round((d.x + d.w) * w / dw);
     var y0 = Math.round(d.y * h / dh), y1 = Math.round((d.y + d.h) * h / dh);
-    var g = { w: w, h: h, mmw: RD.mmw, mmh: RD.mmh, safew: x1 - x0, safeh: y1 - y0, safex: x0, safey: y0 };
+    var g = { w: w, h: h, mmw: RES_DEFAULT.mmw, mmh: RES_DEFAULT.mmh, safew: x1 - x0, safeh: y1 - y0, safex: x0, safey: y0 };
     if (safe === 'full') {
         g.safew = w; g.safeh = h; g.safex = 0; g.safey = 0;
     } else if (safe !== undefined) {
@@ -759,7 +751,6 @@ function cmdVerify(target) {
         ', ShowUI URL ' + (c.showui.state === 'patched' ? 'with ETA' : c.showui.state === 'original' ? 'stock' : 'n/a') + '\n');
 }
 
-/* data written to file by rename, fsynced first. */
 function writeWhole(file, data) {
     var tmp = file + '.tmp';
     fs.writeFileSync(tmp, data, { mode: 0o644 });
@@ -807,20 +798,16 @@ function regionNames(c) {
     return out;
 }
 
-/* The plan libwocpatch.so applies ("wocplan 1"): the build-id, and for
- * every edit region its virtual address, the bytes `buf` holds there and
- * the bytes `out` holds (the same where the edit leaves the region stock,
- * as the sink in the avb mode: the library checks it, and patchd's memory
- * check tells a process running another mode's sink apart). Each region
- * lies in one file-backed PT_LOAD part. { text, edits (the regions that
- * change) } or { err }. */
-function planText(buf, out, c) { return planOf(buf, out, regions(c), regionNames(c), c.loc.buildId); }
-
-/* The plan of the edit regions rs ([[offset, length]], named by `names`)
- * between `buf` and its edited image `out`, for the build `id` (aapd's
- * plan is made here too), with a `redirect <from> <to>` line for each of
- * `redirects` ([[from, to]], absolute paths: a read of `from` opens `to`
- * once the edits are applied). { text, edits } or { err }. */
+/* The plan libwocpatch.so applies ("wocplan 1") for the build `id` (aapd's
+ * plan is made here too): for every edit region of rs ([[offset, length]],
+ * named by `names`) its virtual address, the bytes `buf` holds there and
+ * the bytes the edited image `out` holds (the same where the edit leaves the
+ * region stock, as the sink in the avb mode: the library checks it, and
+ * patchd's memory check tells a process running another mode's sink
+ * apart), and a `redirect <from> <to>` line for each of `redirects`
+ * ([[from, to]], absolute paths: a read of `from` opens `to` once the edits
+ * are applied). Each region lies in one file-backed PT_LOAD part.
+ * { text, edits (the regions that change) } or { err }. */
 function planOf(buf, out, rs, names, id, redirects) {
     var elf = locator.elf.parseElf(buf), lines = ['wocplan 1', 'build-id ' + id], edits = [];
     if (!elf.load || !id) return { err: 'no ELF load segments or no build-id' };
@@ -977,7 +964,6 @@ function cmdOverlay(target, planFile, copyFiles) {
         c.mapurl = g ? { state: 'patched' } : c.mapurl;
     }
     EDITS.concat(URL_EDITS).forEach(function (e) { line(e, describe(e, c[e])); });
-    line('default', defaultLine(c));
     line('edits', o.edits.join(' '));
     line('overlay', bad.length ? 'NO — ' + bad.join('; ') : 'ok');
 }

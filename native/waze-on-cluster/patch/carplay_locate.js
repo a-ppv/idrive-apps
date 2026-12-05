@@ -448,7 +448,7 @@ function storedConfig(im, rs) {
     var buf = im.buf, disps = [];
     im.callers(rs.off).forEach(function (at) {
         var l = at - 10, rex = buf[l], x = (buf[l + 2] & 7) | (rex & 1) << 3;
-        if ((rex & 0xfa) !== 0x48 || buf[l + 1] !== 0x8d || (buf[l + 2] & 0xf8) !== 0xb0 || (buf[l + 2] & 7) === 4) return;
+        if ((rex & 0xfe) !== 0x48 || buf[l + 1] !== 0x8d || (buf[l + 2] & 0xf8) !== 0xb0 || (buf[l + 2] & 7) === 4) return;
         if (movTo(buf, { at: l + 7, i: { len: 3 } }, 7) !== x) return;
         var d = buf.readInt32LE(l + 3);
         if (disps.indexOf(d) < 0) disps.push(d);
@@ -457,16 +457,16 @@ function storedConfig(im, rs) {
     return { disp: disps[0] };
 }
 
-/* The cave's place: the spare log string, as its own string, holding the
- * stock text or the cave over the start of it. { off, is: 'stock' |
- * 'patched' } or { err }. */
+/* The cave's place: the spare log string, as its own string inside the
+ * executable segment, holding the stock text or the cave over the start of
+ * it. { off, is: 'stock' | 'patched' } or { err }. */
 function caveSlot(im, ss, rs, disp) {
     var buf = im.buf, tail = SPARE_STOCK.slice(CAVE_LEN), found = [];
     for (var i = buf.indexOf(tail); i >= 0; i = buf.indexOf(tail, i + 1)) {
         var s = i - CAVE_LEN;
-        if (s <= 0 || buf[s - 1] !== 0) continue;
+        if (s <= 0 || buf[s - 1] !== 0 || s < im.exec.off || s + CAVE_LEN > im.exec.end) continue;
         if (buf.slice(s, s + CAVE_LEN).equals(SPARE_STOCK.slice(0, CAVE_LEN))) found.push({ off: s, is: 'stock' });
-        else if (s >= im.exec.off && s + CAVE_LEN <= im.exec.end && buf.slice(s, s + CAVE_LEN).equals(caveBytes(im, s, ss, rs, disp))) found.push({ off: s, is: 'patched' });
+        else if (buf.slice(s, s + CAVE_LEN).equals(caveBytes(im, s, ss, rs, disp))) found.push({ off: s, is: 'patched' });
     }
     return found.length === 1 ? found[0] : { err: 'self-start: log string for the cave ' + (found.length ? 'found ' + found.length + ' times' : 'not found') };
 }

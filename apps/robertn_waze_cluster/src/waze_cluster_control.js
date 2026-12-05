@@ -36,11 +36,9 @@
  *                        Android Auto's, with a normal head-unit restart
  *     daemon -> app     {"ev":"status","state":"original"|"patched"|"unknown"|
  *                        "busy"|"error","panel":"high"|"mid"|null,"mode","res","safe",
- *                        "carplay","reason","pending","conflict","recovered","busy","restart","aa","wifi","want"}
+ *                        "carplay","reason","pending","conflict","recovered","busy","restart","aa","wifi"}
  *                       res "WxH" and safe "WxH+X+Y": the advertised size and
- *                       its safe area (a daemon before the safe area omits safe);
- *                       want {res, safe}: those CarPlay's Patch button writes on
- *                       this carplay build (absent from a daemon before it)
+ *                       its safe area (a daemon before the safe area omits safe)
  *                       carplay "deferred": the patch is written but takes effect
  *                       only at the next head-unit start (a restart is needed)
  *                       pending "apply" | "revert": which change waits for it
@@ -106,9 +104,7 @@ const RESTART_FAILED = { refused: 'not accepted', stayed: 'the head unit stayed 
 /* The native central-map slot's size, which the patch advertises to the phone. */
 const SIZE = '1088x480';
 /* The safe area CarPlay's Patch button writes: where the phone keeps its guidance UI,
- * inside the part of the map the gauges leave visible. patchd's status names
- * both for its carplay build (want); these are iDrive 7's, for a patchd
- * without it. */
+ * inside the part of the map the gauges leave visible. */
 const SAFE = '504x368+286+72';
 /* The HUD map's size: HUD_STEP_PCT steps from HUD_MIN_PCT to HUD_MAX_PCT (85 %, the widest the HUD shows
  * whole), HUD_SIZE_STEPS of them. Standard (0) counts as the render's hud_standard_pct, else HUD_STANDARD_PCT,
@@ -913,9 +909,8 @@ class WazeClusterControl extends EventEmitter {
      * panel, size or safe area, from an older app, or the cluster map URL without
      * the arrival-time card. */
     _outdated(ps) {
-        const want = ps.want || { res: SIZE, safe: SAFE };
         return !!((ps.mode && ps.mode !== 'avb') || (ps.panel && ps.panel !== 'high') ||
-            (ps.res && ps.res !== want.res) || (ps.safe && ps.safe !== want.safe) || ps.mapurl === 'no-eta');
+            (ps.res && ps.res !== SIZE) || (ps.safe && ps.safe !== SAFE) || ps.mapurl === 'no-eta');
     }
 
     /* ---- BMW's turn box ---- */

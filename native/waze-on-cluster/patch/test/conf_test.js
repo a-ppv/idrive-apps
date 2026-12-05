@@ -209,7 +209,6 @@ check('plan: the variant and the three self-start sites; redirects of both files
     assert(/^overlay:\s+ok$/m.test(o), o);
     assert(/^res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm, safe 504x368 at 286,72\)$/m.test(o), o);
     assert(/^mapurl:\s+PATCHED /m.test(o) && /^selfstart:\s+SELF-START/m.test(o) && /^sink:\s+ORIGINAL/m.test(o));
-    assert(/^default:\s+1088x480, safe 504x368\+286\+72$/m.test(o));
 });
 check('overlay: a copy that is not our edit of its file: NO', function () {
     var r = plan();
