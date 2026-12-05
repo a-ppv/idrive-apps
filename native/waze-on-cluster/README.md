@@ -329,7 +329,7 @@ as few as it safely can, and native code where it can:
 |---|---|---|
 | `waze-on-cluster` | the render (C++) | `hmi_5000` |
 | `waze-on-cluster-patchd` | the patches and settings (`patchd.js`) and the DLT capture (`dlt_capture.js`) | root |
-| `waze-on-cluster-recovery` | boot recovery's watcher (`woc-recovery`, C++; `recovery.js` for each start's boot decision) | root |
+| `waze-on-cluster-recovery` | boot recovery's watcher (`woc-recovery`, Rust; `recovery.js` for each start's boot decision) | root |
 | `waze-on-cluster-journal` | the journal keeper (`journal_keep.js`), from 10 s after boot | dynamic user |
 | `waze-on-cluster-logs`, `-logs-fw` | Save logs, only while the Logs page needs them | dynamic user, root |
 

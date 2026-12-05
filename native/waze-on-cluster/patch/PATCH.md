@@ -1964,7 +1964,7 @@ patch again. A restore on a head unit that refuses our parts is recorded
 this head unit` there.
 
 **The watcher** (`waze-on-cluster-recovery.service`, after the boot step)
-is native, `woc-recovery` (`../recovery/`): `recovery.js`'s watcher rule
+is native, `woc-recovery` (Rust, `../daemon/`): `recovery.js`'s watcher rule
 for rule, on the same files and locks. Its boot decision for each service
 as it starts (the same as the boot step's, plus a plan still to make and the
 cluster coding's check) and a restore of a patch written to a file run as

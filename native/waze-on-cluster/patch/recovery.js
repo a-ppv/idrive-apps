@@ -27,7 +27,7 @@
  *                      the threshold and starts the service again, for as
  *                      long as the head unit stays up.
  *                      waze-on-cluster-recovery.service runs the same
- *                      watcher natively (woc-recovery, ../recovery/), which
+ *                      watcher natively (woc-recovery, ../daemon/), which
  *                      runs this file's watcher-start and restore below for
  *                      the boot decision and a restore of the files; this
  *                      entry is what the unit runs where current/ holds no
