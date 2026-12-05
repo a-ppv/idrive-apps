@@ -1963,8 +1963,16 @@ patch again. A restore on a head unit that refuses our parts is recorded
 `by: "refused"`, not as `recovered`, and the app says `Not supported on
 this head unit` there.
 
-**The watcher** (`recovery.js`, `waze-on-cluster-recovery.service`, after
-the boot step) follows CarPlay by run (systemd's `InvocationID`). While a
+**The watcher** (`waze-on-cluster-recovery.service`, after the boot step)
+is native, `woc-recovery` (`../recovery/`): `recovery.js`'s watcher rule
+for rule, on the same files and locks. Its boot decision for each service
+as it starts (the same as the boot step's, plus a plan still to make and the
+cluster coding's check) and a restore of a patch written to a file run as
+`recovery.js` (`watcher-start`, `restore`), in a Node process that ends
+once they are done; a patch in memory it turns off itself. Where `current/`
+holds no `woc-recovery` (a rollback to an earlier release keeps the newer
+unit), the unit runs `recovery.js`'s own watcher. It follows CarPlay by run
+(systemd's `InvocationID`). While a
 run is active it checks every second that its main PID is in `/proc` and
 asks systemd every 60 s, or at once when the PID is gone; while CarPlay is
 down it asks every 5 s. A run that ended `failed` (a `Result` other than
@@ -2040,5 +2048,8 @@ tool in the Store, or over SSH with `woc-patch.sh` as above.
 `CARPLAY_BIN` (carplay 22.28.3, the SHA above), `CARPLAY_BINS` (other
 carplay builds, separated by `:`), `AAPD_BIN` (aapd 22.39.3),
 `AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`).
-`TEST_ONLY=<part of a name>` runs only the `recovery_test.js` tests it
-names.
+`TEST_ONLY=<part of a name>` runs only the `recovery_test.js` and
+`recovery_watcher_test.js` tests it names. The tests that run the watcher as
+a process run the native one, built for the host (`WOC_WATCHER`);
+`recovery_watcher_test.js` runs each of its cases on both watchers and
+requires the same files, starts and log from each.
