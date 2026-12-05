@@ -7,9 +7,8 @@
  * cluster-render's head_unit.cpp holds the same rule for the native
  * services, and both run the cases in
  * cluster-render/test/head_unit_cases.jsonl), and by the head-unit
- * software's vsomeip 3: waze-on-cluster runs on iDrive 7 only, where the
- * map needs cluster-render-idrive7 and Android Auto woc-aa-relays, which
- * link libvsomeip3.so.3 (2019 software has only vsomeip 2;
+ * software's vsomeip 3: the map needs cluster-render's renderers and
+ * Android Auto woc-aa-relays, which link libvsomeip3.so.3 (2019 software has only vsomeip 2;
  * head_unit_vsomeip3_refused in head_unit.cpp). WOC_CMDLINE and
  * WOC_VSOMEIP3 (the library's path) point it elsewhere for tests.
  *

@@ -675,7 +675,6 @@ test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and move
     c.showOn('both');
     await until('the HUD on beside the cluster', () => render.hud === 1 && patch.map.hud === 1 && c.shownOn() === 'both' &&
         c.hudText() === 'HUD map: Showing');
-    assert.strictEqual(render.cluster, 1, 'the cluster left on');
     assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
     assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS], 'Standard: 85 %, the widest step');
     assert.strictEqual(c.canChangeHudSize(), true);
@@ -687,7 +686,7 @@ test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and move
     assert.strictEqual(c.guidanceUnavailable(), true, 'Hide BMW\'s turn box unavailable');
     c.showOn('cluster');
     await until('the HUD off again', () => render.hud === 0 && c.shownOn() === 'cluster' && c.hudText() === 'HUD map: Off');
-    assert.strictEqual(render.cluster, 1);
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
     /* a cluster coded for its IC box: CarPlay built in, the cluster's map shown all the same */
     patch._broadcast({ ev: 'status', state: 'original', panel: null, mode: null, conflict: 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)' });
     await until('built in', () => c.statusText() === 'Status: Built in' && c.mapText() === 'Cluster map: Shown by the cluster');

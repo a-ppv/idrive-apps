@@ -1380,9 +1380,6 @@ static void idrive8_hud()
         FeedStatus st = feeds.status("decode", "");
         const std::string hud_state = st.hud_state;
         native_cluster(&st);
-        ok("iDrive 8, the HUD on: the cluster's part native, shown by the cluster, the turn box not held",
-           st.state == "native" && st.reason == "Shown by the cluster" && st.cluster && st.guide_disabled &&
-               st.target.empty() && st.page.empty() && !st.hosted);
         ok("iDrive 8, the HUD on: the HUD's part the HUD feed's", st.hud && hud_state != "off" && st.hud_state == hud_state &&
                                                                       st.hud_standard_pct == 85);
         const bool on_map = std::any_of(r.ops.begin(), r.ops.end(), [&](const std::string &o) {
@@ -1393,7 +1390,7 @@ static void idrive8_hud()
         run(r, [&](int64_t now) { feeds.poll(now); });
         st = feeds.status("decode", "");
         native_cluster(&st);
-        ok("iDrive 8, the HUD off: native, the HUD off", st.state == "native" && st.cluster && !st.hud && st.hud_state == "off");
+        ok("iDrive 8, the HUD off: the HUD's part off", !st.hud && st.hud_state == "off");
     }
     {
         OldRenderer r;

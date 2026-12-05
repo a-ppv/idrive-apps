@@ -3,6 +3,7 @@
 ## Unreleased
 
 Installs on iDrive 8 head units with CarPlay 23.12.3 and an IC box cluster coded KI_KOMBI_VARIANT 7: CarPlay then offers the cluster map, and the cluster asks for it and draws it itself, at its own size and layout, as on cars coded 9. The head-up display map works on iDrive 8 too: the render joins the stream the cluster asks for as one more receiver, never asking for, resizing or stopping it, and shows the part around the phone's safe area on the HUD while the cluster streams. Android Auto stays unsupported there. Save logs includes DidUi's and NavController's lines about the cluster stream.
+
 ## 0.14.31
 
 On the F Series HUD (480x240, seen on a Z4 G29 and a 1 Series F40), the HUD map's Standard size is 57 % of the HUD's width, centred with room around it: not cut off at the edges, Position moves it in every direction and Size makes it larger and smaller.

@@ -633,7 +633,7 @@ int main(int argc, char **argv)
 
     if (i == argc) {
         /* Before any source, decoder or renderer connection. The map needs
-         * the iDrive 7 renderer, which links libvsomeip3. */
+         * cluster-render's renderers, which link libvsomeip3. */
         std::string why = head_unit_refused();
         if (why.empty())
             why = head_unit_vsomeip3_refused();

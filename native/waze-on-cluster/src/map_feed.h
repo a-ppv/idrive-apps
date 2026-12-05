@@ -99,8 +99,7 @@ const unsigned kHudMaxPct = 85;
 /* The F Series HUD's scene (cluster-render's hud target in slot 0x373), and
  * the HUD map's default width there, % of the HUD's width: about the share
  * the kit's fitted box takes of the 800x480 HUD, so it sits inside what the
- * windshield shows with room to move. Every other HUD size takes the kit's
- * fitted box. */
+ * windshield shows with room to move. */
 const uint32_t kFSeriesHudWidth = 480, kFSeriesHudHeight = 240;
 const unsigned kHudStandardPct = 57;
 
@@ -111,8 +110,9 @@ struct FeedConfig {
     MapRect rect;             /* where in the target; unset: the map area */
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
     /* On the HUD: the map's width in percent of the HUD's (its height follows
-     * the picture's shape, at most the HUD's), centred. 0: the kit's fitted
-     * box (about 57 %), or kHudStandardPct on the F Series HUD. */
+     * the picture's shape, at most the HUD's), centred. 0: kHudMaxPct on
+     * iDrive 8's HUD, kHudStandardPct on the F Series HUD, else the kit's
+     * fitted box (about 57 %). */
     unsigned hud_width_pct = 0;
     /* On the HUD: the map moved from its centred place, in the HUD scene's
      * pixels (+x right, +y down), held inside the HUD's scene. */

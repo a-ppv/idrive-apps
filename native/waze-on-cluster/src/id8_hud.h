@@ -29,7 +29,8 @@
 namespace woc {
 
 /* s as the app reads it on iDrive 8: the cluster's part the cluster's own
- * map, the HUD's part left as it is. */
+ * map, the HUD's part left as it is but for its default size, iDrive 8's
+ * widest also while the renderer is not connected. */
 inline void native_cluster(FeedStatus *s)
 {
     s->state = "native";
@@ -40,6 +41,7 @@ inline void native_cluster(FeedStatus *s)
     s->cluster = true;
     s->guide_disabled = true;
     s->hosted = false;
+    s->hud_standard_pct = kHudMaxPct;
 }
 
 }  // namespace woc

@@ -252,14 +252,10 @@ function showUiState(m) {
 /* The URL edits' states (`c` classified): ours when any holds our bytes. */
 function urlsOurs(c) { return mapUrlOurs(c.mapurl) || c.showui.state === 'patched'; }
 
-/* 'original' or 'patched' when every site reads so (the locator reads
- * each as one or the other); 'unknown' when they differ. */
 function selfstartState(buf, s) {
     if (!s.ok) return { state: 'unknown', reason: s.reason };
     if (s.config) return { state: 'config' };
-    var is = s.sites.map(function (x) { return buf.toString('hex', x[1], x[1] + x[2].length / 2) === x[2] ? 'original' : 'patched'; });
-    if (is.some(function (x) { return x !== is[0]; })) return { state: 'unknown', reason: 'self-start: partly patched' };
-    return { state: is[0], kind: s.kind };
+    return { state: buf.toString('hex', s.offset, s.offset + 5) === s.original ? 'original' : 'patched' };
 }
 
 /* The IC_HIGH geometry in the four immediates: mm pair; px pair; view x,y
@@ -751,13 +747,6 @@ function cmdVerify(target) {
         ', ShowUI URL ' + (c.showui.state === 'patched' ? 'with ETA' : c.showui.state === 'original' ? 'stock' : 'n/a') + '\n');
 }
 
-function writeWhole(file, data) {
-    var tmp = file + '.tmp';
-    fs.writeFileSync(tmp, data, { mode: 0o644 });
-    fsyncFile(tmp);
-    fs.renameSync(tmp, file);
-}
-
 function fsyncFile(path) {
     var fd = fs.openSync(path, 'r+');
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -798,16 +787,20 @@ function regionNames(c) {
     return out;
 }
 
-/* The plan libwocpatch.so applies ("wocplan 1") for the build `id` (aapd's
- * plan is made here too): for every edit region of rs ([[offset, length]],
- * named by `names`) its virtual address, the bytes `buf` holds there and
- * the bytes the edited image `out` holds (the same where the edit leaves the
- * region stock, as the sink in the avb mode: the library checks it, and
- * patchd's memory check tells a process running another mode's sink
- * apart), and a `redirect <from> <to>` line for each of `redirects`
- * ([[from, to]], absolute paths: a read of `from` opens `to` once the edits
- * are applied). Each region lies in one file-backed PT_LOAD part.
- * { text, edits (the regions that change) } or { err }. */
+/* The plan libwocpatch.so applies ("wocplan 1"): the build-id, and for
+ * every edit region its virtual address, the bytes `buf` holds there and
+ * the bytes `out` holds (the same where the edit leaves the region stock,
+ * as the sink in the avb mode: the library checks it, and patchd's memory
+ * check tells a process running another mode's sink apart). Each region
+ * lies in one file-backed PT_LOAD part. { text, edits (the regions that
+ * change) } or { err }. */
+function planText(buf, out, c) { return planOf(buf, out, regions(c), regionNames(c), c.loc.buildId); }
+
+/* The plan of the edit regions rs ([[offset, length]], named by `names`)
+ * between `buf` and its edited image `out`, for the build `id` (aapd's
+ * plan is made here too), with a `redirect <from> <to>` line for each of
+ * `redirects` ([[from, to]], absolute paths: a read of `from` opens `to`
+ * once the edits are applied). { text, edits } or { err }. */
 function planOf(buf, out, rs, names, id, redirects) {
     var elf = locator.elf.parseElf(buf), lines = ['wocplan 1', 'build-id ' + id], edits = [];
     if (!elf.load || !id) return { err: 'no ELF load segments or no build-id' };
@@ -900,16 +893,17 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (why) die('in memory needs the pristine build on disk: ' + why);
     var e = edited(buf, c, buf, panel, sinkUrl, wantRes);
     if (e.wrong) die('refusing: the edited image does not verify (' + e.wrong + ')');
-    var p = planOf(buf, e.out, regions(c), regionNames(c), c.loc.buildId);
+    var p = planText(buf, e.out, c);
     if (p.err) die('refusing: ' + p.err);
     var o = overlay(buf, p.text);
     if (o.err || !o.buf.equals(e.out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
-    writeWhole(outFile, p.text);
-    var sum = { build: c.loc.buildId, version: c.loc.version ? 'carplay ' + c.loc.version : label(c), sha256: sha256(buf), size: buf.length, edits: p.edits,
-        coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : coding.NUMBER[cd.kombi],
-        writes: { mapurl: e.writes.mapurl, showui: e.writes.showui, res: e.writes.res ? resKey(e.writes.res) : null },
-        planSha256: sha256(Buffer.from(p.text)) };
-    process.stdout.write(JSON.stringify(sum) + '\n');
+    var tmp = outFile + '.tmp';
+    fs.writeFileSync(tmp, p.text, { mode: 0o644 });
+    fsyncFile(tmp);
+    fs.renameSync(tmp, outFile);
+    process.stdout.write(JSON.stringify({ build: c.loc.buildId, version: c.loc.version ? 'carplay ' + c.loc.version : label(c), sha256: sha256(buf), size: buf.length, edits: p.edits,
+        coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : coding.NUMBER[cd.kombi], writes: { mapurl: e.writes.mapurl, showui: e.writes.showui, res: e.writes.res ? resKey(e.writes.res) : null },
+        planSha256: sha256(Buffer.from(p.text)) }) + '\n');
 }
 
 /* `overlay`: the edit lines of `status` for the file with the plan laid

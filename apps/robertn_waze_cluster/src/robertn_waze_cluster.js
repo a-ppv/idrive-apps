@@ -614,7 +614,7 @@ class WazeClusterApp extends OnlineApp {
         this._writeCell(SHOW_ON_NAME, 'HeaderText', t('Show on'), 'Text');
         choices.forEach((text, row) => this._writeCell(SHOW_ON_NAME, 'ItemText', row === 0 && shownOn < 0 ? '—' : text, 'Text', row));
         /* iDrive 8 updates the closed drop-down's label only when SelectedItem is written */
-        if (this._written[selKey] !== prevSelectedText) {
+        if (this._id8() && this._written[selKey] !== prevSelectedText) {
             delete this._written[`cell:${SHOW_ON_NAME}:SelectedItem`];
         }
         this._writeCell(SHOW_ON_NAME, 'SelectedItem', selected, 'UInt');

@@ -409,7 +409,7 @@ function locateSelfstart(im, str, refs) {
     var next = im.va(at + 5);
     var original = 'e8' + hex32(im.va(ss.off) - next), patched = 'e8' + hex32(im.va(rs.off) - next);
     return {
-        ok: true, kind: 'call', offset: at, setStreamStatus: ss.off, requestStream: rs.off, onSuggestUi: osu.off,
+        ok: true, offset: at, setStreamStatus: ss.off, requestStream: rs.off, onSuggestUi: osu.off,
         original: original, patched: patched, sites: [['selfstart', at, original, patched]]
     };
 }
