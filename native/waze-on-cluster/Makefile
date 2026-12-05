@@ -19,8 +19,8 @@
 #                             libdlt, dlt-receive, dlt-control and /etc/dlt.conf,
 #                             in Docker
 #   make target               head-unit binaries build/target/waze-on-cluster,
-#                             woc-aa-relays, and the daemon woc-recovery
-#                             (Rust, static: daemon/),
+#                             woc-aa-relays, and the daemons woc-recovery and
+#                             woc-journal (Rust, static: daemon/),
 #                             built in Docker (Ubuntu 18.04 amd64: gcc 7.5,
 #                             glibc 2.27, the unit's libstdc++ ABI), linked
 #                             against stubs of the unit's libmfxhw64, libva,
@@ -95,15 +95,15 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery recovery_watcher \
-	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
+	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node: $(DAEMONS_HOST)
 	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(NODE_RUNS)
 
-# The daemons (daemon/, Rust): the tests that run the watcher run it, built
-# for this host with the toolchain daemon/rust-toolchain.toml pins
-# (WOC_WATCHER).
+# The daemons (daemon/, Rust): the tests that run the watcher or the journal
+# keeper run them, built for this host with the toolchain
+# daemon/rust-toolchain.toml pins (WOC_WATCHER, WOC_JOURNAL_KEEPER).
 CARGO        ?= cargo
 DAEMON_SRC    = daemon/Cargo.toml daemon/Cargo.lock daemon/rust-toolchain.toml $(wildcard daemon/src/*.rs daemon/src/bin/*.rs)
 DAEMONS_HOST  = $(BUILD)/cargo/host.stamp
@@ -113,7 +113,7 @@ $(DAEMONS_HOST): $(DAEMON_SRC)
 	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) build --release --locked
 	touch $@
 
-WATCHER_ENV = WOC_WATCHER=$(DAEMON_BIN)/woc-recovery
+WATCHER_ENV = WOC_WATCHER=$(DAEMON_BIN)/woc-recovery WOC_JOURNAL_KEEPER=$(DAEMON_BIN)/woc-journal
 
 node-rollback.%: $(DAEMONS_HOST)
 	umask 077 && $(WATCHER_ENV) $(NODE) patch/test/rollback_test.js --part $*/$(words $(ROLLBACK_PART_IDS))
@@ -282,7 +282,7 @@ daemons-target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -w /w/daemon -e CARGO_HOME=/w/$(BUILD)/cargo/home \
 		-e CARGO_TARGET_DIR=/w/$(BUILD)/cargo/target $(RUST_IMAGE) sh -c 'set -e; \
 		cargo build --release --locked --target x86_64-unknown-linux-musl; \
-		for b in woc-recovery; do f=/w/$(BUILD)/cargo/target/x86_64-unknown-linux-musl/release/$$b; \
+		for b in woc-recovery woc-journal; do f=/w/$(BUILD)/cargo/target/x86_64-unknown-linux-musl/release/$$b; \
 			if readelf -lW $$f | grep -q INTERP || readelf -dW $$f | grep -q NEEDED; then echo "$$b: not static" >&2; exit 1; fi; \
 			mkdir -p /w/$(T); cp $$f /w/$(T)/$$b; echo "$(T)/$$b: static"; done'
 

@@ -91,8 +91,14 @@ assert(c.restart.indexOf('waze-on-cluster-logs.service') < 0 && c.restart.indexO
  * shutdown, after the boot recovery's marks, a failure holding up nothing. */
 assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ReadWritePaths, ['-/run/waze-on-cluster-journal -/var/opt/waze-on-cluster/journal']);
 var ro = unit('var-opt-ro.service.d/50-waze-on-cluster.conf');
+/* The native keeper, or journal_keep.js where current/ holds no woc-journal
+ * (a rollback to an earlier release keeps the newer units). */
 assert.deepStrictEqual(ro.ExecStartPre, ['-/bin/sh /var/opt/waze-on-cluster/current/shutdown_mark.sh',
-    '-/usr/bin/node /var/opt/waze-on-cluster/current/journal_keep.js keep shutdown']);
+    '-/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-journal" ] && exec "$$d/woc-journal" keep shutdown; exec /usr/bin/node "$$d/journal_keep.js" keep shutdown\'']);
+assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ExecStart,
+    ['/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-journal" ] && exec "$$d/woc-journal"; exec /usr/bin/node "$$d/journal_keep.js"\'']);
+assert(c.files.some(function (f) { return f.path === 'woc-journal' && f.from === 'build/target/woc-journal' && f.mode === '0755'; }), 'woc-journal installed');
+assert(c.files.some(function (f) { return f.path === 'journal_keep.js'; }), 'journal_keep.js installed: what the units run in an earlier release\'s current/');
 console.log('ok   journal and logs units: in recmgr, ordered against none of the head unit\'s, started by a timer 10 s after boot or on demand, no core dumps, root only in node and the firewall unit');
 
 /* On a head unit that refuses it the capture stays up and exits only on a
@@ -145,7 +151,6 @@ assert.deepStrictEqual(rec.ExecStart, ['/bin/sh -c \'d=/var/opt/waze-on-cluster/
 assert(c.files.some(function (f) { return f.path === 'woc-recovery' && f.from === 'build/target/woc-recovery' && f.mode === '0755'; }), 'woc-recovery installed');
 assert(c.files.some(function (f) { return f.path === 'recovery.js'; }), 'recovery.js installed: the boot steps, the watcher\'s boot decision, an earlier release\'s unit');
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-recovery.service'; }) && c.restart.indexOf('waze-on-cluster-recovery.service') >= 0);
-assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ExecStart, ['/usr/bin/node /var/opt/waze-on-cluster/current/journal_keep.js']);
 ['waze-on-cluster.service', 'waze-on-cluster-patchd.service', 'waze-on-cluster-recovery.service'].forEach(function (name) {
     var u = unit(name);
     assert.deepStrictEqual(u.LimitCORE, ['1'], name + ' LimitCORE=1');

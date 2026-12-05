@@ -4,6 +4,8 @@
 
 Boot recovery's watcher, which runs all the time, is native: it uses about a tenth of the memory and less CPU, and does the same.
 
+The journal keeper, which also runs all the time, is native too, and both it and boot recovery's watcher are built in Rust: each needs a few MB of memory where it needed about 50, and keeps the same files.
+
 ## 0.14.29
 
 The cluster coding is read as the head unit's own software publishes it, not from a fixed place in the coding data, so cars whose coding data is laid out differently (older software, other coding versions) are recognised as the cluster they are coded with. Save logs names the cluster the same way.
