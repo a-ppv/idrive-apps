@@ -72,7 +72,9 @@ exit 0
 
 /* One head unit for implementation impl. opts: aapd (the unit has it),
  * recmgr (recmgr loaded both entries this boot; default true), sameLog
- * (false: the logs may differ). */
+ * (false: the logs may differ), healthy (the healthy minute in ms, for the
+ * cases that wait for it; else 60 s, past every case's crash however
+ * loaded the machine is). */
 function world(impl, opts) {
     opts = Object.assign({ recmgr: true }, opts);
     const dir = tmp.dir(), p = (...x) => path.join(dir, ...x);
@@ -112,7 +114,7 @@ function world(impl, opts) {
         WOC_PROC: p('proc'), WOC_BOOT_ID: p('boot_id'), WOC_PROC_STAT: p('proc-stat'), WOC_SYSTEMCTL: p('systemctl'),
         WOC_PASSWD: p('passwd'), WOC_GROUP: p('group'), WOC_RECMGR_CONF: p('recmgr.conf'), WOC_RECMGR_AT_BOOT: p('recmgr-at-boot.json'),
         WOC_RECMGR_SEEN: p('recmgr-seen.json'), WOC_REMOUNT_LOCK: p('shm', 'remount.lock'), WOC_MOUNT: p('mount'), WOC_PROC_MOUNTS: p('mounts'),
-        WOC_SIN_DIR: p('sin'), WOC_AA_RELAYS: p('relays'), WOC_RECOVERY_TICK_MS: '50', WOC_RECOVERY_HEALTHY_MS: '400', WOC_SQLITE: p('no-sqlite'),
+        WOC_SIN_DIR: p('sin'), WOC_AA_RELAYS: p('relays'), WOC_RECOVERY_TICK_MS: '50', WOC_RECOVERY_HEALTHY_MS: String(opts.healthy || 60000), WOC_SQLITE: p('no-sqlite'),
     });
     delete w.env.WOC_RECOVERY_STATE;
     w.state = (name) => readJson(p('var', name === 'aapd' ? 'aa-boot-recovery.json' : 'boot-recovery.json'));
@@ -269,7 +271,7 @@ test('a healthy run of a patch on trial confirms the start and records the patch
     assert(rec.proven === true && rec.trial === false && /T/.test(rec.provenAt) && rec.enabled === true, JSON.stringify(rec));
     assert(st.arm.ran === true && st.arm.confirmed === true && st.fails === 0, JSON.stringify(st));
     assert(w.armed(), 'still armed');
-});
+}, { healthy: 400 });
 
 test('a crash of a patch not proven where recmgr loaded carplay: turned off at once, carplay started again', async (w) => {
     w.inmem({ proven: false, trial: false });
@@ -397,7 +399,7 @@ test('stopped while the system stops: the armed start ended in order', async (w)
     const st = w.state('carplay');
     assert(st.arm.clean === true, JSON.stringify(st));
     assert(/carplay: stopped while the system is stopping: this start ended in order/.test(w.out), w.out);
-});
+}, { healthy: 400 });
 
 test('the state file cannot be written: a crash turns the patch off at once', async (w) => {
     w.inmem({ proven: true, trial: false });
@@ -406,8 +408,8 @@ test('the state file cannot be written: a crash turns the patch off at once', as
     w.start();
     await w.probed();
     await sleep(200);
-    /* a folder where the state's temporary file goes */
-    fs.mkdirSync(w.p('var', 'boot-recovery.json.tmp.' + w.child.pid));
+    /* a folder where the state's temporary file goes (made once a save in flight has renamed its own) */
+    await until(() => { try { fs.mkdirSync(w.p('var', 'boot-recovery.json.tmp.' + w.child.pid)); return true; } catch (e) { return false; } }, 5000, 'the folder');
     w.ends('carplay', 'run-1', 4001, 'crash');
     await until(() => { const r = w.record(); return r && r.enabled === false; }, 8000, 'turned off');
     await sleep(300);
@@ -419,7 +421,7 @@ test('a stop as it starts: it ends cleanly, the boot decision made or not begun'
     w.inmem({ proven: true, trial: false });
     w.runs('carplay', 'run-1', 4001);
     w.start();
-    await sleep(150);
+    await until(() => w.calls().length > 0, 8000, 'the watcher started');
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert(w.armed() && w.record().enabled === true, 'nothing turned off');
 }, { sameLog: false });
@@ -458,7 +460,7 @@ test('aapd\'s patch in memory on trial: a healthy run records it proven and make
     assert(rec.enabled === false && rec.by === 'recovery' && rec.fails === 1 && rec.why === 'crash' && rec.future === 'kept', JSON.stringify(rec));
     assert(!w.armed('aapd'), 'the next start runs stock');
     assert(/aapd crashes while patched: 1/.test(w.out) && /starting aapd in 2 s/.test(w.out), w.out);
-}, { aapd: true });
+}, { aapd: true, healthy: 400 });
 
 test('recmgr\'s list as it stood in an earlier boot (recmgr-seen.json): a crash turns the patch off and carplay is started again', async (w) => {
     w.inmem({ proven: false, trial: false });
@@ -518,7 +520,7 @@ test('the remount lock held by a live process defers recording the trial proven;
     await until(() => w.record().proven === true, 8000, 'proven');
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert(!fs.existsSync(w.p('shm', 'remount.lock')), 'released');
-}, { sameLog: false });
+}, { sameLog: false, healthy: 400 });
 
 test('a crash after this boot\'s shutdown mark is written (an NSM shutdown under way) is no crash', async (w) => {
     w.inmem({ proven: false, trial: false });
@@ -542,7 +544,7 @@ test('a trial that runs healthy in a boot that is not clean stays on trial', asy
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert(w.record().trial === true && w.record().proven === false);
     assert(/this boot is not clean \(failed starts and crashes 1\)/.test(w.out), w.out);
-});
+}, { healthy: 400 });
 
 test('carplay started 3 times this boot already: after another crash it stays down', async (w) => {
     w.inmem({ proven: true, trial: false });
