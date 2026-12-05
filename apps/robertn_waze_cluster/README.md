@@ -203,8 +203,8 @@ the same `{n}`, and every HMI language its text file.
 | Android Auto not supported | ![](docs/main-aa-unsupported.png) |
 | A change waiting for a restart | ![](docs/main-restart-pending-aa.png) ![](docs/main-restart-pending.png) |
 | The Logs page | ![](docs/logs-page.png) |
-| iDrive 8: General | ![](docs/id8-main-general.png) |
-| iDrive 8: HUD | ![](docs/id8-main-hud.png) |
+| iDrive 8: General, Show on: Cluster and HUD (experimental) | ![](docs/id8-main-general.png) |
+| iDrive 8: HUD, the size at 75 % | ![](docs/id8-main-hud.png) |
 | iDrive 8: CarPlay and Android Auto, on a cluster that shows the map itself | ![](docs/id8-main-carplay.png) |
 | iDrive 8: the Logs page | ![](docs/id8-logs-page.png) |
 

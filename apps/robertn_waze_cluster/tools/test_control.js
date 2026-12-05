@@ -688,6 +688,9 @@ test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and move
     c.showOn('cluster');
     await until('the HUD off again', () => render.hud === 0 && c.shownOn() === 'cluster' && c.hudText() === 'HUD map: Off');
     assert.strictEqual(render.cluster, 1);
+    /* a cluster coded for its IC box: CarPlay built in, the cluster's map shown all the same */
+    patch._broadcast({ ev: 'status', state: 'original', panel: null, mode: null, conflict: 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)' });
+    await until('built in', () => c.statusText() === 'Status: Built in' && c.mapText() === 'Cluster map: Shown by the cluster');
     c.close();
 });
 

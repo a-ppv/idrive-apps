@@ -895,6 +895,11 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _mapState() {
+        /* iDrive 8 coded for its IC box (built in): the cluster shows CarPlay's map without a patch */
+        const ps = this.patchStatus, builtIn = !!(ps && /^built in on this cluster/.test(ps.conflict || ''));
+        if (this.native() && builtIn && this.render.link === 'up') {
+            return t('Shown by the cluster');
+        }
         if ((!this._inEffect.carplay && !this._inEffect.androidAuto) || this.clusterOn() === false) {
             return t('Off');
         }
