@@ -944,34 +944,46 @@ async function mainId8() {
     await render.listen();
     await patch.listen();
     await lserver.listen();
-    patch.res = SIZE;
-    patch.safe = SAFE;
+    patch.res = null;
+    patch.safe = null;
     patch.announce('patched', 'high', null);
-    render.stream(true);
-    await until('fake showing', () => render.state === 'showing');
+    render.idrive8();
     try {
         process.exit = (code) => { throw new Error(`process.exit(${code})`); };
         runSource();
-        await until('page shows the map', () => /^Cluster map: Showing/.test(byName.wocMap.cells['0:Text']) && byName.wocStatus.cells['0:Text'] === 'Status: Patched');
+        await until('page shows the cluster\'s own map', () => byName.wocMap.cells['0:Text'] === 'Cluster map: Shown by the cluster' &&
+            byName.wocStatus.cells['0:Text'] === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
         assert.strictEqual(byName.wocEnable.cells['0:Text'], 'Patch', 'button text in Text');
         assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'header text in Text');
         const showOn = byName.wocShowOn;
+        const rows = Object.values(UI.containers).map((c) => Object.values(c.components).find((d) => d.name === 'wocShowOn')).find(Boolean).rows;
+        assert.deepStrictEqual(rows.map((r) => r.ItemText.value), ['Cluster', 'Cluster and HUD (experimental)'], 'Show on: two choices');
         await until('Show on: Cluster (closed label refreshed)', () => showOn.shown() === 'Show on: Cluster' &&
-            showOn.closedLabel === 'Cluster' && showOn.enabled === true);
+            showOn.closedLabel === 'Cluster' && showOn.enabled === true && showOn.cells['1:ItemText'] === 'Cluster and HUD (experimental)' &&
+            showOn.cells['2:ItemText'] === undefined);
+        const size = byName.wocHudSize, keep = byName.wocHudKeep, guide = byName.wocGuide;
+        assert(size.enabled === false && byName.wocHud.cells['0:Text'] === 'HUD map: Off', 'the HUD off: its rows greyed');
         showOn.pick(1);
-        await until('the HUD picked', () => render.hud === 1 && render.cluster === 0 && patch.map.hud === 1 &&
-            showOn.shown() === 'Show on: HUD (experimental)' && showOn.closedLabel === 'HUD (experimental)');
-        console.log('ok   iDrive 8: Show on drop-down refreshes closed label and updates render and patchd');
-        const size = byName.wocHudSize;
-        await until('Size slider enabled', () => size.enabled === true && /^Size: /.test(size.cells['0:TextDescription']));
+        await until('the HUD picked beside the cluster', () => render.hud === 1 && render.cluster === 1 && patch.map.hud === 1 &&
+            showOn.shown() === 'Show on: Cluster and HUD (experimental)' && showOn.closedLabel === 'Cluster and HUD (experimental)' &&
+            byName.wocHud.cells['0:Text'] === 'HUD map: Showing');
+        assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+        console.log('ok   iDrive 8: Show on offers Cluster, and Cluster and HUD; the HUD picked beside the cluster\'s own map, its closed label refreshed');
+        await until('Size slider enabled at Standard', () => size.enabled === true && size.cells['0:TextDescription'] === 'Size: Standard' &&
+            size.cells['0:Value'] === HUD_SIZE_STEPS);
         size.turn(-1);
-        await until('slider step saved', () => patch.received.some((m) => m.cmd === 'hud-size'));
-        console.log('ok   iDrive 8: Size stepped slider updates render and patchd');
+        await until('slider step saved', () => patch.received.some((m) => m.cmd === 'hud-size') && render.hudWidth === 80);
+        byName.wocHudRight.press();
+        await until('moved right', () => render.hudX === 10);
+        assert(keep.enabled === false && guide.enabled === false && guide.selected === false,
+            'Keep HUD map over BMW\'s pop-ups and Hide BMW\'s turn box unavailable');
+        console.log('ok   iDrive 8: Size from Standard (the widest step) and Position act; Keep over pop-ups and the turn box greyed');
         await sleep(400);
-        showOn.pick(2);
-        await until('both', () => render.hud === 1 && render.cluster === 1);
-        const guide = byName.wocGuide;
+        showOn.pick(0);
+        await until('the HUD off again', () => render.hud === 0 && render.cluster === 1 && showOn.shown() === 'Show on: Cluster' &&
+            size.enabled === false);
+        /* the checkbox widget itself: its tick in eParam_RowSelected, greyed while unavailable */
         render.hide = 1;
         render.guideDisabled = 0;
         render.stream(true);

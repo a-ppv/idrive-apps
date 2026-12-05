@@ -16,10 +16,12 @@
  *                    the map's settings (patchd saves them)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
- *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
- *                   (hud_keep_shown 0|1, absent from a tool before it)
+ *                    "hud_state","hud_width_pct","hud_standard_pct","hud_x","hud_y","hud_keep_shown"}
+ *                   (hud_keep_shown 0|1, absent from a tool before it; hud_standard_pct:
+ *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
  *                   (unsupported: the head unit refuses the tool, which stays idle;
- *                    native: iDrive 8, whose cluster draws the map itself, the tool idle)
+ *                    native: iDrive 8, whose cluster draws the map itself; cluster is
+ *                    always 1 there and the HUD map works as on iDrive 7)
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
  *                    renderer keeps BMW's turn box shown whatever the switch)
@@ -109,11 +111,14 @@ const SIZE = '1088x480';
  * inside the part of the map the gauges leave visible. */
 const SAFE = '504x368+286+72';
 /* The HUD map's size: HUD_STEP_PCT steps from HUD_MIN_PCT to HUD_MAX_PCT (85 %, the widest the HUD shows
- * whole), HUD_SIZE_STEPS of them. Standard (0) counts as HUD_STANDARD_PCT, about what the fitted box is. */
+ * whole), HUD_SIZE_STEPS of them. Standard (0) counts as the render's hud_standard_pct, else HUD_STANDARD_PCT,
+ * about what iDrive 7's fitted box is. */
 const HUD_MIN_PCT = 30, HUD_MAX_PCT = 85, HUD_STEP_PCT = 5, HUD_STANDARD_PCT = 57;
 const HUD_SIZE_STEPS = (HUD_MAX_PCT - HUD_MIN_PCT) / HUD_STEP_PCT;
 /* Where the map can show, the choices in their order on the page. */
 const SHOWN_ON = ['cluster', 'hud', 'both', 'off'];
+/* iDrive 8's: its cluster always shows the map, so the HUD map is the choice. */
+const SHOWN_ON_ID8 = ['cluster', 'both'];
 /* The HUD map moved from its centre, HUD_MOVE_PX a press, within +-HUD_MOVE_MAX; the render holds it inside the
  * HUD and reports the offset as far as it went. An asked size or place shows until the render's status has it,
  * HUD_ASKED_MS has passed, the render reconnects or patchd fails to save the size; then the render's own. */
@@ -688,14 +693,16 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* The size as a slider position, 0 (HUD_MIN_PCT) to HUD_SIZE_STEPS
-     * (HUD_MAX_PCT); Standard sits at the step at or below its ~57 %. Null
-     * while the render has not said. */
+     * (HUD_MAX_PCT); Standard sits at the step at or below its width (the
+     * render's hud_standard_pct: 85 % on iDrive 8, else ~57 %). Null while
+     * the render has not said. */
     hudSizeStep() {
         const w = this.hudWidth();
         if (w == null) {
             return null;
         }
-        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || HUD_STANDARD_PCT));
+        const rs = this.renderStatus, standard = rs && typeof rs.hud_standard_pct === 'number' ? rs.hud_standard_pct : HUD_STANDARD_PCT;
+        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || standard));
         return Math.floor((pct - HUD_MIN_PCT) / HUD_STEP_PCT);
     }
 
@@ -770,9 +777,16 @@ class WazeClusterControl extends EventEmitter {
         const v = this.renderStatus && this.renderStatus.hud_keep_shown;
         return v === 0 || v === 1 ? v === 1 : null;
     }
-    /* Changes as the size and place do. */
+    /* Changes as the size and place do; not on iDrive 8, whose HUD has no
+     * pop-ups the map gives way to. */
     canKeepHud() {
-        return this.canChangeHudSize() && this.hudKeepShown() !== null;
+        return this.canChangeHudSize() && this.hudKeepShown() !== null && !this.native();
+    }
+
+    /* True on iDrive 8, whose cluster draws the map itself (the render's "native"). */
+    native() {
+        const rs = this.renderStatus;
+        return !!(rs && rs.state === 'native');
     }
     /* Flips it: the render at once, patchd saves it; the render's next status shows it. */
     toggleHudKeep() {
@@ -1352,5 +1366,5 @@ class WazeClusterControl extends EventEmitter {
 module.exports = {
     WazeClusterControl, LineSocket,
     RENDER_PATH, PATCH_PATH, PENDING_PATH, AA_PENDING_PATH, BOOT_ID_PATH,
-    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, renderCommands
+    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, SHOWN_ON_ID8, HUD_SIZE_STEPS, renderCommands
 };

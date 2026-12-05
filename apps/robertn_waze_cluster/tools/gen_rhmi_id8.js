@@ -12,7 +12,8 @@
  *                 in its ContentPreview pane (LT_PreviewTable_QRCode,
  *                 type="preview", no properties) and the address in
  *                 LT_ScrollLabel so it wraps cleanly beside the QR code
- *   dropDownMenu  LT_Button_Dropdown
+ *   dropDownMenu  LT_Button_Dropdown; Show on with iDrive 8's two choices
+ *                 (Cluster, and Cluster and HUD)
  *   checkBox      LT_Button_Checkbox
  *   slider        LT_Slider_LeftJustified_Fill_Steps
  *   button        LT_Button_1Row
@@ -53,6 +54,9 @@ function generate() {
             const comp = c7.components[id];
             if (cid === '2' && id === QR_ID) {
                 c8.components[id] = { type: 'preview', name: comp.name, rows: [{}] };
+            } else if (comp.name === 'wocShowOn') {
+                /* iDrive 8's cluster always shows the map: Cluster, and Cluster and HUD */
+                c8.components[id] = Object.assign({}, comp, { rows: [comp.rows[0], comp.rows[2]] });
             } else {
                 c8.components[id] = comp;
             }

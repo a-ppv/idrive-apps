@@ -68,7 +68,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const i18n = require('./i18n.js');
-const { WazeClusterControl, ZOOM_STEP, SHOWN_ON } = require('./waze_cluster_control.js');
+const { WazeClusterControl, ZOOM_STEP, SHOWN_ON, SHOWN_ON_ID8 } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
 
@@ -181,6 +181,17 @@ class WazeClusterApp extends OnlineApp {
         });
     }
 
+    /* iDrive 8: the oap-sdk keeps package.json as packageJson there, as _packageJson on iDrive 7. */
+    _id8() {
+        return !this._packageJson && !!this.packageJson;
+    }
+
+    /* Show on's choices in their order on the page: iDrive 8's cluster always
+     * shows the map, so there the choice is the HUD map. */
+    _shownOnChoices() {
+        return this._id8() ? SHOWN_ON_ID8 : SHOWN_ON;
+    }
+
     _appInitialized() {
         /* the oap-sdk keeps package.json as _packageJson on iDrive 7, packageJson on iDrive 8 */
         const pkg = this._packageJson || this.packageJson || {};
@@ -274,7 +285,7 @@ class WazeClusterApp extends OnlineApp {
          * what they show. */
         this._components[SHOW_ON_NAME].on('action', (ev) => this._press(SHOW_ON_NAME, () => {
             delete this._written[`cell:${SHOW_ON_NAME}:SelectedItem`];
-            this._control.showOn(SHOWN_ON[ev && ev.row]);
+            this._control.showOn(this._shownOnChoices()[ev && ev.row]);
             this._render();
         }));
         /* the SDK writes the slider's new step after telling it: the step it
@@ -594,8 +605,9 @@ class WazeClusterApp extends OnlineApp {
         const hide = c.hideGuidance();
         const unavailable = c.guidanceUnavailable();
         /* where the map shows: the choice, '—' in its place until the render has said */
-        const shownOn = SHOWN_ON.indexOf(c.shownOn());
-        const choices = [t('Cluster'), t('HUD (experimental)'), t('Cluster and HUD (experimental)'), t('Off')];
+        const shownOn = this._shownOnChoices().indexOf(c.shownOn());
+        const choices = this._id8() ? [t('Cluster'), t('Cluster and HUD (experimental)')]
+            : [t('Cluster'), t('HUD (experimental)'), t('Cluster and HUD (experimental)'), t('Off')];
         const selected = Math.max(shownOn, 0);
         const selKey = `cell:${SHOW_ON_NAME}:${selected}:ItemText`;
         const prevSelectedText = this._written[selKey];

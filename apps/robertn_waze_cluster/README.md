@@ -1,8 +1,8 @@
 # Maps on cluster
 
 Shows your phone's navigation map on the instrument cluster of a BMW with
-iDrive 7, or iDrive 8 with CarPlay. On iDrive 7 it can also show it on the
-head-up display (experimental).
+iDrive 7, or iDrive 8 with CarPlay. It can also show it on the head-up
+display (experimental).
 
 - **CarPlay:** Waze, Apple Maps or Google Maps. During a route, Apple Maps
   and Google Maps also show their arrival-time card on the cluster.
@@ -59,7 +59,10 @@ The app is in the head unit's display language.
 
 - **Show on:** where the map shows: **Cluster** (the default), **HUD
   (experimental)**, **Cluster and HUD (experimental)** or **Off**. The
-  change is immediate. **Off** shows BMW's own content on both.
+  change is immediate. **Off** shows BMW's own content on both. On iDrive 8
+  the cluster always shows the map itself, and Show on offers **Cluster**
+  or **Cluster and HUD (experimental)**; the HUD map shows while the
+  cluster shows CarPlay's map.
 - **Own settings for this driver:** ticked, the current driver profile
   keeps its own Show on, HUD size and HUD position.
   Show on and the HUD settings are greyed for a moment while the page loads
@@ -68,7 +71,7 @@ The app is in the head unit's display language.
   change is saved, and if the driver profile can't be read, they stay
   greyed and the page says `Driver profile can't be read`.
 - **Hide BMW's turn box:** ticked (the default), BMW's turn-by-turn box on
-  the cluster is hidden while the map shows.
+  the cluster is hidden while the map shows. Unavailable on iDrive 8.
 - **Logs:** opens the Logs page (see below).
 
 **HUD**
@@ -77,7 +80,7 @@ The app is in the head unit's display language.
 - **Keep HUD map over BMW's pop-ups:** unticked (the default), the map steps
   aside while BMW's pop-ups and lists show on the HUD (calls, Traffic
   Camera Information, the media source list). Ticked, it
-  stays.
+  stays. Unavailable on iDrive 8.
 - **Size:** how wide the map is on the HUD.
 - **Move left / Move right / Move up / Move down** and **Centre:** where the
   map sits on the HUD.

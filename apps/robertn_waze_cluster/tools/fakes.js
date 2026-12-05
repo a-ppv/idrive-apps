@@ -145,7 +145,20 @@ class FakeRender extends LineServer {
         this.hudState = null;
         /* the HUD map kept shown over BMW's pop-ups (null: a tool without the field) */
         this.hudKeep = 0;
+        /* iDrive 8 (idrive8()): the cluster draws the map itself */
+        this.native = false;
+        this.hudStandard = 0;
         this._showTimer = null;
+    }
+
+    /* iDrive 8's render: state native, the cluster always on, the turn box
+     * not held, the HUD's default 85 %, the HUD map as it is (hudState, else
+     * showing). */
+    idrive8() {
+        this.native = true;
+        this.guideDisabled = 1;
+        this.hudStandard = 85;
+        this._set('native', null, null, 'Shown by the cluster');
     }
 
     announce(state, reason) {
@@ -167,8 +180,10 @@ class FakeRender extends LineServer {
         const s = { ev: 'status', state: this.state, target: this.target, page: this.page, reason: this.reason };
         /* hud null: a tool without the HUD's fields (one refused by its head unit) */
         if (this.hud !== null) {
-            Object.assign(s, { cluster: this.cluster, hud: this.hud, hud_state: this.hud ? this.hudState || this.state : 'off',
+            const hudState = this.hudState || (this.native ? 'showing' : this.state);
+            Object.assign(s, { cluster: this.native ? 1 : this.cluster, hud: this.hud, hud_state: this.hud ? hudState : 'off',
                 hud_width_pct: this.hudWidth || 0, hud_x: this.hudX || 0, hud_y: this.hudY || 0 });
+            if (this.hudStandard) s.hud_standard_pct = this.hudStandard;
             if (this.hudKeep !== null) s.hud_keep_shown = this.hudKeep;
         }
         if (this.hide !== null) {
@@ -203,7 +218,8 @@ class FakeRender extends LineServer {
             this.hide = msg.hide;
             this._broadcast(this._status());
         }
-        if (msg.cmd === 'cluster' && msg.on !== undefined) {
+        /* iDrive 8's cluster stays on */
+        if (msg.cmd === 'cluster' && msg.on !== undefined && !(this.native && Number(msg.on) === 0)) {
             this.cluster = Number(msg.on);
             if (!this.statusDelayMs) this._broadcast(this._status());
         }

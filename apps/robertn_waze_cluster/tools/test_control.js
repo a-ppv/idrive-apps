@@ -645,23 +645,49 @@ test('an older full-frame safe area prompts CarPlay\'s Patch button, which write
 });
 
 test('iDrive 8: the patch current with no geometry of ours (the cluster gives it), the map shown by the cluster; a geometry other than the wanted one prompts CarPlay\'s Patch button', async (render, patch) => {
-    render.hide = null;
-    render.guideDisabled = 1;
-    render.hud = null;
     const c = control();
     c.open();
     await until('connected', () => c.connectedPatch() && c.connectedRender());
-    render.announce('native', 'Shown by the cluster');
+    render.idrive8();
     patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null, res_want: null, safe_want: null });
     await until('current', () => c.statusText() === 'Status: Patched' && c.mapText() === 'Cluster map: Shown by the cluster');
     assert.strictEqual(c.canEnable(), false);
-    assert.strictEqual(c.canChooseShownOn(), false, 'the render\'s settings greyed');
     /* A geometry of ours where the build wants the cluster's (another tool's or an earlier patch). */
     patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '840x720', safe: '840x720+0+0', res_want: null, safe_want: null });
     await until('outdated', () => c.statusText() === 'Status: Update needed' && c.canEnable());
     /* The daemon's wanted geometry decides, not iDrive 7's. */
     patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '1000x500', safe: '500x300+250+100', res_want: '1000x500', safe_want: '500x300+250+100' });
     await until('wanted', () => c.statusText() === 'Status: Patched');
+    c.close();
+});
+
+test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and moved; Standard the widest step; the turn box and Keep over pop-ups unavailable', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.idrive8();
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null, res_want: null, safe_want: null });
+    await until('native, the HUD off', () => c.native() && c.shownOn() === 'cluster' && c.canChooseShownOn() &&
+        c.statusText() === 'Status: Patched');
+    assert.strictEqual(c.mapText(), 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.hudText(), 'HUD map: Off');
+    assert.strictEqual(c.canChangeHudSize(), false, 'the HUD\'s rows greyed while it is off');
+    c.showOn('both');
+    await until('the HUD on beside the cluster', () => render.hud === 1 && patch.map.hud === 1 && c.shownOn() === 'both' &&
+        c.hudText() === 'HUD map: Showing');
+    assert.strictEqual(render.cluster, 1, 'the cluster left on');
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS], 'Standard: 85 %, the widest step');
+    assert.strictEqual(c.canChangeHudSize(), true);
+    c.setHudSizeStep(0);
+    await until('30 %', () => render.hudWidth === 30 && c.hudSizeText() === 'Size: 30 %');
+    c.moveHud('right');
+    await until('moved', () => render.hudX === 10 && c.hudPositionText() === 'Position: 10 px right');
+    assert.strictEqual(c.canKeepHud(), false, 'Keep HUD map over BMW\'s pop-ups unavailable');
+    assert.strictEqual(c.guidanceUnavailable(), true, 'Hide BMW\'s turn box unavailable');
+    c.showOn('cluster');
+    await until('the HUD off again', () => render.hud === 0 && c.shownOn() === 'cluster' && c.hudText() === 'HUD map: Off');
+    assert.strictEqual(render.cluster, 1);
     c.close();
 });
 
