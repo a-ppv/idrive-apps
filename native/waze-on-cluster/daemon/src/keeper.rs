@@ -144,10 +144,6 @@ impl Patterns {
     }
 }
 
-fn any(set: &RegexSet, s: &str) -> bool {
-    set.is_match(s)
-}
-
 /// /^(waze-on-cluster|cluster-render)[.-]/
 fn tool_unit(u: &str) -> bool {
     ["waze-on-cluster", "cluster-render"].iter().any(|p| u.strip_prefix(p).map(|r| r.starts_with('.') || r.starts_with('-')).unwrap_or(false))
@@ -290,7 +286,7 @@ impl Filter {
             self.end_boot(&mut out);
         }
         if kernel {
-            if any(&p.kernel_noise, &msg) {
+            if p.kernel_noise.is_match(&msg) {
                 return out;
             }
             if !in_boot {
@@ -322,7 +318,7 @@ impl Filter {
             }
             return out;
         }
-        if !tool_unit(&unit) && any(&p.noise, &msg) {
+        if !tool_unit(&unit) && p.noise.is_match(&msg) {
             return out;
         }
         out.extend(format(e, Some(&msg)));
@@ -341,10 +337,11 @@ struct Limiter {
 
 impl Limiter {
     fn new(rate: f64) -> Limiter {
-        Limiter { rate, tokens: rate, at: wall_ms(), dropped_lines: 0, dropped_bytes: 0 }
+        Limiter { rate, tokens: rate, at: mono_ms(), dropped_lines: 0, dropped_bytes: 0 }
     }
+    /// on the monotonic clock: the unit's wall clock steps at boot
     fn take(&mut self, n: usize) -> bool {
-        let t = wall_ms();
+        let t = mono_ms();
         self.tokens = self.rate.min(self.tokens + (t - self.at) * self.rate / 60000.0);
         self.at = t;
         if self.tokens >= n as f64 {
@@ -439,27 +436,27 @@ impl Ring {
         batch.clear();
         Ok(())
     }
-    /// the newest journal line the files hold, decoded, with its newline
-    fn newest(&self) -> Option<String> {
+    /// the newest journal line the files hold, decoded, with its newline;
+    /// an error reading one ends the search, as it throws in the JavaScript
+    fn newest(&self) -> Result<Option<String>, String> {
         for i in 0..FILES {
-            let f = match fs::File::open(self.name(i)) {
+            let p = self.name(i);
+            let f = match fs::File::open(&p) {
                 Ok(f) => f,
                 Err(_) => continue,
             };
-            let size = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+            let size = f.metadata().map_err(|e| io_err(&e, "fstat", &p, None))?.len() as usize;
             let n = size.min(2 * LINE_MAX);
             let mut b = vec![0u8; n];
-            if n > 0 && f.read_at(&mut b, (size - n) as u64).is_err() {
-                b.clear();
-            }
+            read_full(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", &p, None))?;
             let text = utf8(&b);
             for l in text.split('\n').rev() {
                 if !l.is_empty() && is_line_start(l) && !is_own_line(l) {
-                    return Some(format!("{}\n", l));
+                    return Ok(Some(format!("{}\n", l)));
                 }
             }
         }
-        None
+        Ok(None)
     }
     /// the files' newest lines, oldest first, from at most max bytes
     fn tail(&self, max: usize) -> Result<Vec<String>, String> {
@@ -519,9 +516,23 @@ fn read_end(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     let size = m.len() as usize;
     let n = size.min(max);
     let mut b = vec![0u8; n];
-    let got = if n > 0 { f.read_at(&mut b, (size - n) as u64).unwrap_or(0) } else { 0 };
+    let got = read_full(&f, &mut b, (size - n) as u64).map_err(|e| io_err(&e, "read", file, None))?;
     b.truncate(got);
     Ok(Some(b))
+}
+
+/// readSync until buf is full or the file ends, EINTR retried
+fn read_full(f: &fs::File, buf: &mut [u8], at: u64) -> std::io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match f.read_at(&mut buf[got..], at + got as u64) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
 }
 
 /// why a line is worth writing to /var/opt
@@ -675,10 +686,13 @@ fn keep(p: &Patterns, ring: &Ring, kept: &str, why: &str, now: f64) -> Result<Op
     let data = format!("{}{}\n", head, body.join("\n"));
     let base = format!("journal-{}-{}", stamp_of(now), why);
     let tmp = join(kept, &format!(".{}.{}.tmp", base, std::process::id()));
-    {
-        let mut f = new_file(&tmp, 0o640)?;
+    let written = new_file(&tmp, 0o640).and_then(|mut f| {
         f.write_all(data.as_bytes()).map_err(|e| io_err(&e, "write", &tmp, None))?;
-        f.sync_all().map_err(|e| io_err(&e, "fsync", &tmp, None))?;
+        f.sync_all().map_err(|e| io_err(&e, "fsync", &tmp, None))
+    });
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     let mut name = format!("{}.log", base);
     let linked = (|| {
@@ -695,11 +709,13 @@ fn keep(p: &Patterns, ring: &Ring, kept: &str, why: &str, now: f64) -> Result<Op
     linked?;
     fsync_path(kept).map_err(|e| io_err(&e, "open", kept, None))?;
     let mtmp = format!("{}.{}.tmp", mark_file, std::process::id());
-    {
-        let mut f = new_file(&mtmp, 0o660)?;
-        f.write_all(format!("{}\n", last).as_bytes()).map_err(|e| io_err(&e, "write", &mtmp, None))?;
+    let marked = new_file(&mtmp, 0o660)
+        .and_then(|mut f| f.write_all(format!("{}\n", last).as_bytes()).map_err(|e| io_err(&e, "write", &mtmp, None)))
+        .and_then(|_| fs::rename(&mtmp, &mark_file).map_err(|e| io_err(&e, "rename", &mtmp, Some(&mark_file))));
+    if let Err(e) = marked {
+        let _ = fs::remove_file(&mtmp);
+        return Err(e);
     }
-    fs::rename(&mtmp, &mark_file).map_err(|e| io_err(&e, "rename", &mtmp, Some(&mark_file)))?;
     prune(p, kept, &name)?;
     Ok(Some(name))
 }
@@ -1015,7 +1031,10 @@ fn backlog(k: &mut K, lp: &mut Lp<K>, done: fn(&mut K, &mut Lp<K>, bool)) {
     let b = std::rc::Rc::new(std::cell::RefCell::new(Backlog::default()));
     {
         let mut bl = b.borrow_mut();
-        bl.newest = k.ring.newest();
+        match k.ring.newest() {
+            Ok(n) => bl.newest = n,
+            Err(e) => k.warn(&e),
+        }
         bl.past = bl.newest.is_none();
     }
     k.filter = Filter::default();

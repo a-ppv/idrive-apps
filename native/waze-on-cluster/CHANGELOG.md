@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-Boot recovery's watcher, which runs all the time, is native: it uses about a tenth of the memory and less CPU, and does the same.
-
-The journal keeper, which also runs all the time, is native too, and both it and boot recovery's watcher are built in Rust: each needs a few MB of memory where it needed about 50, and keeps the same files.
+Boot recovery's watcher and the journal keeper, which run all the time, are native (Rust): each needs a few MB of memory where it needed about 50, less CPU, and keeps the same files.
 
 ## 0.14.29
 

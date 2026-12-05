@@ -150,9 +150,19 @@ fn proc_start_time(pid: u32) -> Option<String> {
     f.get(19).filter(|x| all_digits(x)).map(|x| x.to_string())
 }
 
+/// whether a process is pid (EPERM: one of another user); a number no
+/// process can have (0, negative, past i32) is none, as Node's process.kill
+/// throws for it
+pub fn process_exists(pid: i64) -> bool {
+    if pid <= 0 || pid > i32::MAX as i64 {
+        return false;
+    }
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
 fn pid_alive(pid: i64, expected: Option<&str>) -> bool {
-    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || errno() == libc::EPERM;
-    if !alive {
+    if !process_exists(pid) {
         return false;
     }
     if let Some(exp) = expected {
@@ -537,11 +547,11 @@ pub fn inmem_mem_state(name: &str, pid: i64) -> Option<&'static str> {
     let mem = fs::File::open(format!("{}/mem", proc)).ok()?;
     let (mut patched, mut stock, mut other, mut changed) = (0, 0, 0, 0);
     for e in &edits {
-        let va = e.va?;
+        let at = base.checked_add(e.va?)?;
         let mut b = vec![0u8; e.stock.len()];
         let mut got = 0;
         while got < b.len() {
-            match mem.read_at(&mut b[got..], base + va + got as u64) {
+            match mem.read_at(&mut b[got..], at.checked_add(got as u64)?) {
                 Ok(0) => break, /* the rest reads as zeros, as a short readSync leaves it */
                 Ok(n) => got += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,

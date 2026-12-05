@@ -198,6 +198,22 @@ test('a restart: only what follows the newest line kept, over the other keeper\'
     assert.strictEqual(text(rings[1]), text(rings[2]), 'native, then js over its files: as js alone');
 });
 
+test('a live flood past the tools\' share: the same lines kept and the same drops counted', async (impls) => {
+    if (impls.length < 2) return;
+    seed = 5; i = 0;
+    const backlog = journal(50);
+    const live = [];
+    for (let k = 0; k < 400; k++) live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'waze-on-cluster.service', SYSLOG_IDENTIFIER: 'woc', _PID: '7', MESSAGE: 'flood ' + k + ' ' + 'x'.repeat(880) })));
+    live.push(JSON.stringify(entry({ _SYSTEMD_UNIT: 'cluster-render.service', SYSLOG_IDENTIFIER: 'cr', _PID: '5', MESSAGE: 'INCIDENT after the flood' })));
+    const runs = [];
+    for (const impl of impls) runs.push(await service(impl, backlog, live));
+    const lines = (dir) => Object.keys(files(dir)).filter((n) => /^journal\.log/.test(n)).sort().reverse().map((n) => fs.readFileSync(path.join(dir, n), 'latin1')).join('')
+        .split('\n').map((l) => l.replace(/^\S+ (journal-keep: dropped)/, '$1'));
+    const a = lines(runs[0].ram), b = lines(runs[1].ram);
+    assert(a.some((l) => /^journal-keep: dropped \d+ tool lines/.test(l)), 'the flood was cut: ' + a.filter((l) => /dropped/.test(l)));
+    assert.deepStrictEqual(b, a, 'the same lines kept and the same drops counted');
+});
+
 test('keep shutdown over the same files: the same file kept, condensed, windowed and cut alike', async (impls) => {
     seed = 3;
     const base = tmp.dir(), lines = [];

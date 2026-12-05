@@ -564,15 +564,15 @@ impl Rec {
                 blank_seen = None;
             }
             let blank_stale = blank && (now - blank_seen.map(|b| b.1).unwrap_or(now) > 1000.0 || wall_ms() - st0.mtime_ms > 1000.0);
-            let alive = holder.map(|h| unsafe { libc::kill(h as libc::pid_t, 0) } == 0 || errno() == libc::EPERM).unwrap_or(false);
+            let alive = holder.map(process_exists).unwrap_or(false);
             let stale = holder == Some(std::process::id() as i64) || blank_stale || (!blank && !alive);
             let late = now >= deadline;
             if stale || late {
                 if late && !stale {
                     log(&format!("{} held by {} for {} ms: taken over", basename(&lock), holder.unwrap_or(0), lock_wait_ms as i64));
                 }
-                match stat(&lock) {
-                    Some(st1) => {
+                match fs::metadata(&lock).map(|m| stat_of(&m)) {
+                    Ok(st1) => {
                         let cur = parse_int_js(&read_text(&lock)).filter(|h| *h > 0);
                         if st1.ino == st0.ino && st1.mtime_ms == st0.mtime_ms && (if blank { cur.is_none() } else { cur == holder }) {
                             if let Err(e) = fs::remove_file(&lock) {
@@ -582,8 +582,8 @@ impl Rec {
                             }
                         }
                     }
-                    None => {
-                        if errno() != libc::ENOENT {
+                    Err(e) => {
+                        if e.raw_os_error() != Some(libc::ENOENT) {
                             return;
                         }
                     }

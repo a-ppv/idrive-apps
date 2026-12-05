@@ -115,7 +115,7 @@ $(DAEMONS_HOST): $(DAEMON_SRC)
 	touch $@
 
 # The daemons' unit tests, and clippy with every warning an error.
-test-daemon:
+test-daemon: $(DAEMONS_HOST)
 	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) test --release --locked
 	cd daemon && CARGO_TARGET_DIR=$(abspath $(BUILD))/cargo/host $(CARGO) clippy --release --locked --all-targets -- -D warnings
 

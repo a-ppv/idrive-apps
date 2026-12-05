@@ -8,7 +8,6 @@ use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
 
 /// An error as Node words it: code ("ENOENT"), message ("ENOENT: no such
 /// file or directory, open '/x'").
@@ -164,29 +163,19 @@ pub struct Stat {
     pub size: i64,
     /// mtime.getTime() as fs.Stats gives it: the time in ms as a double, rounded
     pub mtime_ms: f64,
-    pub is_file: bool,
-    pub is_dir: bool,
-    pub uid: u32,
 }
 
-fn stat_from(m: &fs::Metadata) -> Stat {
+pub fn stat_of(m: &fs::Metadata) -> Stat {
     Stat {
         ino: m.ino(),
         dev: m.dev(),
         size: m.size() as i64,
         mtime_ms: (m.mtime() as f64 * 1e3 + m.mtime_nsec() as f64 / 1e6 + 0.5).floor(),
-        is_file: m.is_file(),
-        is_dir: m.is_dir(),
-        uid: m.uid(),
     }
 }
 
 pub fn stat(p: &str) -> Option<Stat> {
-    fs::metadata(p).ok().map(|m| stat_from(&m))
-}
-
-pub fn lstat(p: &str) -> Option<Stat> {
-    fs::symlink_metadata(p).ok().map(|m| stat_from(&m))
+    fs::metadata(p).ok().map(|m| stat_of(&m))
 }
 
 pub fn fsync_path(p: &str) -> io::Result<()> {
@@ -290,12 +279,6 @@ pub fn iso_now() -> String {
     iso_time(wall_ms())
 }
 
-fn js_space_at(s: &str, i: usize) -> Option<usize> {
-    let c = s[i..].chars().next()?;
-    let ws = matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}');
-    if ws { Some(c.len_utf8()) } else { None }
-}
-
 /// JavaScript's whitespace (\s)
 pub fn is_js_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
@@ -303,7 +286,6 @@ pub fn is_js_space(c: char) -> bool {
 
 /// String.prototype.trim
 pub fn trim(s: &str) -> &str {
-    let _ = js_space_at;
     s.trim_matches(is_js_space)
 }
 
@@ -373,10 +355,6 @@ pub fn readdir_sorted(d: &str) -> io::Result<Vec<String>> {
     let mut v: Vec<String> = fs::read_dir(d)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();
     Ok(v)
-}
-
-pub fn path_exists_nofollow(p: &str) -> bool {
-    Path::new(p).symlink_metadata().is_ok()
 }
 
 #[cfg(test)]

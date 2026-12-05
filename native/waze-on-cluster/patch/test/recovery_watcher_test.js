@@ -65,7 +65,7 @@ show)
     cat "$D/units/$u" 2>/dev/null
   done ;;
 is-system-running) if [ -e "$D/stopping" ]; then echo stopping; else echo running; fi ;;
-start) echo "$2" >> "$D/started"; [ -x "$D/on-start" ] && "$D/on-start" "$2" ;;
+start) echo "$2" >> "$D/started"; if [ -e "$D/start-fails" ]; then echo "Job for $2 failed." >&2; exit 1; fi; [ -x "$D/on-start" ] && "$D/on-start" "$2" ;;
 esac
 exit 0
 `;
@@ -559,6 +559,40 @@ test('carplay started 3 times this boot already: after another crash it stays do
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert.deepStrictEqual(w.started(), []);
 });
+
+
+test('aapd\'s start fails: tried again with the next delay', async (w) => {
+    w.runs('carplay', 'run-c', 4001);
+    w.runs('aapd', 'run-a1', 5001);
+    fs.writeFileSync(w.p('start-fails'), '');
+    w.start();
+    await w.probed('aapd.service');
+    await sleep(200);
+    w.ends('aapd', 'run-a1', 5001, 'exit');
+    await until(() => /starting aapd in 5 s/.test(w.out), 10000, 'the next try scheduled');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+    assert(/starting aapd failed: Command failed: \S+ start aapd\.service\nJob for aapd\.service failed\./.test(w.out), w.out);
+    assert.strictEqual(w.state('aapd').starts.n, 1);
+}, { aapd: true });
+
+test('a start due while patchd holds the remount lock waits for it', async (w) => {
+    w.runs('carplay', 'run-c', 4001);
+    w.runs('aapd', 'run-a1', 5001);
+    w.onStart('aapd', 'run-a2', 5002);
+    const holder = cp.spawn('sleep', ['30']);
+    w.start();
+    await w.probed('aapd.service');
+    await sleep(200);
+    fs.writeFileSync(w.p('shm', 'remount.lock'), holder.pid + ' ' + new Date().toISOString() + '\n');
+    w.ends('aapd', 'run-a1', 5001, 'exit');
+    await until(() => /starting aapd in 2 s/.test(w.out), 8000, 'the start scheduled');
+    await sleep(3500);
+    assert.deepStrictEqual(w.started(), [], 'no start while the lock is held');
+    holder.kill();
+    await until(() => w.started().indexOf('aapd.service') >= 0, 8000, 'the start once the lock is free');
+    await until(() => !fs.existsSync(w.p('shm', 'remount.lock')), 8000, 'the lock released once the start returned');
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+}, { aapd: true });
 
 /* The native watcher only: killed outright, its boot decision's Node
  * process gets SIGTERM (it ends once no decision is under way), so a

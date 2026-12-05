@@ -12,9 +12,9 @@ StartLimitBurst=10
 [Service]
 # Unprivileged: a dynamic user in systemd-journal, the group that reads the
 # journal and owns the folders, written only there (woc-journal, the native
-# journal keeper; journal_keep.js where current/ holds no woc-journal, as a
-# rollback to an earlier release keeps this unit). Only making the folders
-# runs as root ("+"), via a lightweight shell command.
+# journal keeper; journal_keep.js where current/ holds no woc-journal that
+# runs (--check), as a rollback to an earlier release keeps this unit). Only
+# making the folders runs as root ("+"), via a lightweight shell command.
 DynamicUser=yes
 User=woc-journal
 SupplementaryGroups=systemd-journal
@@ -22,7 +22,7 @@ NoNewPrivileges=yes
 UMask=0007
 ExecStartPre=-+/bin/sh -c 'for d in /run/waze-on-cluster-journal /var/opt/waze-on-cluster/journal; do [ -e "$d" ] || [ -L "$d" ] || mkdir -p "$d"; [ -d "$d" ] && [ ! -L "$d" ] && chown 0:systemd-journal "$d" && chmod 2770 "$d"; done; [ -d /var/opt/waze-on-cluster/journal ] && [ ! -L /var/opt/waze-on-cluster/journal ] && rm -f /var/opt/waze-on-cluster/journal/journal.log /var/opt/waze-on-cluster/journal/journal.log.[0-9]*'
 ReadWritePaths=-/run/waze-on-cluster-journal -/var/opt/waze-on-cluster/journal
-ExecStart=/bin/sh -c 'd=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-journal" ] && exec "$$d/woc-journal"; exec /usr/bin/node "$$d/journal_keep.js"'
+ExecStart=/bin/sh -c 'd=/var/opt/waze-on-cluster/current; "$$d/woc-journal" --check 2>/dev/null && exec "$$d/woc-journal"; exec /usr/bin/node "$$d/journal_keep.js"'
 Restart=always
 RestartSec=10
 TimeoutStopSec=10

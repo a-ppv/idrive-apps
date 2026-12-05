@@ -6,11 +6,12 @@
 //! the daemon's state and the loop; after each, the daemon's end of turn
 //! runs (what setImmediate does for the JavaScript's locks).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Read};
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crate::sys::{code_name, mono_ms, plain_err, Err};
 
@@ -103,20 +104,22 @@ pub struct Lp<S> {
     on_stop: Option<fn(&mut S, &mut Lp<S>)>,
     turn_end: Option<fn(&mut S)>,
     exit_code: Option<i32>,
-    deferred: Vec<(ExecFn<S>, ExecResult)>,
+    deferred: VecDeque<(ExecFn<S>, ExecResult)>,
 }
 
-static mut SIG_PIPE: [RawFd; 2] = [-1, -1];
-static mut STOP_SEEN: bool = false;
+/* the self-pipe the signal handler writes to, and whether a stop came */
+static SIG_READ: AtomicI32 = AtomicI32::new(-1);
+static SIG_WRITE: AtomicI32 = AtomicI32::new(-1);
+static STOP_SEEN: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(sig: libc::c_int) {
     unsafe {
         let saved = *libc_errno();
         if sig == libc::SIGTERM || sig == libc::SIGINT {
-            STOP_SEEN = true;
+            STOP_SEEN.store(true, Ordering::SeqCst);
         }
         let c = sig as u8;
-        libc::write(SIG_PIPE[1], &c as *const u8 as *const libc::c_void, 1);
+        libc::write(SIG_WRITE.load(Ordering::SeqCst), &c as *const u8 as *const libc::c_void, 1);
         *libc_errno() = saved;
     }
 }
@@ -148,7 +151,8 @@ impl<S> Lp<S> {
             if libc::pipe(p.as_mut_ptr()) == 0 {
                 nonblock_cloexec(p[0]);
                 nonblock_cloexec(p[1]);
-                SIG_PIPE = p;
+                SIG_READ.store(p[0], Ordering::SeqCst);
+                SIG_WRITE.store(p[1], Ordering::SeqCst);
             }
             let mut sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = on_signal as usize;
@@ -159,14 +163,16 @@ impl<S> Lp<S> {
             }
             libc::signal(libc::SIGPIPE, libc::SIG_IGN);
         }
-        Lp { timers: BTreeMap::new(), timer_due: HashMap::new(), kids: HashMap::new(), next: 1, on_stop: None, turn_end: None, exit_code: None, deferred: Vec::new() }
+        Lp { timers: BTreeMap::new(), timer_due: HashMap::new(), kids: HashMap::new(), next: 1, on_stop: None, turn_end: None, exit_code: None, deferred: VecDeque::new() }
     }
 
-    /// setTimeout; its id
+    /// setTimeout (a delay outside 1 ms .. 2^31 - 1 ms, NaN too, is 1 ms, as
+    /// Node's); its id
     pub fn after(&mut self, ms: f64, f: impl FnOnce(&mut S, &mut Lp<S>) + 'static) -> u64 {
         let id = self.next;
         self.next += 1;
-        let due = now_us() + (if ms > 1.0 { ms } else { 1.0 } * 1000.0) as u64;
+        let ms = if (1.0..=2147483647.0).contains(&ms) { ms } else { 1.0 };
+        let due = now_us() + (ms * 1000.0) as u64;
         self.timers.insert((due, id), Box::new(f));
         self.timer_due.insert(id, due);
         id
@@ -208,9 +214,6 @@ impl<S> Lp<S> {
         }
         if let Some((uid, gid)) = o.as_user {
             cmd.uid(uid).gid(gid);
-            if unsafe { libc::getuid() } != 0 {
-                /* not root: no groups to drop (std drops them as root) */
-            }
         }
         let mut fd3: Option<(RawFd, RawFd)> = None;
         if o.on_fd3.is_some() {
@@ -221,6 +224,12 @@ impl<S> Lp<S> {
                     libc::fcntl(p[1], libc::F_SETFD, libc::FD_CLOEXEC);
                 }
                 fd3 = Some((p[0], p[1]));
+            } else {
+                let n = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+                let mut err = plain_err(&format!("spawn {} {}", file, code_name(n)));
+                err.code = code_name(n).into();
+                self.deferred.push_back((Box::new(done), ExecResult { spawn_err: Some(err), ..Default::default() }));
+                return None;
             }
         }
         let w = fd3.map(|p| p.1).unwrap_or(-1);
@@ -267,7 +276,7 @@ impl<S> Lp<S> {
                 let mut err = plain_err(&format!("spawn {} {}", file, code_name(n)));
                 err.code = code_name(n).into();
                 let res = ExecResult { spawn_err: Some(err), ..Default::default() };
-                self.deferred.push((Box::new(done), res));
+                self.deferred.push_back((Box::new(done), res));
                 return None;
             }
         };
@@ -476,7 +485,7 @@ impl<S> Lp<S> {
 
     pub fn run(&mut self, s: &mut S) -> ! {
         loop {
-            while let Some((f, r)) = self.deferred.pop() {
+            while let Some((f, r)) = self.deferred.pop_front() {
                 f(s, self, r);
                 self.turn(s);
             }
@@ -490,12 +499,12 @@ impl<S> Lp<S> {
                 self.timer_due.remove(&key.1);
                 f(s, self);
                 self.turn(s);
-                while let Some((f, r)) = self.deferred.pop() {
+                while let Some((f, r)) = self.deferred.pop_front() {
                     f(s, self, r);
                     self.turn(s);
                 }
             }
-            let mut fds = vec![libc::pollfd { fd: unsafe { SIG_PIPE[0] }, events: libc::POLLIN, revents: 0 }];
+            let mut fds = vec![libc::pollfd { fd: SIG_READ.load(Ordering::SeqCst), events: libc::POLLIN, revents: 0 }];
             let mut who = vec![(0u32, 0usize)];
             for (pid, k) in &self.kids {
                 for (i, st) in k.streams.iter().enumerate() {
@@ -529,12 +538,10 @@ impl<S> Lp<S> {
                     }
                     if i == 0 {
                         let mut b = [0u8; 64];
-                        unsafe { while libc::read(SIG_PIPE[0], b.as_mut_ptr() as *mut libc::c_void, 64) > 0 {} }
-                        unsafe {
-                            if STOP_SEEN {
-                                STOP_SEEN = false;
-                                stop = true;
-                            }
+                        let fd = SIG_READ.load(Ordering::SeqCst);
+                        unsafe { while libc::read(fd, b.as_mut_ptr() as *mut libc::c_void, 64) > 0 {} }
+                        if STOP_SEEN.swap(false, Ordering::SeqCst) {
+                            stop = true;
                         }
                         continue;
                     }

@@ -25,6 +25,31 @@ function unit(name) {
     });
     return keys;
 }
+/* cmd, a unit's sh command, run with a current/ holding the native daemon
+ * bin that runs, one that does not run, none, and none but a file of that
+ * name that is not executable: the daemon runs (exec'd, with args) in the
+ * first, node with js and args in the others. */
+function fallback(cmd, bin, js, args) {
+    var cp = require('child_process'), os = require('os');
+    var m = /^\/bin\/sh -c '(.*)'$/.exec(cmd);
+    assert(m, 'a sh command: ' + cmd);
+    var tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woc-units-')), node = path.join(tmp, 'node');
+    fs.writeFileSync(node, '#!/bin/sh\necho "node $*"\n', { mode: 0o755 });
+    function run(kind) {
+        var cur = path.join(tmp, kind);
+        fs.mkdirSync(cur);
+        if (kind === 'runs') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\n[ "$1" = --check ] && exit 0\necho "native $*"\n', { mode: 0o755 });
+        if (kind === 'fails') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        if (kind === 'unexecutable') fs.writeFileSync(path.join(cur, bin), '#!/bin/sh\necho "native $*"\n', { mode: 0o644 });
+        /* systemd turns $$ into $ */
+        var sh = m[1].replace(/\$\$/g, '$').split('/var/opt/waze-on-cluster/current').join(cur).split('/usr/bin/node').join(node);
+        return cp.execFileSync('/bin/sh', ['-c', sh], { encoding: 'utf8' }).trim();
+    }
+    var want = 'node ' + path.join(tmp, '%s', js) + (args ? ' ' + args : '');
+    assert.strictEqual(run('runs'), ('native ' + args).trim(), cmd);
+    ['fails', 'missing', 'unexecutable'].forEach(function (k) { assert.strictEqual(run(k), want.replace('%s', k), k + ': ' + cmd); });
+    cp.execFileSync('rm', ['-rf', tmp]);
+}
 function list(u, k) { return (u[k] || []).join(' ').split(/\s+/).filter(Boolean); }
 
 NEW.forEach(function (name) {
@@ -91,13 +116,23 @@ assert(c.restart.indexOf('waze-on-cluster-logs.service') < 0 && c.restart.indexO
  * shutdown, after the boot recovery's marks, a failure holding up nothing. */
 assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ReadWritePaths, ['-/run/waze-on-cluster-journal -/var/opt/waze-on-cluster/journal']);
 var ro = unit('var-opt-ro.service.d/50-waze-on-cluster.conf');
-/* The native keeper, or journal_keep.js where current/ holds no woc-journal
- * (a rollback to an earlier release keeps the newer units). */
-assert.deepStrictEqual(ro.ExecStartPre, ['-/bin/sh /var/opt/waze-on-cluster/current/shutdown_mark.sh',
-    '-/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-journal" ] && exec "$$d/woc-journal" keep shutdown; exec /usr/bin/node "$$d/journal_keep.js" keep shutdown\'']);
-assert.deepStrictEqual(unit('waze-on-cluster-journal.service').ExecStart,
-    ['/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-journal" ] && exec "$$d/woc-journal"; exec /usr/bin/node "$$d/journal_keep.js"\'']);
+assert.strictEqual(ro.ExecStartPre[0], '-/bin/sh /var/opt/waze-on-cluster/current/shutdown_mark.sh');
+/* The native daemon, or the JavaScript where current/ holds none that runs
+ * (a rollback to an earlier release keeps the newer units), each command
+ * run as systemd runs it, over a current/ of each kind. */
+fallback(ro.ExecStartPre[1].replace(/^-/, ''), 'woc-journal', 'journal_keep.js', 'keep shutdown');
+fallback(unit('waze-on-cluster-journal.service').ExecStart[0], 'woc-journal', 'journal_keep.js', '');
 assert(c.files.some(function (f) { return f.path === 'woc-journal' && f.from === 'build/target/woc-journal' && f.mode === '0755'; }), 'woc-journal installed');
+/* The daemons' third-party notices ship beside them, naming every crate
+ * Cargo.lock locks at its version (daemon/tools/notices.js writes them). */
+assert(c.files.some(function (f) { return f.path === 'THIRD_PARTY_NOTICES' && f.from === 'daemon/THIRD_PARTY_NOTICES'; }), 'notices installed');
+var notices = fs.readFileSync(path.join(root, 'daemon', 'THIRD_PARTY_NOTICES'), 'utf8');
+fs.readFileSync(path.join(root, 'daemon', 'Cargo.lock'), 'utf8').split('[[package]]').slice(1).filter(function (b) { return /source = "registry/.test(b); })
+    .forEach(function (b) {
+        var n = /name = "([^"]+)"/.exec(b)[1], v = /version = "([^"]+)"/.exec(b)[1];
+        assert(notices.indexOf('\n' + n + ' ' + v + '\n') >= 0, 'THIRD_PARTY_NOTICES names ' + n + ' ' + v + ': run daemon/tools/notices.js');
+    });
+assert(/\nmusl libc /.test(notices) && /\nThe Rust Standard Library \d/.test(notices), 'musl and the Rust standard library noticed');
 assert(c.files.some(function (f) { return f.path === 'journal_keep.js'; }), 'journal_keep.js installed: what the units run in an earlier release\'s current/');
 console.log('ok   journal and logs units: in recmgr, ordered against none of the head unit\'s, started by a timer 10 s after boot or on demand, no core dumps, root only in node and the firewall unit');
 
@@ -147,7 +182,8 @@ assert.deepStrictEqual(pd.Restart, ['always']);
 assert.deepStrictEqual(pd.ExecStopPost, ["-/bin/sh -c '[ -e /etc/systemd/system/waze-on-cluster-capture.service ] || " +
     "systemctl -q is-active waze-on-cluster-capture.service || exec /usr/bin/node /var/opt/waze-on-cluster/current/dlt_capture.js restore'"]);
 var rec = unit('waze-on-cluster-recovery.service');
-assert.deepStrictEqual(rec.ExecStart, ['/bin/sh -c \'d=/var/opt/waze-on-cluster/current; [ -x "$$d/woc-recovery" ] && exec "$$d/woc-recovery"; exec /usr/bin/node "$$d/recovery.js"\'']);
+assert.strictEqual(rec.ExecStart.length, 1);
+fallback(rec.ExecStart[0], 'woc-recovery', 'recovery.js', '');
 assert(c.files.some(function (f) { return f.path === 'woc-recovery' && f.from === 'build/target/woc-recovery' && f.mode === '0755'; }), 'woc-recovery installed');
 assert(c.files.some(function (f) { return f.path === 'recovery.js'; }), 'recovery.js installed: the boot steps, the watcher\'s boot decision, an earlier release\'s unit');
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-recovery.service'; }) && c.restart.indexOf('waze-on-cluster-recovery.service') >= 0);
