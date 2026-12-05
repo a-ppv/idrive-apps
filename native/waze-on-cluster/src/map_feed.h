@@ -96,10 +96,15 @@ namespace woc {
 /* The HUD map's widest size, % of the HUD's width: wider is cut off at its
  * edges. A larger hud_width_pct is held to it. */
 const unsigned kHudMaxPct = 85;
+/* About the width of the kit's fitted box on iDrive 7's HUD, % of the HUD's. */
+const unsigned kHudStandardPct = 57;
 
 struct FeedConfig {
     std::string socket = "/dev/shm/cluster-render/render.sock";
     std::string target = "map";
+    /* The cluster map's target on iDrive 8 (the renderer's hello names the
+     * backend id8), while the hello offers it; else `map`. */
+    std::string id8_target;
     cr::VideoOptions video;   /* w and h are the decoded frame's */
     MapRect rect;             /* where in the target; unset: the map area */
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
@@ -146,12 +151,13 @@ struct FeedStatus {
     unsigned upload_cap_kb = 0;   /* 0 until the renderer reports it */
     std::string upload_reason;
     bool guide_hold = true;
-    bool guide_disabled = false;   /* cluster-render reports the turn box's hold disabled */
+    bool guide_disabled = false;   /* cluster-render reports the turn box's hold disabled, or iDrive 8 has none */
     bool disabled = false;         /* cluster-render reports the target disabled */
     bool cluster = true;           /* the cluster setting (MapFeeds) */
     bool hud = false;              /* the HUD setting (MapFeeds) */
     std::string hud_state = "off";   /* off, disabled, or the HUD feed's state */
     unsigned hud_width_pct = 0;   /* the HUD map's size setting (0: the default) */
+    unsigned hud_standard_pct = 0;   /* about the default's width, % of the HUD's (0: not connected) */
     int hud_offset_x = 0, hud_offset_y = 0;   /* and where it is moved to from the centre */
     bool hud_keep_shown = false;   /* the HUD map kept shown over the stock HMI's pop-ups */
 };

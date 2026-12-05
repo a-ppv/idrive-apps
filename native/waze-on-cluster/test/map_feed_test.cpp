@@ -1062,6 +1062,7 @@ struct OldRenderer {
     std::vector<std::string> ops;
     bool packed = false, fresh = false;
     std::string targets = "map:1088x480,panel:1920x720";   /* its hello's */
+    std::string backend = "id7";
 
     OldRenderer()
     {
@@ -1105,7 +1106,7 @@ struct OldRenderer {
             cr::Json j;
             if (cr::parse_json(ops.back(), &j) && j["op"] == "hello") {
                 std::vector<std::pair<std::string, std::string>> kv = {
-                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote("id7")},
+                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote(backend)},
                     {"targets", cr::json_quote(targets)}, {"repeat", "1"}};
                 if (packed)
                     kv.push_back({"always_packed", "1"});
@@ -1298,6 +1299,110 @@ static void renderer_hud_resized()
     });
     ok("HUD resized: the same size in the next hello: the layer sent once, as it was",
        again == 1 && extent(r.layer_op(), &right, &bottom) && right <= 480 && bottom <= 240 && layers >= 1);
+}
+
+/* iDrive 8 (the hello's backend id8): the cluster map goes to the target
+ * id8_target names while the renderer offers it (a 2240x896 widget here),
+ * centred, map_rect ignored; without it, and by default, to `map`. The turn box's switch is
+ * unavailable (no guide hold). On the 353x203 HUD the default size is the
+ * widest, 85 % of its width; on iDrive 7 the kit's fitted box. */
+static void idrive8()
+{
+    auto run = [](OldRenderer &r, MapFeed &feed) {
+        int64_t now = 100000;
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            feed.poll(now);
+            r.poll();
+        }
+    };
+    auto field = [](const std::string &op, const char *k) {
+        cr::Json j;
+        return op.empty() || !cr::parse_json(op, &j) ? std::string() : j[k];
+    };
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896,woc:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.id8_target = "woc";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        parse_map_rect("10,10,500,200", &fc.rect);
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, feed);
+        const std::string op = r.layer_op();
+        ok("iDrive 8: the cluster map on the widget, centred in 2240x896, map_rect ignored",
+           field(op, "target") == "woc" && field(op, "x") == "576" && field(op, "y") == "208" && field(op, "w") == "1088" &&
+               field(op, "h") == "480");
+        const FeedStatus st = feed.status("d", "");
+        ok("iDrive 8: the turn box's switch unavailable, the HUD's default 85 %", st.guide_disabled && st.hud_standard_pct == 85);
+    }
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.id8_target = "woc";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, feed);
+        ok("iDrive 8 without the widget offered: the cluster map on map", field(r.layer_op(), "target") == "map");
+    }
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896,woc:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, feed);
+        ok("iDrive 8 by default: the cluster map on map", field(r.layer_op(), "target") == "map");
+    }
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.target = "hud";
+        fc.id8_target = "woc";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        fc.hud_round_corners = false;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, feed);
+        const std::string op = r.layer_op();
+        /* 85 % of 353: 300 wide, 132 high (the picture's shape), centred */
+        ok("iDrive 8's HUD: by default 85 % of its width, centred", field(op, "target") == "hud" && field(op, "w") == "300" &&
+                                                                        field(op, "h") == "132" && field(op, "x") == "26" &&
+                                                                        field(op, "y") == "35");
+    }
+    {
+        OldRenderer r;
+        r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.id8_target = "woc";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, feed);
+        const FeedStatus st = feed.status("d", "");
+        ok("iDrive 7: the cluster map on map, the switch available, the HUD's default about 57 %",
+           field(r.layer_op(), "target") == "map" && !st.guide_disabled && st.hud_standard_pct == 57);
+    }
 }
 
 /* An exclusive alert of another app over a target: every layer under it
@@ -1544,6 +1649,7 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
+    idrive8();
     unseen_map();
     Rig r;
     r.pump(100);

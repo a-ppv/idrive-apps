@@ -2,7 +2,7 @@
 
 The part of [Maps on cluster](../../apps/robertn_waze_cluster) that runs in
 the background: it puts the CarPlay or Android Auto map on the instrument
-cluster of a BMW with iDrive 7.
+cluster of a BMW with iDrive 7 or iDrive 8.
 
 You don't install or use it on its own. The Store installs it with the
 **Maps on cluster** app, and you control it from that app. Settings, what to
@@ -16,6 +16,15 @@ or Android Auto's (Google Maps), on the instrument cluster of a BMW with an
 iDrive 7 head unit (MGU). It runs as root tools on the head unit and is
 driven from the HMI by the companion app
 [robertn_waze_cluster](../../apps/robertn_waze_cluster).
+
+On an iDrive 8 head unit (MGU21) it does the same for CarPlay 23.12.3 on a
+car coded `KI_KOMBI_VARIANT` 7: that carplay reads its cluster display from
+carplay.conf, and its patch is a copy of carplay.conf with this tool's
+geometry and map URL beside the variant edit and a self-start
+([patch/PATCH.md](patch/PATCH.md) "carplay.conf"). The map goes to
+cluster-render's `map` target, or the one `id8_cluster_target` names, and
+to its 353x203 `hud`, whose default size is the widest (85 %). iDrive 8
+has no guide hold. Android Auto on iDrive 8 is refused.
 
 Both send the cluster map only as H.264 video, with no map data, so this is
 a video pipeline:
