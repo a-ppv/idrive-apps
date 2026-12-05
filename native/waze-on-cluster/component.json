@@ -11,7 +11,8 @@
   },
   "uninstallable": true,
   "mguHmi": [
-    "ID7"
+    "ID7",
+    "ID8"
   ],
   "activate": [
     "node",
@@ -71,6 +72,11 @@
     {
       "path": "aapd_conf.js",
       "from": "patch/aapd_conf.js",
+      "mode": "0644"
+    },
+    {
+      "path": "carplay_conf.js",
+      "from": "patch/carplay_conf.js",
       "mode": "0644"
     },
     {

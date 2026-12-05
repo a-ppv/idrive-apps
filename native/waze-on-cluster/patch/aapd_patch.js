@@ -461,7 +461,8 @@ function writeFileWhole(file, data) {
  * reads of /etc/aapd.conf to, made from /etc/aapd.conf, which must hold
  * none of our geometries. Neither file is written. Checks: the head unit,
  * the coding, the locator (every edit's site found and verified, on any
- * build), aapd.conf. Writes the plan to `outFile` and the copy to
+ * build), aapd.conf; Android Auto on iDrive 8 is refused. Writes the plan
+ * to `outFile` and the copy to
  * `confOut`, each by rename, and prints one JSON line: build, version,
  * sha256, size, edits, coding, writes ({dpi, card, crop}), planSha256, rev,
  * record (the record version, RECORD), copies ({conf: the copy's SHA-256}),
@@ -469,6 +470,7 @@ function writeFileWhole(file, data) {
 function cmdPlan(t, dpi, card, outFile, confOut) {
     var hu = headUnit.refused();
     if (hu) die('refusing: ' + hu);
+    if (headUnit.generation() === 8) die('refusing: not supported on this car (Android Auto on iDrive 8)');
     if (!outFile || !confOut) die('plan needs --out <file> and --conf-out <file>');
     if (conf.DENSITIES.indexOf(dpi) < 0) die('--dpi must be ' + conf.DENSITY_MIN + '-' + conf.DENSITY_MAX + ' in steps of ' + conf.DENSITY_STEP);
     if (conf.CARDS.indexOf(card) < 0) die('--card must be ' + conf.CARDS.join(' or '));

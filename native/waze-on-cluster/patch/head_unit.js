@@ -58,4 +58,12 @@ function variant() {
     return rule(cmd) || !vsomeip3() ? null : values(cmd)[0];
 }
 
-module.exports = { refused: refused, rule: rule, variant: variant, NO_VSOMEIP3: NO_VSOMEIP3 };
+/* The head unit's generation, 7 or 8, told as mgu-store's deploy tool and
+ * cluster-render's generation.cpp tell it: an iDrive 8 unit has MainApp-21's
+ * folder, which iDrive 7 has not. WOC_MAINAPP21 points it elsewhere for
+ * tests. */
+function generation() {
+    try { return fs.statSync(process.env.WOC_MAINAPP21 || '/usr/lib/oap-mainapp21').isDirectory() ? 8 : 7; } catch (e) { return 7; }
+}
+
+module.exports = { refused: refused, rule: rule, variant: variant, generation: generation, NO_VSOMEIP3: NO_VSOMEIP3 };

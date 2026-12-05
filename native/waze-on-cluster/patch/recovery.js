@@ -886,10 +886,10 @@ function Recovery(opts) {
         var rec = t.inmem ? inmem.current(t.name) : null;
         if (!rec) return lock.inUse(t.target);
         var r = inmem.result(t.name);
-        /* A program reading copies (aapd's aapd.conf): started with this
-         * record's ones. */
+        /* A program reading copies (aapd's aapd.conf, carplay's carplay.conf
+         * on a build that reads it): started with this record's ones. */
         return !!r && r.applied === true && r.pid === self._pid && inmem.memState(t.name, self._pid) === 'patched' &&
-            (!inmem.TARGETS[t.name].copies.length || inmem.runningId(self._pid) === inmem.patchId(rec));
+            (!inmem.recCopies(t.name, rec).length || inmem.runningId(self._pid) === inmem.patchId(rec));
     };
     this._prove = opts.prove || function (cb) { proveInmem(t, runsTarget, cb); };
     this._defaultProbe = !opts.probe;

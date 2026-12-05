@@ -362,6 +362,15 @@ var NAMES = {
     keyframe: ['mCinemoCarPlay->ForceKeyframe(', /^mCinemoCarPlay->ForceKeyframe\(/, 'self-start: ForceKeyframe'],
     ctor: ['ICSafeAreaProvider::ICSafeAreaProvider(', /^(?:\w+::)*ICSafeAreaProvider::ICSafeAreaProvider\(const (?:\w+::)*KombiVariant::Values&\)$/, 'resolution: ICSafeAreaProvider'],
     setShowUi: ['AlternateDisplays::setShowUiUrl(', /^void (?:\w+::)*AlternateDisplays::setShowUiUrl\(\)$/, 'ShowUI URL: setShowUiUrl'],
+    /* a build that reads the cluster geometry and URLs from carplay.conf */
+    ctorConf: ['ICSafeAreaProvider::ICSafeAreaProvider(', /^(?:\w+::)*ICSafeAreaProvider::ICSafeAreaProvider\(const (?:\w+::)*KombiVariant::Values&, (?:\w+::)*IConfigurationManager::Ptr\)$/,
+        'resolution: ICSafeAreaProvider'],
+    store: ['ICSafeAreaProvider::storeICParameters()', /^void (?:\w+::)*ICSafeAreaProvider::storeICParameters\(\)$/, 'resolution: storeICParameters'],
+    confPath: ['/etc/carplay.conf', /^\/etc\/carplay\.conf$/, 'resolution: /etc/carplay.conf'],
+    rsConf: ['AlternateDisplays::requestStream(const ', /^void (?:\w+::)*AlternateDisplays::requestStream\(const (?:\w+::)*ProjectedModeStreamConfig&\)$/, 'self-start: requestStream'],
+    hsu: ['AlternateDisplays::handleSuggestUiUrls(bool)', /^void (?:\w+::)*AlternateDisplays::handleSuggestUiUrls\(bool\)$/, 'self-start: handleSuggestUiUrls'],
+    resize: ['AlternateDisplays::resizeStream(', /^void (?:\w+::)*AlternateDisplays::resizeStream\(const (?:\w+::)*ProjectedModeStreamConfig&\)$/, 'self-start: resizeStream'],
+    avbBase: ['avb://media_transport.avb_streaming.15', /^avb:\/\/media_transport\.avb_streaming\.15$/, 'sink: AVB stream 15 base URL'],
 };
 
 /* The function loading `str` at its entry (its logging prologue): an inlined
@@ -401,10 +410,204 @@ function locateSelfstart(im, str, refs) {
     if (!scan(im.buf, Math.max(osu.off, at - 24), at, [0xc7, 0x44, 0x24, null, 0x01, 0x00, 0x00, 0x00]).length)
         return { ok: false, reason: 'self-start: call has no AVAILABLE argument' };
     var next = im.va(at + 5);
+    var original = 'e8' + hex32(im.va(ss.off) - next), patched = 'e8' + hex32(im.va(rs.off) - next);
     return {
-        ok: true, offset: at, setStreamStatus: ss.off, requestStream: rs.off, onSuggestUi: osu.off,
-        original: 'e8' + hex32(im.va(ss.off) - next), patched: 'e8' + hex32(im.va(rs.off) - next)
+        ok: true, kind: 'call', offset: at, setStreamStatus: ss.off, requestStream: rs.off, onSuggestUi: osu.off,
+        original: original, patched: patched, sites: [['selfstart', at, original, patched]]
     };
+}
+
+/* ---- Edit 3 on a build that reads carplay.conf: the gate self-start ----- */
+
+/* The cave the self-start call goes to, at the start of the spare log string
+ * (Edit 5's, which only the path the variant edit disables reads):
+ *   push rdi ; call setStreamStatus ; pop rdi ;
+ *   lea rsi,[rdi+config] ; jmp requestStream
+ * so handleSuggestUiUrls' setStreamStatus(AVAILABLE) also starts the
+ * stream with the stored stream config, as the decoder-status handler
+ * does. */
+var CAVE_LEN = 19;
+function caveBytes(im, at, ss, rs, disp) {
+    var b = [0x57, 0xe8].concat(rel32(im, at + 6, ss), [0x5f, 0x48, 0x8d, 0xb7], [disp & 0xff, (disp >>> 8) & 0xff, (disp >>> 16) & 0xff, (disp >>> 24) & 0xff],
+        [0xe9], rel32(im, at + CAVE_LEN, rs));
+    return Buffer.from(b);
+}
+
+/* `mov r64,r64` (REX.W 89 /r, register to register) at x writing `dst`:
+ * the source register, or -1. */
+function movTo(buf, x, dst) {
+    var rex = buf[x.at];
+    if (x.i.len !== 3 || (rex & 0xf8) !== 0x48 || buf[x.at + 1] !== 0x89 || (buf[x.at + 2] >> 6) !== 3) return -1;
+    var rm = (buf[x.at + 2] & 7) | (rex & 1) << 3, reg = ((buf[x.at + 2] >> 3) & 7) | (rex & 4) << 1;
+    return rm === dst ? reg : -1;
+}
+
+/* The disp32 every direct caller of requestStream hands it as the config
+ * (`lea rsi,[rX+disp32] ; mov rdi,rX ; call`): { disp } or { err }. */
+function storedConfig(im, rs) {
+    var buf = im.buf, disps = [];
+    im.callers(rs.off).forEach(function (at) {
+        var l = at - 10, rex = buf[l], x = (buf[l + 2] & 7) | (rex & 1) << 3;
+        if ((rex & 0xfa) !== 0x48 || buf[l + 1] !== 0x8d || (buf[l + 2] & 0xf8) !== 0xb0 || (buf[l + 2] & 7) === 4) return;
+        if (movTo(buf, { at: l + 7, i: { len: 3 } }, 7) !== x) return;
+        var d = buf.readInt32LE(l + 3);
+        if (disps.indexOf(d) < 0) disps.push(d);
+    });
+    if (disps.length !== 1) return { err: 'self-start: requestStream\'s stored config ' + (disps.length ? 'differs between its callers' : 'not found') };
+    return { disp: disps[0] };
+}
+
+/* The cave's place: the spare log string, as its own string, holding the
+ * stock text or the cave over the start of it. { off, is: 'stock' |
+ * 'patched' } or { err }. */
+function caveSlot(im, ss, rs, disp) {
+    var buf = im.buf, tail = SPARE_STOCK.slice(CAVE_LEN), found = [];
+    for (var i = buf.indexOf(tail); i >= 0; i = buf.indexOf(tail, i + 1)) {
+        var s = i - CAVE_LEN;
+        if (s <= 0 || buf[s - 1] !== 0) continue;
+        if (buf.slice(s, s + CAVE_LEN).equals(SPARE_STOCK.slice(0, CAVE_LEN))) found.push({ off: s, is: 'stock' });
+        else if (s >= im.exec.off && s + CAVE_LEN <= im.exec.end && buf.slice(s, s + CAVE_LEN).equals(caveBytes(im, s, ss, rs, disp))) found.push({ off: s, is: 'patched' });
+    }
+    return found.length === 1 ? found[0] : { err: 'self-start: log string for the cave ' + (found.length ? 'found ' + found.length + ' times' : 'not found') };
+}
+
+/* Whether the lea at `at` hands its string to a log stream as text, and
+ * nothing else: right after the call that returns the stream, `lea
+ * rsi,[S] ; mov rdi,rax ; call` (operator<< (const char*)). The text is read
+ * up to its NUL only, so the cave over its start costs that log line its
+ * words and nothing else. */
+function logText(im, at) {
+    var buf = im.buf, fn = im.func(at);
+    if (!fn || buf[at] !== 0x48 || buf[at + 1] !== 0x8d || buf[at + 2] !== 0x35) return false;
+    if (buf[at + 7] !== 0x48 || buf[at + 8] !== 0x89 || buf[at + 9] !== 0xc7 || buf[at + 10] !== 0xe8) return false;
+    var ins = linear(buf, fn.off, fn.end);
+    if (!ins) return false;
+    for (var k = 1; k < ins.length; k++) if (ins[k].at === at) return ins[k - 1].i.kind === 'call';
+    return false;
+}
+
+/* A `cmp dword [mem],1` (83 /7 01, memory operand). */
+function cmpOne(buf, x) {
+    if (x.i.kind !== 'op') return false;
+    var p = x.at, end = x.at + x.i.len;
+    if ((buf[p] & 0xf0) === 0x40) p++;
+    return buf[p] === 0x83 && ((buf[p + 1] >> 3) & 7) === 7 && (buf[p + 1] >> 6) !== 3 && buf[end - 1] === 0x01;
+}
+
+/* Where requestStream's decoder-status gate jumps to when the decoder is
+ * enabled, as the instructions from `t`: `mov rsi,r ; mov rdi,r ; call
+ * resizeStream`, then `mov rdi,r ; call setShowUiUrl`. The offset of that
+ * second `mov rdi`, or -1. */
+function gateTarget(im, ins, t, resize, show) {
+    var buf = im.buf, k = -1;
+    for (var j = 0; j < ins.length; j++) if (ins[j].at === t) { k = j; break; }
+    if (k < 0 || k + 5 > ins.length) return -1;
+    var a = ins[k], b = ins[k + 1], c = ins[k + 2], d = ins[k + 3], e = ins[k + 4];
+    var movs = (movTo(buf, a, 6) >= 0 && movTo(buf, b, 7) >= 0) || (movTo(buf, a, 7) >= 0 && movTo(buf, b, 6) >= 0);
+    if (!movs || c.i.kind !== 'call' || c.i.to !== resize.off || movTo(buf, d, 7) < 0 || e.i.kind !== 'call' || e.i.to !== show.off) return -1;
+    return d.at;
+}
+
+/* setStreamStatus, requestStream(const ProjectedModeStreamConfig&) and
+ * handleSuggestUiUrls(bool) by their own name strings, each loaded at its
+ * function's entry, within NEAR of each other; requestStream references the
+ * ShowUI and ForceKeyframe checks. Three sites:
+ *   gate: requestStream's one `cmp dword [mem],1 ; je` whose target runs
+ *     `mov ; mov ; call resizeStream ; mov rdi ; call setShowUiUrl`
+ *     (resizeStream and setShowUiUrl by their name strings); the je
+ *     becomes `jmp` to the `mov rdi` before setShowUiUrl, and a nop:
+ *     the stream starts whatever decoder status the cluster reported, at
+ *     the size carplay.conf gives;
+ *   cave: the spare log string (caveSlot; one lea loads it, which
+ *     logPathWhyNot clears, nothing else loads inside it, no RELA addend
+ *     points into it) gets the cave (caveBytes), with the config requestStream's
+ *     callers hand it (storedConfig);
+ *   call: handleSuggestUiUrls' one call to setStreamStatus (or the cave)
+ *     with AVAILABLE (1) stored as its argument just before it, retargeted
+ *     to the cave.
+ * No rel32 branch anywhere lands inside the gate's 6 bytes or the cave, but
+ * the call into the cave's start. */
+function locateGateSelfstart(im, str, refs, rela) {
+    if (!im.starts.length) return { ok: false, reason: 'self-start: no function table' };
+    var buf = im.buf;
+    var ss = entryFunc(im, refs, str.ss, NAMES.ss[2]), rs = entryFunc(im, refs, str.rsConf, NAMES.rsConf[2]), hsu = entryFunc(im, refs, str.hsu, NAMES.hsu[2]);
+    var resize = funcOfString(im, refs, str.resize, NAMES.resize[2]), show = funcOfString(im, refs, str.setShowUi, NAMES.setShowUi[2]);
+    var err = ss.err || rs.err || hsu.err || resize.err || show.err || str.showUi.err || str.keyframe.err;
+    if (err) return { ok: false, reason: err };
+    if (Math.max(ss.off, rs.off, hsu.off) - Math.min(ss.off, rs.off, hsu.off) > NEAR)
+        return { ok: false, reason: 'self-start: AlternateDisplays functions far apart' };
+    function inRs(o) { return refs[o].some(function (p) { return p >= rs.off && p < rs.end; }); }
+    if (!inRs(str.showUi.off) || !inRs(str.keyframe.off)) return { ok: false, reason: 'self-start: requestStream lacks ShowUI/keyframe' };
+    var ins = linear(buf, rs.off, rs.end);
+    if (!ins) return { ok: false, reason: 'self-start: requestStream not decoded' };
+    var gates = [];
+    for (var k = 0; k + 1 < ins.length; k++) {
+        if (!cmpOne(buf, ins[k])) continue;
+        var x = ins[k + 1], p = x.at, to = -1, is = null;
+        if (x.i.kind === 'jcc' && buf[p] === 0x0f && buf[p + 1] === 0x84) { to = gateTarget(im, ins, x.i.to, resize, show); is = 'stock'; }
+        else if (x.i.kind === 'jmp' && buf[p] === 0xe9 && buf[p + 5] === 0x90 && k + 2 < ins.length && ins[k + 2].at === p + 5) {
+            var t0 = x.i.to - 11;
+            to = gateTarget(im, ins, t0, resize, show) === x.i.to ? x.i.to : -1;
+            is = 'patched';
+        }
+        if (to >= 0) gates.push({ at: p, to: to, is: is });
+    }
+    if (gates.length !== 1) return { ok: false, reason: 'self-start: decoder gate ' + (gates.length ? 'found ' + gates.length + ' times' : 'not found') };
+    var g = gates[0];
+    var gateStock = g.is === 'stock' ? buf.toString('hex', g.at, g.at + 6) : '0f84' + hex32(im.va(g.to - 11) - im.va(g.at + 6));
+    var gatePatched = 'e9' + hex32(im.va(g.to) - im.va(g.at + 5)) + '90';
+    if (im.branchesInto(g.at + 1, g.at + 5, true).length || ins.some(function (y) { return (y.i.kind === 'jmp' || y.i.kind === 'jcc' || y.i.kind === 'call') && y.i.to > g.at && y.i.to < g.at + 6; }))
+        return { ok: false, reason: 'self-start: a branch into the decoder gate' };
+    var cfg = storedConfig(im, rs);
+    if (cfg.err) return { ok: false, reason: cfg.err };
+    var cave = caveSlot(im, ss.off, rs.off, cfg.disp);
+    if (cave.err) return { ok: false, reason: cave.err };
+    var slot = cave.off;
+    if ((refs[slot] || []).length !== 1) return { ok: false, reason: 'self-start: cave log string loaded ' + (refs[slot] || []).length + ' times (want 1)' };
+    for (var i = 1; i < SPARE_LEN; i++) if ((refs[slot + i] || []).length) return { ok: false, reason: 'self-start: another string inside the cave log string' };
+    var slotVa = im.va(slot);
+    if (rela.some(function (a) { return a >= slotVa && a < slotVa + SPARE_LEN; })) return { ok: false, reason: 'self-start: a data pointer into the cave log string' };
+    if (!logText(im, refs[slot][0])) return { ok: false, reason: 'self-start: cave log string not read as a log text' };
+    var sites = im.calls(hsu.off, hsu.end).filter(function (c) {
+        return (c.to === ss.off || c.to === slot) && scan(buf, Math.max(hsu.off, c.at - 24), c.at, [0xc7, 0x44, 0x24, null, 0x01, 0x00, 0x00, 0x00]).length;
+    });
+    if (sites.length !== 1) return { ok: false, reason: 'self-start: handleSuggestUiUrls AVAILABLE call ' + (sites.length ? 'found ' + sites.length + ' times' : 'not found') };
+    var at = sites[0].at;
+    if (im.branchesInto(slot, slot + SPARE_LEN - 1, true).some(function (b) { return b.at !== at; })) return { ok: false, reason: 'self-start: a branch into the cave log string' };
+    var callStock = 'e8' + hex32(im.va(ss.off) - im.va(at + 5)), callPatched = 'e8' + hex32(im.va(slot) - im.va(at + 5));
+    return {
+        ok: true, kind: 'gate', offset: at, setStreamStatus: ss.off, requestStream: rs.off, handleSuggestUiUrls: hsu.off, gate: g.at, cave: slot, config: cfg.disp,
+        original: callStock, patched: callPatched,
+        sites: [['selfstart-gate', g.at, gateStock, gatePatched], ['selfstart-cave', slot, SPARE_STOCK.slice(0, CAVE_LEN).toString('hex'), caveBytes(im, slot, ss.off, rs.off, cfg.disp).toString('hex')],
+                ['selfstart-call', at, callStock, callPatched]]
+    };
+}
+
+/* ---- Edits 2 and 4 on a build that reads carplay.conf ------------------- */
+
+/* The cluster geometry comes from carplay.conf: the ICSafeAreaProvider
+ * constructor `(const …KombiVariant::Values&, …IConfigurationManager::Ptr)`,
+ * the function loading its name, calls storeICParameters (the function
+ * loading its name), and /etc/carplay.conf is its own string, loaded. The
+ * edit is a copy of carplay.conf (carplay_conf.js), no site. */
+function locateConfigRes(im, str, refs) {
+    if (!im.starts.length) return { ok: false, reason: 'resolution: no function table' };
+    var ctor = funcOfString(im, refs, str.ctorConf, NAMES.ctorConf[2]), store = funcOfString(im, refs, str.store, NAMES.store[2]);
+    var err = ctor.err || store.err || str.confPath.err;
+    if (err) return { ok: false, reason: err };
+    if (!im.calls(ctor.off, ctor.end).some(function (c) { return c.to === store.off; })) return { ok: false, reason: 'resolution: ICSafeAreaProvider does not call storeICParameters' };
+    if (!(refs[str.confPath.off] || []).length) return { ok: false, reason: 'resolution: /etc/carplay.conf not referenced' };
+    return { ok: true, config: true, ctor: ctor.off, store: store.off };
+}
+
+/* The second stream goes to AVB stream 15, its URL built from the base
+ * `avb://media_transport.avb_streaming.15` (its own string, loaded) and
+ * carplay.conf's AVB_URL_OPTIONS. Nothing to edit: the render joins that
+ * stream. */
+function locateConfigSink(str, refs) {
+    if (str.avbBase.err) return { ok: false, reason: str.avbBase.err };
+    if (!(refs[str.avbBase.off] || []).length) return { ok: false, reason: 'sink: AVB stream 15 base URL not referenced' };
+    return { ok: true, config: true, offset: str.avbBase.off, len: 0 };
 }
 
 /* ---- Edit 4: the IC_HIGH geometry builder ------------------------------- */
@@ -1004,14 +1207,22 @@ function locate(buf) {
     if (!str.showUi.err) for (i = 1; i < SHOWUI_LEN; i++) offs.push(str.showUi.off + i);
     str.alt = namedString(buf, ALT_URL, /^maps:\/car\/instrumentcluster$/, 'ShowUI URL: alternate display URL');
     if (!str.alt.err) offs.push(str.alt.off);
+    /* the cave's place: every byte of the spare string (the stock text or the cave) */
+    var caveAt = buf.indexOf(SPARE_STOCK.slice(CAVE_LEN));
+    if (caveAt >= CAVE_LEN) for (i = 0; i < SPARE_LEN; i++) offs.push(caveAt - CAVE_LEN + i);
     var refs = leaRefs(im, offs);
-    var out = { elf: true, buildId: buildId(buf, elf.notes), version: version(buf), variant: locateVariant(im, str, refs), sink: sinkRefs(sink, refs),
-                selfstart: locateSelfstart(im, str, refs), res: locateRes(im, str, refs) };
+    /* A build that reads the cluster geometry from carplay.conf: the
+     * constructor taking the configuration manager, and no other. */
+    var config = !str.ctorConf.err && !!str.ctor.err;
+    var out = { elf: true, config: config, buildId: buildId(buf, elf.notes), version: version(buf), variant: locateVariant(im, str, refs),
+                sink: config ? locateConfigSink(str, refs) : sinkRefs(sink, refs),
+                selfstart: config ? locateGateSelfstart(im, str, refs, parseRelocs(im).addends) : locateSelfstart(im, str, refs),
+                res: config ? locateConfigRes(im, str, refs) : locateRes(im, str, refs) };
     var regions = [];
     if (out.variant.ok) regions.push(['variant', out.variant.slot, 4]);
-    if (out.sink.ok) regions.push(['sink', out.sink.offset, out.sink.len]);
-    if (out.selfstart.ok) regions.push(['selfstart', out.selfstart.offset, 5]);
-    if (out.res.ok) [out.res.mm, out.res.px, out.res.safe1, out.res.safe2].forEach(function (o) { regions.push(['res', o, 8]); });
+    if (out.sink.ok && out.sink.len) regions.push(['sink', out.sink.offset, out.sink.len]);
+    if (out.selfstart.ok) out.selfstart.sites.forEach(function (s) { regions.push(['selfstart', s[1], s[2].length / 2]); });
+    if (out.res.ok && !out.res.config) [out.res.mm, out.res.px, out.res.safe1, out.res.safe2].forEach(function (o) { regions.push(['res', o, 8]); });
     var label = { variant: 'variant', sink: 'sink', selfstart: 'self-start', res: 'resolution', mapurl: 'map URL', showui: 'ShowUI URL' };
     function refuse(hit) {
         Object.keys(label).forEach(function (e) {
@@ -1023,7 +1234,8 @@ function locate(buf) {
     refuse(hit);
     /* The map URL edit builds on the resolution edit's cluster display builder. */
     var inits = stringInits(im);
-    out.mapurl = locateMapUrl(im, out.res, spare, refs, hit.addends, inits);
+    out.mapurl = config ? { ok: false, na: true, reason: 'map URL: not applicable (the build reads the cluster display\'s URL from carplay.conf)' }
+        : locateMapUrl(im, out.res, spare, refs, hit.addends, inits);
     if (out.mapurl.ok) refuse(relocated(im, [['mapurl', out.mapurl.slot, out.mapurl.len], ['mapurl', out.mapurl.lea, 7]]));
     out.showui = locateShowUi(im, str, refs, inits, hit.addends);
     if (out.showui.ok) refuse(relocated(im, [['showui', out.showui.str, out.showui.len], ['showui', out.showui.call, out.showui.callLen]]));

@@ -14,8 +14,10 @@
  *                        bytes
  *   inmem-<name>.<key>   each copy the plan's program reads in place of a
  *                        file of its own (aapd: `conf`, aapd.conf with the
- *                        cluster geometry), written to its place in /run
- *                        when a start is armed
+ *                        cluster geometry; carplay on a build that reads
+ *                        carplay.conf: `conf` and `mconf`, carplay.conf and
+ *                        carplay_bmw_m.conf with it), written to its place
+ *                        in /run when a start is armed
  *   inmem-<name>.json    the record: {v, enabled, target, ino, size, mtime,
  *                        sha256, build, planSha256, edits, args, writes,
  *                        rev, inputs, copies, proven, trial, at, and when
@@ -60,10 +62,16 @@ var PASSWD = process.env.WOC_PASSWD || '/etc/passwd';
 /* Each target: its unit, its program, the patcher that plans it, the files
  * besides the program a plan is made from (inputs), and the copies the
  * planned program reads in their place (copies: {key, run}, the patcher's
- * `--<key>-out`). */
+ * `--<key>-out`), input i the file copy i is made from. With optional, a
+ * plan has the copies its summary names (and their inputs) and no others:
+ * carplay's for a build that reads carplay.conf, none for another. */
 var TARGETS = {
     carplay: { name: 'carplay', unit: 'carplay.service', target: process.env.WOC_CARPLAY || '/usr/bin/carplay', patcher: 'carplay_patch.js',
-               inputs: [], copies: [] },
+               inputs: [process.env.WOC_CARPLAY_CONF || '/etc/carplay.conf', process.env.WOC_CARPLAY_MCONF || '/etc/carplay_bmw_m.conf'],
+               /* carplay_patch.js CONF_FILES */
+               copies: [{ key: 'conf', run: process.env.WOC_CARPLAY_RUN_CONF || '/run/carplay.conf' },
+                        { key: 'mconf', run: process.env.WOC_CARPLAY_RUN_MCONF || '/run/carplay_bmw_m.conf' }],
+               optional: true },
     aapd: { name: 'aapd', unit: 'aapd.service', target: process.env.WOC_AAPD || '/usr/bin/aapd', patcher: 'aapd_patch.js',
             inputs: [process.env.WOC_AAPD_CONF || '/etc/aapd.conf'],
             /* the path the plan redirects aapd's reads of /etc/aapd.conf to
@@ -81,6 +89,19 @@ function paths(name) {
         runPlan: path.join(RUN_DIR, name + '.plan'),
         result: path.join(RUN_DIR, name + '.result'),
     };
+}
+
+/* The copies a record's plan has ({key, state, run}) and the inputs they
+ * are made from (file names), in TARGETS order. */
+function recCopies(name, rec) {
+    var t = TARGETS[name], cs = paths(name).copies;
+    return t.optional ? cs.filter(function (c) { return !!rec && !!rec.copies && typeof rec.copies[c.key] === 'string'; }) : cs;
+}
+function recInputs(name, rec) {
+    var t = TARGETS[name];
+    if (!t.optional) return t.inputs;
+    var keys = recCopies(name, rec).map(function (c) { return c.key; });
+    return t.inputs.filter(function (f, i) { return keys.indexOf(t.copies[i].key) >= 0; });
 }
 
 /* What a start armed with rec runs: the plan and each copy, as one id
@@ -141,9 +162,9 @@ function describes(name, rec) {
     var st, t = TARGETS[name], p = paths(name), plan = readOr(p.plan);
     try { st = fs.statSync(t.target); } catch (e) { return false; }
     if (!rec || rec.ino !== st.ino || rec.size !== st.size || rec.mtime !== st.mtime.getTime() || !plan || sha256(plan) !== rec.planSha256) return false;
-    var ins = rec.inputs || [];
-    if (ins.length !== t.inputs.length || t.inputs.some(function (f, i) { return !ins[i] || ins[i].file !== f || !sameStat(ins[i], statOf(f)); })) return false;
-    return p.copies.every(function (c) { var b = readOr(c.state); return !!b && !!rec.copies && sha256(b) === rec.copies[c.key]; });
+    var ins = rec.inputs || [], want = recInputs(name, rec);
+    if (ins.length !== want.length || want.some(function (f, i) { return !ins[i] || ins[i].file !== f || !sameStat(ins[i], statOf(f)); })) return false;
+    return recCopies(name, rec).every(function (c) { var b = readOr(c.state); return !!b && !!rec.copies && sha256(b) === rec.copies[c.key]; });
 }
 
 /* The record while it describes the target and is enabled, else null. */
@@ -218,15 +239,21 @@ function makePlan(name, args, timeoutMs, cb) {
         try { sum = JSON.parse(((out || '') + '').trim().split('\n').pop()); } catch (e2) { cleanup(); cb(new Error('plan: no summary')); return; }
         var st1, in1 = t.inputs.map(statOf);
         try { st1 = fs.statSync(from); } catch (e3) { cleanup(); cb(e3); return; }
+        /* An optional input that is not there, before and after, has not changed. */
         if (st1.ino !== st0.ino || st1.size !== st0.size || st1.mtime.getTime() !== st0.mtime.getTime() ||
-            in1.some(function (x, i) { return !sameStat(x, in0[i]); })) {
+            in1.some(function (x, i) { return !(t.optional && !x && !in0[i]) && !sameStat(x, in0[i]); })) {
             cleanup();
             cb(new Error(from + (t.inputs.length ? ' or ' + t.inputs.join(', ') : '') + ' changed while the plan was made'));
             return;
         }
-        var copies = {}, inputs = in1.map(function (x, i) { return Object.assign(x, { sha256: sum.inputs ? sum.inputs[Object.keys(sum.inputs)[i]] : null }); });
-        try { p.copies.forEach(function (c, i) { copies[c.key] = sha256(fs.readFileSync(copyTmp[i])); }); } catch (e5) { cleanup(); cb(e5); return; }
-        if (p.copies.some(function (c) { return !sum.copies || sum.copies[c.key] !== copies[c.key]; })) { cleanup(); cb(new Error('plan: a copy does not match its summary')); return; }
+        /* The copies the plan has: every one, or with optional those its
+         * summary names, each with its input. */
+        var made = p.copies.map(function (c, i) { return { c: c, tmp: copyTmp[i], input: in1[i] }; })
+            .filter(function (m) { return !t.optional || (!!sum.copies && typeof sum.copies[m.c.key] === 'string'); });
+        if (made.some(function (m) { return !m.input; })) { cleanup(); cb(new Error('plan: a copy without its input')); return; }
+        var copies = {}, inputs = made.map(function (m) { return Object.assign(m.input, { sha256: sum.inputs ? sum.inputs[m.c.key] || null : null }); });
+        try { made.forEach(function (m) { copies[m.c.key] = sha256(fs.readFileSync(m.tmp)); }); } catch (e5) { cleanup(); cb(e5); return; }
+        if (made.some(function (m) { return !sum.copies || sum.copies[m.c.key] !== copies[m.c.key]; })) { cleanup(); cb(new Error('plan: a copy does not match its summary')); return; }
         var prior = readRecord(name);
         var same = !!prior && prior.planSha256 === sum.planSha256 && prior.ino === st1.ino && prior.mtime === st1.mtime.getTime() &&
             JSON.stringify(prior.copies || {}) === JSON.stringify(copies);
@@ -254,12 +281,12 @@ function makePlan(name, args, timeoutMs, cb) {
         try {
             var text = fs.readFileSync(tmp);
             fsyncPath(tmp);
-            p.copies.forEach(function (c, i) { fsyncPath(copyTmp[i]); fs.renameSync(copyTmp[i], c.state); });
+            made.forEach(function (m) { fsyncPath(m.tmp); fs.renameSync(m.tmp, m.c.state); });
             fs.renameSync(tmp, p.plan);
             writeWhole(p.record, JSON.stringify(rec) + '\n');
             /* All read back as written, or nothing is relied on. */
             if (!fs.readFileSync(p.plan).equals(text) || sha256(text) !== rec.planSha256 || JSON.stringify(readRecord(name)) !== JSON.stringify(rec) ||
-                p.copies.some(function (c) { return sha256(fs.readFileSync(c.state)) !== copies[c.key]; }))
+                made.some(function (m) { return sha256(fs.readFileSync(m.c.state)) !== copies[m.c.key]; }))
                 throw new Error('the plan, a copy or its record does not read back as written');
         } catch (e4) { cleanup(); cb(e4); return; }
         cb(null, rec);
@@ -352,7 +379,7 @@ function armed(name, preRec) {
     var rec = preRec !== undefined ? preRec : current(name), p = paths(name), plan = readOr(p.runPlan), env = readOr(p.env, 'utf8');
     return !!rec && !!env && !!plan && sha256(plan) === rec.planSha256 && env.split('\n')[0].split(/[=\s]/).indexOf(LIB) >= 0 &&
         env.split('\n').indexOf('WOC_PATCH_ID=' + patchId(rec)) >= 0 &&
-        p.copies.every(function (c) { var b = readOr(c.run); return !!b && sha256(b) === rec.copies[c.key]; });
+        recCopies(name, rec).every(function (c) { var b = readOr(c.run); return !!b && sha256(b) === rec.copies[c.key]; });
 }
 
 /* Why the last arm failed (kept on /var/opt for the status), or null. */
@@ -386,7 +413,7 @@ function arm(name, opts) {
         /* Each copy at its place, before the env file names the plan that
          * points the program at it. A copy a running program reads is
          * replaced whole, by rename. */
-        p.copies.forEach(function (c) {
+        recCopies(name, rec).forEach(function (c) {
             var b = fs.readFileSync(c.state);
             if (sha256(b) !== rec.copies[c.key]) throw new Error(c.state + ' is not the copy the plan was made with');
             var have = readOr(c.run);
@@ -529,6 +556,6 @@ function memState(name, pid, planText) {
 module.exports = {
     TARGETS: TARGETS, paths: paths, readRecord: readRecord, current: current, kind: kind, describes: describes, update: update,
     makePlan: makePlan, refusal: refusal, refusalConflict: refusalConflict, armError: armError, adopt: adopt, planFailed: planFailed, buildOf: buildOf, disable: disable, remove: remove, arm: arm, armed: armed, disarm: disarm, result: result, memState: memState,
-    patchId: patchId, runningId: runningId, runsCurrent: runsCurrent, parsePlan: parsePlan, parseShow: parseShow,
+    patchId: patchId, recCopies: recCopies, runningId: runningId, runsCurrent: runsCurrent, parsePlan: parsePlan, parseShow: parseShow,
     LIB: LIB, RUN_DIR: RUN_DIR,
 };

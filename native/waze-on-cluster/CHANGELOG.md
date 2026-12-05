@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Installs on iDrive 8 head units with CarPlay 23.12.3 and a cluster coded like iDrive 7's (KI_KOMBI_VARIANT 7): CarPlay's cluster map and the head-up display map. Android Auto stays unsupported on iDrive 8.
+
 ## 0.14.29
 
 The cluster coding is read as the head unit's own software publishes it, not from a fixed place in the coding data, so cars whose coding data is laid out differently (older software, other coding versions) are recognised as the cluster they are coded with. Save logs names the cluster the same way.
