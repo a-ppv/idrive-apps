@@ -49,6 +49,11 @@
       "mode": "0755"
     },
     {
+      "path": "THIRD_PARTY_NOTICES",
+      "from": "daemon/THIRD_PARTY_NOTICES",
+      "mode": "0644"
+    },
+    {
       "path": "waze-on-cluster.conf",
       "from": "waze-on-cluster.conf",
       "mode": "0644"
