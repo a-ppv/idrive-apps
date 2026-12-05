@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Installs on iDrive 8 too. There, Show on and the HUD's Size step to their next choice with each press, and Hide BMW's turn box is unavailable.
+
 ## 0.6.21
 
 Starts sooner and uses less memory once the Store's deploy tool builds it with a fast start: half the code to load, and its first steps run side by side.

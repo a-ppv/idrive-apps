@@ -181,17 +181,18 @@ test('the Waze chain: app -> waze-on-cluster -> cluster-render and a hook-runnin
     const tool = byId('waze-on-cluster');
     const renderer = byId('cluster-render');
     assert.ok(app && tool && renderer, 'all three are releasable');
-    assert.deepStrictEqual(app.mguHmi, ['ID7']);
+    assert.deepStrictEqual(app.mguHmi, ['ID7', 'ID8']);
     assert.deepStrictEqual(Object.keys(app.requires), ['waze-on-cluster']);
-    assert.ok(catalog.compareVersions(tool.version, app.requires['waze-on-cluster']) >= 0,
-        'the tool meets the app\'s requirement');
+    const appNeeds = app.requires['waze-on-cluster'];
+    assert.ok(appNeeds === 'next' || catalog.compareVersions(tool.version, appNeeds) >= 0,
+        'the tool meets the app\'s requirement, or is the one released with it');
     assert.deepStrictEqual(Object.keys(tool.requires), ['mgu-deploy', 'cluster-render'], 'the deploy tool installs first');
     assert.strictEqual(tool.requires['mgu-deploy'], '0.8.35', 'hooks, recmgr and crashNames names on the lists, the deactivate before a rollback or downgrade, and recmgr-seen.json');
     const needs = tool.requires['cluster-render'];
     assert.ok(needs === 'next' || (catalog.SEMVER.test(needs) && catalog.compareVersions(renderer.version, needs) >= 0),
         'the renderer released beside it meets the tool\'s minimum, or is the one released with it');
     assert.deepStrictEqual(renderer.requires, { 'mgu-deploy': '0.4.0' });
-    assert.deepStrictEqual(tool.mguHmi, ['ID7']);
+    assert.deepStrictEqual(tool.mguHmi, ['ID7', 'ID8']);
     const c = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'native', 'waze-on-cluster', 'component.json'), 'utf8'));
     assert.deepStrictEqual(c.activate, ['node', 'patchd.js', 'activate']);
     assert.deepStrictEqual(c.deactivate, ['node', 'patchd.js', 'deactivate']);

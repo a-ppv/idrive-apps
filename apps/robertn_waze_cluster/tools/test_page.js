@@ -65,7 +65,9 @@ const { LOGS_PATH } = require('../src/logs_control.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'mgu-app.json'), 'utf8'));
 const PKG = path.join(__dirname, '..', MANIFEST.tree);
-const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', 'ID7');
+/* WOC_PAGE_HMI=ID8: the same fakes with iDrive 8's description (mainId8) */
+const HMI = process.env.WOC_PAGE_HMI === 'ID8' ? 'ID8' : 'ID7';
+const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', HMI);
 const UI = JSON.parse(fs.readFileSync(path.join(UI_DIR, 'uiDescription.json'), 'utf8'));
 const XML = fs.readFileSync(path.join(UI_DIR, 'application.xml'), 'utf8');
 const APP_JSON = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'application.json'), 'utf8'));
@@ -132,6 +134,8 @@ class FakeComponent extends EventEmitter {
         if (cell === 'eParam_RowSelected') {
             this.selected = value;
             this.ticks.push(value);
+        } else if (cell === 'FrequencyText') {
+            this.freq = value;
         } else if (this.desc.type !== 'dropDownMenu' && (this.desc.type !== 'slider' || cell === 'TextDescription')) {
             this.text = value;
         }
@@ -207,7 +211,8 @@ const logger = {};
 class OnlineApp extends EventEmitter {
     constructor() {
         super();
-        this._packageJson = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+        /* the oap-sdk's: _packageJson on iDrive 7, packageJson on iDrive 8 */
+        this[HMI === 'ID8' ? 'packageJson' : '_packageJson'] = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
         this.appDescription = APP_JSON;
         this.rhmiApplication = rhmi;
         this.startReason = 'ENTRY_POINT';
@@ -900,8 +905,79 @@ async function main() {
     }
 }
 
+/* iDrive 8: its description made from iDrive 7's (tools/gen_rhmi_id8.js) as
+ * shipped, the same containers, ids and names, only widgets Hmi8 has, no
+ * ParentState, the marker hidden; the app's labels written as Text, its
+ * buttons as PrimaryText; Show on a button reading Show on: <choice>, a press the
+ * next one through the render and patchd; Hide BMW's turn box a button with
+ * its tick, unavailable (greyed, no tick) where the render says so; Size a
+ * button, a press the next step. */
+async function mainId8() {
+    const gen = require('./gen_rhmi_id8.js').generate();
+    assert.strictEqual(XML, gen.xml, 'ID8/application.xml as tools/gen_rhmi_id8.js writes it');
+    assert.strictEqual(JSON.stringify(UI, null, 2) + '\n', gen.ui, 'ID8/uiDescription.json as tools/gen_rhmi_id8.js writes it');
+    const ui7 = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'uiDescriptions', 'ID7', 'uiDescription.json'), 'utf8'));
+    Object.keys(ui7.containers).forEach((cid) => {
+        const names = (c) => Object.entries(c.components).map(([id, d]) => `${id} ${d.name}`).sort();
+        assert.deepStrictEqual(names(UI.containers[cid]).filter((n) => n !== '70 wocHmiID8'), names(ui7.containers[cid]), `container ${cid}: iDrive 7's ids and names`);
+        assert(!UI.containers[cid].properties, `container ${cid}: no ParentState`);
+    });
+    const widgets = new Set([...XML.matchAll(/widget="(\w+)"/g)].map((m) => m[1]));
+    assert.deepStrictEqual([...widgets].sort(), ['LT_Button_MediaEntry_1Row', 'LT_ScrollLabel', 'LT_State_Wide_List'], 'only the widgets the Store uses on iDrive 8');
+    assert.strictEqual(UI.containers['1'].components['70'].properties.Visible.value, 0, 'the marker hidden');
+    assert(APP_JSON.application.uiDescriptions.some((d) => d.hmi.includes('ID8') && /ID8\/application\.xml$/.test(d.applicationFilePath)) &&
+        APP_JSON.application.variantGroups[0].hmi.includes('ID8'), 'application.json names iDrive 8\'s description and texts');
+    console.log('ok   iDrive 8\'s description: iDrive 7\'s ids and names with LT_State_Wide_List, LT_ScrollLabel and LT_Button_MediaEntry_1Row, no ParentState');
+
+    const render = new FakeRender(RSOCK);
+    const patch = new FakePatch(PSOCK);
+    await render.listen();
+    await patch.listen();
+    patch.res = SIZE;
+    patch.safe = SAFE;
+    patch.announce('patched', 'high', null);
+    render.stream(true);
+    await until('fake showing', () => render.state === 'showing');
+    try {
+        process.exit = (code) => { throw new Error(`process.exit(${code})`); };
+        runSource();
+        await until('page shows the map', () => /^Cluster map: Showing/.test(byName.wocMap.cells['0:Text']) && byName.wocStatus.cells['0:Text'] === 'Status: Patched');
+        assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
+        assert.strictEqual(byName.wocEnable.cells['0:PrimaryText'], 'Patch', 'a button\'s text in PrimaryText');
+        assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'a label\'s in Text');
+        const showOn = byName.wocShowOn;
+        await until('Show on: Cluster', () => showOn.cells['0:PrimaryText'] === 'Show on: Cluster' && showOn.enabled === true);
+        showOn.press();
+        await until('the HUD next', () => render.hud === 1 && render.cluster === 0 && patch.map.hud === 1 &&
+            showOn.cells['0:PrimaryText'] === 'Show on: HUD (experimental)');
+        console.log('ok   iDrive 8: Show on a button showing the choice, a press takes the next through the render and patchd');
+        const size = byName.wocHudSize;
+        await until('Size enabled', () => size.enabled === true && /^Size: /.test(size.cells['0:PrimaryText']));
+        size.press();
+        await until('a step wider', () => patch.received.some((m) => m.cmd === 'hud-size'));
+        console.log('ok   iDrive 8: Size a button, a press the next step');
+        await sleep(400);
+        await until('Show on acts', () => showOn.enabled === true && showOn.cells['0:PrimaryText'] === 'Show on: HUD (experimental)');
+        showOn.press();
+        await until('both', () => render.hud === 1 && render.cluster === 1);
+        const guide = byName.wocGuide;
+        render.hide = 1;
+        render.guideDisabled = 0;
+        render.stream(true);
+        await until('ticked', () => guide.freq === '\u2713' && guide.enabled === true);
+        render.guideDisabled = 1;
+        render.stream(true);
+        await until('unavailable', () => guide.freq === '' && guide.enabled === false);
+        console.log('ok   iDrive 8: Hide BMW\'s turn box a button with its tick, greyed and unticked where the render has no guide hold');
+    } finally {
+        await render.close();
+        await patch.close();
+        [RSOCK, PSOCK, PENDING, LSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* gone */ } });
+    }
+}
+
 /* The app's sockets keep retrying, so the run ends here. */
-main().then(() => {
+(HMI === 'ID8' ? mainId8 : main)().then(() => {
     console.log('all passed');
     exit(0);
 }, (err) => {

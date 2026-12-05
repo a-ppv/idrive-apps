@@ -644,6 +644,36 @@ test('an older full-frame safe area prompts CarPlay\'s Patch button, which write
     c.close();
 });
 
+test('the size and safe area patchd names for its carplay build (want) are current, and another safe area prompts CarPlay\'s Patch button', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    patch.want = { res: '1088x480', safe: '612x480+238+0' };
+    patch.res = '1088x480';
+    patch.safe = '612x480+238+0';
+    patch.announce('patched', 'high', null);
+    await until('current', () => c.statusText() === 'Status: Patched' && !c.canEnable());
+    patch.safe = SAFE;
+    patch.announce('patched', 'high', null);
+    await until('update needed', () => c.statusText() === 'Status: Update needed' && c.canEnable());
+    c.enableMap();
+    await until('applied', () => patch.count('apply') === 1 && !patch.busy && patch.safe === '612x480+238+0');
+    await until('current again', () => c.statusText() === 'Status: Patched');
+    c.close();
+});
+
+test('the HUD map size on iDrive 8: Standard counts as the render\'s 85 %, the widest step', async (render, patch) => {
+    render.hud = 1; patch.map.hud = 1;
+    render.hudStandard = 85;
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    render.stream(true);
+    await until('on', () => c.renderStatus && c.canChangeHudSize());
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS]);
+    c.close();
+});
+
 test('a patch with the cluster map URL without the arrival-time card prompts CarPlay\'s Patch button, which writes it', async (render, patch) => {
     const c = control();
     c.open();

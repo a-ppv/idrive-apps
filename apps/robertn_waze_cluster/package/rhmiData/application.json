@@ -14,6 +14,13 @@
         "hmi": [
           "ID7"
         ]
+      },
+      {
+        "applicationFilePath": "./uiDescriptions/ID8/application.xml",
+        "uiDescriptionFilePath": "./uiDescriptions/ID8/uiDescription.json",
+        "hmi": [
+          "ID8"
+        ]
       }
     ],
     "stringBundleUuid": "560bd190-63c3-41fe-854b-dbfa2772a314",
@@ -23,7 +30,8 @@
         "stringsPath": "./variantGroups/Common/texts",
         "resourcesPath": "./variantGroups/Common/images",
         "hmi": [
-          "ID7"
+          "ID7",
+          "ID8"
         ],
         "brands": [
           "BMW"

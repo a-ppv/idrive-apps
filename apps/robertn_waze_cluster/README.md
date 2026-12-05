@@ -1,11 +1,12 @@
 # Maps on cluster
 
 Shows your phone's navigation map on the instrument cluster of a BMW with
-iDrive 7. It can also show it on the head-up display (experimental).
+iDrive 7, or iDrive 8 with CarPlay. It can also show it on the head-up
+display (experimental).
 
 - **CarPlay:** Waze, Apple Maps or Google Maps. During a route, Apple Maps
   and Google Maps also show their arrival-time card on the cluster.
-- **Android Auto:** Google Maps.
+- **Android Auto:** Google Maps, on iDrive 7.
 
 Whether your car and its software are supported can differ for CarPlay and
 Android Auto. The app's **Status** for each tells you.
@@ -199,12 +200,17 @@ the same `{n}`, and every HMI language its text file.
 | Android Auto not supported | ![](docs/main-aa-unsupported.png) |
 | A change waiting for a restart | ![](docs/main-restart-pending-aa.png) ![](docs/main-restart-pending.png) |
 | The Logs page | ![](docs/logs-page.png) |
+| iDrive 8: General | ![](docs/id8-main-general.png) |
+| iDrive 8: HUD | ![](docs/id8-main-hud.png) |
+| iDrive 8: CarPlay and Android Auto, on a cluster that shows the map itself | ![](docs/id8-main-carplay.png) |
+| iDrive 8: the Logs page | ![](docs/id8-logs-page.png) |
 
 ### Build and test
 
 ```sh
 node tools/test_control.js           # the socket client against fake sockets
 node tools/test_page.js              # the page against a fake SDK and HMI
+WOC_PAGE_HMI=ID8 node tools/test_page.js   # the same with iDrive 8's page
 node tools/test_profiles.js          # the driver profiles against fake sockets and SessionManager
 node tools/test_i18n.js              # every language: its words, placeholders, RHMI text files
 node tools/build.js                  # robertn_waze_cluster@<version>.src.tgz

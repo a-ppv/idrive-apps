@@ -1,6 +1,6 @@
 # idrive-apps
 
-Apps for the iDrive 7 head unit of a BMW, installed from the
+Apps for the iDrive 7 and iDrive 8 head units of a BMW, installed from the
 [mgu Store](https://github.com/robertnisipeanu/mgu-store).
 
 ## Maps on cluster
