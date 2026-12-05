@@ -274,9 +274,9 @@ void MapFeed::remake_layer()
 }
 
 /* Where the map goes on a target of tw x th: the kit's fitted rect, or on
- * the HUD with a size set, that width (the picture's shape kept, at most the
- * HUD's height), centred; on the HUD then moved by the offset, held inside
- * the scene. */
+ * the HUD with a size set (or the F Series HUD's 480x240), that width (the
+ * picture's shape kept, at most the HUD's height), centred; on the HUD then
+ * moved by the offset, held inside the scene. */
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
@@ -284,7 +284,10 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
     crk::QuadRect q;
     /* iDrive 8's HUD scene is the HUD's map box itself: the default is the
      * widest size, not the kit's fitted box */
-    const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct : client_.backend == "id8" ? kHudMaxPct : 0;
+    const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
+    const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct
+                         : client_.backend == "id8" ? kHudMaxPct
+                         : f_series ? kHudStandardPct : 0;
     if (!pct) {
         q = crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
     } else {

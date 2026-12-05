@@ -23,6 +23,14 @@ std::string parked_reason(Holder h)
     return h == Holder::None ? std::string("parked") : std::string("parked behind ") + holder_name(h);
 }
 
+/* A stalled fetch at kStartTimeoutMs, for its INCIDENT line. */
+std::string stall_text(bool accepted)
+{
+    return std::string(accepted ? "fetch accepted but never completed"
+                                : "no answer after a stalled fetch") +
+           " in " + std::to_string((long long)SlotManager::kStartTimeoutMs) + " ms";
+}
+
 }  // namespace
 
 const int64_t SlotManager::kTakeOverMs[6] = {1500, 1500, 1500, 1500, 10000, 30000};
@@ -708,6 +716,17 @@ bool SlotManager::subscribed(uint64_t scene_id) const
     return s != subs_.end() && !s->second.empty();
 }
 
+bool SlotManager::other_fetched(int i) const
+{
+    for (size_t j = 0; j < t_.size(); j++) {
+        const TargetState s = t_[j].status.state;
+        if ((int)j != i && (s == TargetState::Shown || s == TargetState::Lingering || s == TargetState::Parked ||
+                            (s == TargetState::Loaded && t_[j].load_done)))
+            return true;
+    }
+    return false;
+}
+
 bool SlotManager::settled(int i, int64_t now_ms) const
 {
     auto r = released_.find(specs_[i].scene_id);
@@ -899,7 +918,7 @@ void SlotManager::tick_loaded(int i, int64_t now_ms, bool *poll_slots)
         port_->no_answer(spec, now_ms);
         take_down(i, now_ms);
         if (stalled)
-            stalled_fetch(i, accepted, now_ms);
+            stalled_fetch(i, stall_text(accepted), now_ms);
         wait(i, Holder::None, true, accepted ? "fetch accepted, never completed" : "no answer from the display", now_ms);
         return;
     }
@@ -1309,6 +1328,12 @@ void SlotManager::on_refused(uint64_t scene_id, Refusal r, const std::string &wh
             h = Holder::Stock;   /* held by someone the table has not named yet */
     }
     take_down(i, now_ms);
+    /* A failed fetch of a scene no renderer is subscribed to, while the display holds no other target's fetch: the
+     * renderer may have left the participant session (the KOMBI restarting), so it counts as a stall. Another
+     * target the display shows, parks or keeps loaded proves the session works; a reconnect would only take that
+     * target down. */
+    if (r == Refusal::FetchFailed && !subscribed(specs_[i].scene_id) && !other_fetched(i))
+        stalled_fetch(i, "fetch failed (" + why + ")", now_ms);
     /* A load waits for no slot: always the ladder. */
     if (!loading && (h == Holder::Foreign || (h == Holder::Stock && !t_[i].contend)))
         wait(i, h, false, "refused: " + why, now_ms);
@@ -1657,8 +1682,10 @@ void SlotManager::tick(int64_t now_ms)
         check_alt(i, now_ms);
         Target &t = t_[i];
         const TargetSpec &spec = specs_[i];
+        if (!t.wanted)
+            t.stuck = 0;
         if (!t.wanted && !loads(i))
-            t.no_fetch = t.stuck = 0;
+            t.no_fetch = 0;
         if (holding && (t.wanted || loads(i)))
             poll_slots = true;
 
@@ -1802,7 +1829,7 @@ void SlotManager::tick(int64_t now_ms)
                 port_->no_answer(spec, now_ms);
                 take_down(i, now_ms);
                 if (stalled)
-                    stalled_fetch(i, accepted, now_ms);
+                    stalled_fetch(i, stall_text(accepted), now_ms);
                 wait(i, Holder::None, true, accepted ? "fetch accepted, never completed" : "no answer from the display",
                      now_ms);
             } else {
@@ -2041,7 +2068,7 @@ void SlotManager::verify(int i, int64_t now_ms)
         wait(i, Holder::None, true, reason, now_ms);
 }
 
-void SlotManager::stalled_fetch(int i, bool accepted, int64_t now_ms)
+void SlotManager::stalled_fetch(int i, const std::string &what, int64_t now_ms)
 {
     Target &t = t_[i];
     const TargetSpec &spec = specs_[i];
@@ -2051,10 +2078,8 @@ void SlotManager::stalled_fetch(int i, bool accepted, int64_t now_ms)
     if (t.wanted)
         t.stuck++;
     const bool fresh = t.no_fetch >= 2 && t.scene;
-    log_warn("INCIDENT target %s stalled: %s in %lld ms, %d in a row; %s; asking again on the ladder",
-             spec.name.c_str(),
-             accepted ? "fetch accepted but never completed" : "no answer after a fetch accepted and never completed",
-             (long long)kStartTimeoutMs, t.no_fetch,
+    log_warn("INCIDENT target %s stalled: %s, %d in a row; %s; asking again on the ladder", spec.name.c_str(),
+             what.c_str(), t.no_fetch,
              fresh ? "republishing its scene: unpublished, published fresh at the next request" : "its scene kept");
     if (fresh)
         drop_scene(i);
