@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+When the cluster keeps failing to load the map or HUD (as after the cluster restarts with the head unit), the renderer offers the picture again and reconnects to the cluster, instead of asking again forever with nothing on screen.
+
 ## 0.8.24
 
 The remembered upload ceiling is kept per head-unit software version only.

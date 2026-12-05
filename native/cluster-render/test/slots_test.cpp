@@ -4193,6 +4193,83 @@ static void stalled_fetches()
     calls.clear();
 }
 
+/* On the car: the KOMBI restarted with the head unit, its renderer left the
+ * RAMSES session and never joined again, and the KOMBI failed every fetch
+ * of the warm scene (E_FETCH_STATUS_FAILED, about 30 ms after the request)
+ * outside the fresh and not-ready windows. Counted as stalls: the 2nd in a
+ * row republishes the scene, every 3rd reconnects. */
+static void failed_fetches()
+{
+    Rig r;
+    int stuck = 0;
+    r.m.on_renderer_stuck = [&stuck](int64_t) { stuck++; };
+    r.m.want(0, true, true);
+    r.m.tick(r.now);
+    ok("fetch failed: published and requested", calls_are("publish map; request map"));
+    logged();
+    r.run(2500);   /* past the fresh window */
+    r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+    std::string l = logged();
+    ok("1st failure: taken down, its scene kept, the ladder's 2 s, no reconnect",
+       calls_are("release map") && r.m.published(0) && r.state(0) == TargetState::Waiting &&
+           r.m.status(0).retry_ms == r.now + 2000 && stuck == 0 &&
+           has(l, "INCIDENT target map stalled: fetch failed (E_FETCH_STATUS_FAILED), 1 in a row; its scene kept; "
+                  "asking again on the ladder"));
+    until_acquiring(r, 0);
+    ok("fetch failed: asked again with its warm scene", calls_are("request map"));
+    r.run(30);
+    r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+    l = logged();
+    ok("2nd failure in a row: its scene republished, no reconnect",
+       calls_are("release map; unpublish map") && !r.m.published(0) && stuck == 0 &&
+           has(l, "INCIDENT target map stalled: fetch failed (E_FETCH_STATUS_FAILED), 2 in a row; republishing its "
+                  "scene"));
+    until_acquiring(r, 0);
+    ok("fetch failed: the next request publishes it fresh", calls_are("publish map; request map"));
+    for (int k = 0; k < SlotManager::kFreshRetries; k++) {
+        r.run(30);
+        r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+        until_acquiring(r, 0);
+    }
+    ok("fetch failed: the fresh retries are not counted", stuck == 0 && !has(logged(), "3 in a row"));
+    joined();
+    r.run(30);
+    r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+    l = logged();
+    ok("3rd failure in a row: republished, exactly one reconnect",
+       calls_are("release map; unpublish map") && stuck == 1 &&
+           has(l, "INCIDENT target map reconnecting the RAMSES framework: 3 stalled fetches in a row"));
+
+    /* A showing starts the count over. */
+    until_acquiring(r, 0);
+    r.m.on_shown(kMapScene, r.now);
+    r.run(40000);
+    r.m.on_lost(kMapScene, "fetch removed", r.now);
+    r.run(15000);   /* past the not-ready window */
+    until_acquiring(r, 0);
+    logged();
+    r.run(30);
+    r.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+    ok("fetch failed after a showing: 1 in a row again, its scene kept",
+       r.m.published(0) && stuck == 1 && has(logged(), "1 in a row; its scene kept"));
+
+    Rig s;   /* the renderer subscribed to the scene: the session works, nothing counted */
+    s.m.on_renderer_stuck = [&stuck](int64_t) { stuck++; };
+    stuck = 0;
+    s.m.want(0, true, true);
+    s.m.tick(s.now);
+    s.m.on_subscription(kMapScene, true, false, kRenderer, s.now);
+    logged();
+    for (int k = 0; k < 2 * SlotManager::kReconnectAfter; k++) {
+        s.run(2500);
+        s.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", s.now);
+        until_acquiring(s, 0, 60000);
+    }
+    ok("fetch failed with the renderer subscribed: the ladder alone",
+       stuck == 0 && s.m.published(0) && !has(logged(), "stalled"));
+    calls.clear();
+}
+
 /* The first request after the display service comes up waits for the stock
  * HMI's content in the slot table, 10 s at most; at once when it is there. */
 static void boot_hold()
@@ -4986,6 +5063,7 @@ int main()
     keep_panel_and_hud();
     keep_guide();
     stalled_fetches();
+    failed_fetches();
     boot_hold();
     preload_load_and_map();
     preload_untouched();
