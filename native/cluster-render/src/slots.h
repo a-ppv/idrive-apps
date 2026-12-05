@@ -158,9 +158,11 @@
  *   asked for again on the ladder as any no answer, and counted, as is any
  *   no answer that follows a counted one. So is a fetch the display fails
  *   (Refusal::FetchFailed) outside the fresh and not-ready retries while no
- *   renderer is subscribed to the scene: the KOMBI's renderer, gone from the
- *   participant session as the KOMBI restarted, never joined again, and
- *   the KOMBI failed every fetch (seen on the car). From the second in a
+ *   renderer is subscribed to the scene and no other target holds a
+ *   fetch (other_fetched: a session that serves one works):
+ *   the KOMBI's renderer, gone from the participant session as the KOMBI
+ *   restarted, never joined again, and the KOMBI failed every fetch (seen
+ *   on the car; the cause is INFERRED). From the second in a
  *   row its scene is unpublished, so the next request publishes it fresh;
  *   every kReconnectAfter-th in a row of a wanted target (a load nothing wants
  *   never counts) the unit reconnects its RAMSES framework
@@ -168,7 +170,8 @@
  *   every later fetch of the participant session until a new one. The
  *   count starts over when a fetch of the target completes (on_fetched),
  *   when it is shown, while nothing wants it and no preload layer loads
- *   it, and when the display service goes away. A reconnect, for this or for a target not rendered (below),
+ *   it (the reconnect count while nothing wants it), and when the display
+ *   service goes away. A reconnect, for this or for a target not rendered (below),
  *   goes at most once per kReconnectGapMs.
  * - Rendering: the display's renderer subscribes to a scene it is to draw,
  *   which the RAMSES client logs (ramses_console.h). A target the display
@@ -838,6 +841,8 @@ private:
      * and its renderer has unsubscribed, or neither is awaited any longer. */
     bool settled(int i, int64_t now_ms) const;
     bool subscribed(uint64_t scene_id) const;
+    /* Another target than i holds a fetch the display completed: the participant session works. */
+    bool other_fetched(int i) const;
     /* A missing subscription of t's scene would have been read (console_live_since, watch_ms). */
     bool watching(const Target &t, int64_t now_ms) const;
     int64_t gap(int i) const { return t_[i].fresh_retry ? kFreshRetryMs : kMinRequestGapMs; }

@@ -716,6 +716,17 @@ bool SlotManager::subscribed(uint64_t scene_id) const
     return s != subs_.end() && !s->second.empty();
 }
 
+bool SlotManager::other_fetched(int i) const
+{
+    for (size_t j = 0; j < t_.size(); j++) {
+        const TargetState s = t_[j].status.state;
+        if ((int)j != i && (s == TargetState::Shown || s == TargetState::Lingering || s == TargetState::Parked ||
+                            (s == TargetState::Loaded && t_[j].load_done)))
+            return true;
+    }
+    return false;
+}
+
 bool SlotManager::settled(int i, int64_t now_ms) const
 {
     auto r = released_.find(specs_[i].scene_id);
@@ -1317,9 +1328,11 @@ void SlotManager::on_refused(uint64_t scene_id, Refusal r, const std::string &wh
             h = Holder::Stock;   /* held by someone the table has not named yet */
     }
     take_down(i, now_ms);
-    /* A failed fetch of a scene no renderer is subscribed to: the renderer may have left the participant session
-     * (the KOMBI restarting), so it counts as a stall. */
-    if (r == Refusal::FetchFailed && !subscribed(specs_[i].scene_id))
+    /* A failed fetch of a scene no renderer is subscribed to, while the display holds no other target's fetch: the
+     * renderer may have left the participant session (the KOMBI restarting), so it counts as a stall. Another
+     * target the display shows, parks or keeps loaded proves the session works; a reconnect would only take that
+     * target down. */
+    if (r == Refusal::FetchFailed && !subscribed(specs_[i].scene_id) && !other_fetched(i))
         stalled_fetch(i, "fetch failed (" + why + ")", now_ms);
     /* A load waits for no slot: always the ladder. */
     if (!loading && (h == Holder::Foreign || (h == Holder::Stock && !t_[i].contend)))
@@ -1669,8 +1682,10 @@ void SlotManager::tick(int64_t now_ms)
         check_alt(i, now_ms);
         Target &t = t_[i];
         const TargetSpec &spec = specs_[i];
+        if (!t.wanted)
+            t.stuck = 0;
         if (!t.wanted && !loads(i))
-            t.no_fetch = t.stuck = 0;
+            t.no_fetch = 0;
         if (holding && (t.wanted || loads(i)))
             poll_slots = true;
 

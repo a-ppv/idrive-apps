@@ -4281,6 +4281,44 @@ static void failed_fetches()
     }
     ok("fetch failed with the renderer subscribed: the ladder alone",
        stuck == 0 && s.m.published(0) && !has(logged(), "stalled"));
+
+    Rig o;   /* another target shown: the session works, nothing counted, the shown target left alone */
+    o.m.on_renderer_stuck = [&stuck](int64_t) { stuck++; };
+    stuck = 0;
+    o.m.want(2, true, false);
+    o.m.tick(o.now);
+    o.m.on_shown(kPanelScene, o.now);
+    o.m.want(0, true, true);
+    o.m.tick(o.now);
+    logged();
+    for (int k = 0; k < 2 * SlotManager::kReconnectAfter; k++) {
+        o.run(2500);
+        o.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", o.now);
+        until_acquiring(o, 0, 60000);
+    }
+    ok("fetch failed with another target shown: the ladder alone, that target still shown",
+       stuck == 0 && o.m.published(0) && !has(logged(), "stalled") && o.state(2) == TargetState::Shown);
+
+    Rig c;   /* stalls while wanted, then a time not wanted (still preloaded): the reconnect count starts over */
+    c.port.preloads_ok = true;
+    c.m.on_renderer_stuck = [&stuck](int64_t) { stuck++; };
+    stuck = 0;
+    c.m.want(0, true, true, true, true, true);
+    c.m.tick(c.now);
+    for (int k = 0; k < SlotManager::kReconnectAfter - 1; k++) {
+        c.run(2500);
+        c.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", c.now);
+        until_acquiring(c, 0, 60000);
+    }
+    c.m.want(0, false, false, true, true, true);
+    c.run(100);
+    c.m.want(0, true, true, true, true, true);
+    until_acquiring(c, 0, 60000);
+    logged();
+    c.run(2500);
+    c.m.on_refused(kMapScene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", c.now);
+    ok("wanted again after a time not wanted: no reconnect at its next failure",
+       stuck == 0 && has(logged(), "stalled"));
     calls.clear();
 }
 

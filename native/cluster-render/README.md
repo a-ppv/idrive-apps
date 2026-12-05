@@ -200,7 +200,9 @@ Every client's layers on a target are drawn in that target's scene.
   at once.
 - **Stalled fetches** (iDrive 7). A fetch the KOMBI accepts and does not
   complete within 5 s, or a request after one that gets no answer, is asked
-  for again on the retry steps. From the second in a row the scene is published again, and every third in a row
+  for again on the retry steps. So is a fetch the KOMBI keeps failing while
+  it holds none of the service's other scenes, as after the KOMBI restarts
+  with the head unit. From the second in a row the scene is published again, and every third in a row
   the service reconnects to RAMSES, at most once a minute. Each is logged
   as an `INCIDENT` line.
 
