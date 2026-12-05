@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Installs on iDrive 8 too, where Hide BMW's turn box is unavailable.
+Installs on iDrive 8 too, with CarPlay: the cluster shows the map itself, Cluster map reads Shown by the cluster, and the map's settings and the HUD map are unavailable there.
 
 ## 0.6.21
 

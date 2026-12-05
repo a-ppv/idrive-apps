@@ -102,6 +102,7 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Âm thanh có thể bị ngắt. Trên iPhone, hãy tắt rồi bật lại Wi-Fi.",
     "Own settings for this driver": "Cài đặt riêng cho người lái này",
     "Driver profile can't be read": "Không thể đọc hồ sơ người lái",
-    "Keep HUD map over BMW's pop-ups": "Giữ bản đồ trên HUD phía trên cửa sổ bật lên của BMW"
+    "Keep HUD map over BMW's pop-ups": "Giữ bản đồ trên HUD phía trên cửa sổ bật lên của BMW",
+    "Shown by the cluster": "Hiển thị bởi bảng đồng hồ"
   }
 }

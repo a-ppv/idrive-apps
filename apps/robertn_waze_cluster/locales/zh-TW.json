@@ -104,6 +104,7 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "音訊可能中斷。請在 iPhone 上關閉再開啟 Wi-Fi。",
     "Own settings for this driver": "此駕駛的專屬設定",
     "Driver profile can't be read": "無法讀取駕駛設定檔",
-    "Keep HUD map over BMW's pop-ups": "HUD 地圖保持在 BMW 彈出視窗之上"
+    "Keep HUD map over BMW's pop-ups": "HUD 地圖保持在 BMW 彈出視窗之上",
+    "Shown by the cluster": "由儀表板顯示"
   }
 }

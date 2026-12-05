@@ -102,6 +102,7 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Lyden kan falde ud. Slå Wi-Fi fra og til på din iPhone.",
     "Own settings for this driver": "Egne indstillinger for denne fører",
     "Driver profile can't be read": "Førerprofilen kan ikke læses",
-    "Keep HUD map over BMW's pop-ups": "Behold kort i HUD over BMW's pop-ups"
+    "Keep HUD map over BMW's pop-ups": "Behold kort i HUD over BMW's pop-ups",
+    "Shown by the cluster": "Vises af instrumentpanelet"
   }
 }

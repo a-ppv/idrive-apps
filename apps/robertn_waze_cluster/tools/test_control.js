@@ -644,15 +644,24 @@ test('an older full-frame safe area prompts CarPlay\'s Patch button, which write
     c.close();
 });
 
-test('the HUD map size on iDrive 8: Standard counts as the render\'s 85 %, the widest step', async (render, patch) => {
-    render.hud = 1; patch.map.hud = 1;
-    render.hudStandard = 85;
+test('iDrive 8: the patch current with no geometry of ours (the cluster gives it), the map shown by the cluster; a geometry other than the wanted one prompts CarPlay\'s Patch button', async (render, patch) => {
+    render.hide = null;
+    render.guideDisabled = 1;
+    render.hud = null;
     const c = control();
     c.open();
-    await until('connected', () => c.connectedRender() && c.connectedPatch());
-    render.stream(true);
-    await until('on', () => c.renderStatus && c.canChangeHudSize());
-    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS]);
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.announce('native', 'Shown by the cluster');
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null, res_want: null, safe_want: null });
+    await until('current', () => c.statusText() === 'Status: Patched' && c.mapText() === 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.canEnable(), false);
+    assert.strictEqual(c.canChooseShownOn(), false, 'the render\'s settings greyed');
+    /* A geometry of ours where the build wants the cluster's (another tool's or an earlier patch). */
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '840x720', safe: '840x720+0+0', res_want: null, safe_want: null });
+    await until('outdated', () => c.statusText() === 'Status: Update needed' && c.canEnable());
+    /* The daemon's wanted geometry decides, not iDrive 7's. */
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '1000x500', safe: '500x300+250+100', res_want: '1000x500', safe_want: '500x300+250+100' });
+    await until('wanted', () => c.statusText() === 'Status: Patched');
     c.close();
 });
 

@@ -169,7 +169,6 @@ class FakeRender extends LineServer {
         if (this.hud !== null) {
             Object.assign(s, { cluster: this.cluster, hud: this.hud, hud_state: this.hud ? this.hudState || this.state : 'off',
                 hud_width_pct: this.hudWidth || 0, hud_x: this.hudX || 0, hud_y: this.hudY || 0 });
-            if (this.hudStandard) s.hud_standard_pct = this.hudStandard;
             if (this.hudKeep !== null) s.hud_keep_shown = this.hudKeep;
         }
         if (this.hide !== null) {

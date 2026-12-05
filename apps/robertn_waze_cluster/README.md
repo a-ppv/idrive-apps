@@ -1,8 +1,8 @@
 # Maps on cluster
 
 Shows your phone's navigation map on the instrument cluster of a BMW with
-iDrive 7, or iDrive 8 with CarPlay. It can also show it on the head-up
-display (experimental).
+iDrive 7, or iDrive 8 with CarPlay. On iDrive 7 it can also show it on the
+head-up display (experimental).
 
 - **CarPlay:** Waze, Apple Maps or Google Maps. During a route, Apple Maps
   and Google Maps also show their arrival-time card on the cluster.
