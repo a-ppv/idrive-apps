@@ -18,7 +18,10 @@
  * (patch/carplay_patch.js --sink/--capture), after the patch advertises the 2nd
  * display and makes CarPlay self-start the stream (PATCH.md Edits 1 and 3). It
  * receives on the media bus (avb_stream, the AVB capture mode), a local UDP
- * socket (udp_port) and the FIFO. README.md. */
+ * socket (udp_port) and the FIFO. README.md.
+ *
+ * On iDrive 8 the cluster draws CarPlay's map itself; the service shows the
+ * map on the HUD alone, from the same stream (id8_hud.h). */
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -39,6 +42,7 @@
 #include "opt_in.h"
 #include "guide_setting.h"
 #include "head_unit.h"
+#include "id8_hud.h"
 #include "log.h"
 #include "block_pack.h"
 #include "map_feed.h"
@@ -78,6 +82,7 @@ std::string status_line(const FeedStatus &s)
            ",\"cluster\":" + (s.cluster ? "1" : "0") +
            ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
            ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
+           (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            /* only while hosted: otherwise the line is as it always was */
@@ -86,7 +91,8 @@ std::string status_line(const FeedStatus &s)
 
 class Server : public Control::Handler {
 public:
-    Server(MapFeeds *feeds, GuideSetting *guide) : feeds_(feeds), guide_(guide) {}
+    /* id8: the cluster draws its own map, so the cluster stays on (id8_hud.h) */
+    Server(MapFeeds *feeds, GuideSetting *guide, bool id8) : feeds_(feeds), guide_(guide), id8_(id8) {}
     void set_control(Control *c) { control_ = c; }
 
     /* cluster and hud turn the map on each off or on ("on"), hud also sizes
@@ -103,7 +109,10 @@ public:
             log_info("guide: BMW's turn box %s while the map shows", guide_->hide() ? "hidden" : "shown");
             feeds_->set_guide_hold(guide_->hide());
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
-            feeds_->set_cluster(on->second == "1");
+            if (!id8_)
+                feeds_->set_cluster(on->second == "1");
+            else if (on->second == "0")
+                log_warn("cluster: iDrive 8's cluster draws the map itself; it stays on");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
                                     keep != msg.end())) {
             if (on != msg.end()) {
@@ -176,6 +185,7 @@ public:
 private:
     MapFeeds *feeds_;
     GuideSetting *guide_;
+    bool id8_;
     Control *control_ = nullptr;
     uint64_t log_seq_ = 0;
     std::string last_;
@@ -195,16 +205,24 @@ int serve(Config cfg)
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
     vc.drm_device = cfg.str("drm_device");
-    if (!cfg.size("tex_size", &vc.tex_width, &vc.tex_height)) {
-        log_error("tex_size must be WxH");
+    /* iDrive 8: the HUD's part of the cluster display's picture (id8_hud.h) */
+    const bool id8 = head_unit_generation() == 8;
+    const std::string tex_key = id8 ? "id8_tex_size" : "tex_size", crop_key = id8 ? "id8_src_crop" : "src_crop";
+    if (!cfg.size(tex_key.c_str(), &vc.tex_width, &vc.tex_height)) {
+        log_error("%s must be WxH", tex_key.c_str());
         return 1;
     }
     if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
-        log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
+        log_error("%s %ux%u: %s", tex_key.c_str(), vc.tex_width, vc.tex_height, e);
         return 1;
     }
-    if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
-        log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (const char *why = parse_source_crop(cfg.str(crop_key.c_str()), &vc.src_crop))
+        log_warn("%s = %s is ignored: %s; the whole picture is the map", crop_key.c_str(), cfg.str(crop_key.c_str()).c_str(),
+                 why);
+    if (id8)
+        log_info("iDrive 8: the cluster draws CarPlay's map itself; the HUD map from %s, its %s scaled to %ux%u",
+                 vc.avb_stream.c_str(), cfg.str(crop_key.c_str()).empty() ? "whole picture" : cfg.str(crop_key.c_str()).c_str(),
+                 vc.tex_width, vc.tex_height);
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -297,8 +315,8 @@ int serve(Config cfg)
 
     std::string err;
     VideoProducer producer(vc);
-    MapFeeds feed(fc, cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
-    Server server(&feed, &guide);
+    MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
+    Server server(&feed, &guide, id8);
     Control control(&server);
     server.set_control(&control);
     if (!control.listen(cfg.str("socket_path"), (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8),
@@ -410,9 +428,12 @@ int serve(Config cfg)
         const bool status_due = last_status_report < 0 || now - last_status_report >= 500 ||
                                 control_ev || renderer_ev || stream_changed || status_write_due;
         if (status_due) {
-            const FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
-            active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
+            FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
+            /* iDrive 8's cluster feed is always off: only the HUD's counts there */
+            active = live || control.owner_fd() >= 0 || (fs.state != "idle" && !(id8 && fs.state == "off")) ||
                      (fs.hud_state != "off" && fs.hud_state != "idle");
+            if (id8)
+                native_cluster(&fs);
             status = status_line(fs);
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
@@ -551,6 +572,8 @@ void define_keys(Config *cfg)
     cfg->define("drm_device", "/dev/dri/renderD128");
     cfg->define("tex_size", "1088x480");
     cfg->define("src_crop", "");
+    cfg->define("id8_tex_size", "612x352");
+    cfg->define("id8_src_crop", "1920x900:502,192,916,526");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");
     cfg->define("dirty_settle_ms", "1000");
@@ -616,7 +639,7 @@ int main(int argc, char **argv)
             why = head_unit_vsomeip3_refused();
         if (!why.empty())
             return serve_refused(cfg, why);
-        return head_unit_generation() == 8 ? serve_native(cfg) : serve(cfg);
+        return serve(cfg);
     }
     if (i + 2 == argc && !std::strcmp(argv[i], "bench-pack"))
         return bench_pack(cfg, argv[i + 1]);

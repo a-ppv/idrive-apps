@@ -39,22 +39,18 @@ std::string refused_status(const std::string &why)
            "\"refused\":" + json_escape("not supported on this car (" + why + ")") + ",\"guide_disabled\":1}";
 }
 
-std::string native_status()
-{
-    return "{\"ev\":\"status\",\"state\":\"native\",\"target\":\"\",\"page\":\"\",\"reason\":\"Shown by the cluster\",\"guide_disabled\":1}";
-}
-
 int head_unit_generation(const std::string &mainapp21)
 {
     struct stat st;
     return stat(mainapp21.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? 8 : 7;
 }
 
-namespace {
-
-/* Holds the control socket and gives each owner `status` until stopped. */
-int serve_idle(const cld::Config &cfg, const std::string &status)
+int serve_refused(const cld::Config &cfg, const std::string &why)
 {
+    if (cfg.has("log_file"))
+        cld::log_to_file(cfg.str("log_file"), cld::log_file_cap(cfg.num("log_file_kb")), "waze-on-cluster", WOC_VERSION);
+    log_warn("%s: no capture, no decode, nothing sent to the cluster renderer; the service stays idle", why.c_str());
+    const std::string status = refused_status(why);
     write_sibling_file(cfg.str("fifo_path"), "status.json", status);
 
     struct sigaction sa;
@@ -86,28 +82,6 @@ int serve_idle(const cld::Config &cfg, const std::string &status)
     }
     log_info("stopped");
     return 0;
-}
-
-void log_file(const cld::Config &cfg)
-{
-    if (cfg.has("log_file"))
-        cld::log_to_file(cfg.str("log_file"), cld::log_file_cap(cfg.num("log_file_kb")), "waze-on-cluster", WOC_VERSION);
-}
-
-}  // namespace
-
-int serve_refused(const cld::Config &cfg, const std::string &why)
-{
-    log_file(cfg);
-    log_warn("%s: no capture, no decode, nothing sent to the cluster renderer; the service stays idle", why.c_str());
-    return serve_idle(cfg, refused_status(why));
-}
-
-int serve_native(const cld::Config &cfg)
-{
-    log_file(cfg);
-    log_info("iDrive 8: the cluster decodes and draws CarPlay's map itself; no capture, no decode, nothing sent to the cluster renderer");
-    return serve_idle(cfg, native_status());
 }
 
 }  // namespace woc

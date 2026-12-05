@@ -598,8 +598,11 @@ chain, which nothing but carplay's converter ties to the coding:
 - NavController forwards those requests and the status to carplay
   (`ProjectedModeGuiding`, `streamCommandChanged`).
 - carplay's `requestStream(const ProjectedModeStreamConfig&)` starts the
-  stream once the decoder status is 1, sized and laid out as asked
-  (`resizeStream`, carplay.conf's view and safe areas for the layout), to
+  stream once the decoder status is 1, laid out as asked: the picture
+  stays the display's 1920x900, and `resizeStream` picks the view and safe
+  areas of carplay.conf for the size asked (wider than 1106: a road
+  layout, else sport; taller than 475: without a Check Control message,
+  else with one; only `carplay_bmw_m.conf` has more than one), to
   AVB stream 15 (`avb://media_transport.avb_streaming.15`, `?` and
   `AVB_URL_OPTIONS`), with ShowUI's URL from `2ND_VIDEO_MAIN_SUGGEST_URL`
   and `SHOW_UI_OPTIONS` (`showCompass=user&showETA=yes&showSpeedLimit=no`).
@@ -609,9 +612,10 @@ chain, which nothing but carplay's converter ties to the coding:
 
 Hmi8 is not part of it: its CarPlay applet has no cluster content (its
 projected-mode cluster widget is Android Auto's). So the stream, its size,
-its safe area and when it shows are the IC box's, as on a car coded 9, and
-this tool's render stays idle on iDrive 8 (`state: "native"`, the app's
-`Cluster map: Shown by the cluster`). What only a car can show: whether an
+its safe area and when it shows are the IC box's, as on a car coded 9.
+This tool's render draws nothing on iDrive 8's cluster (`state: "native"`,
+the app's `Cluster map: Shown by the cluster`); it joins the stream as one
+more receiver for the HUD map alone (README.md "The HUD on iDrive 8"). What only a car can show: whether an
 IC box in a car coded 7 asks for and decodes the stream as one coded 9
 does.
 

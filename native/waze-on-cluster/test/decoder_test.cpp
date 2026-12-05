@@ -106,13 +106,14 @@ struct Run {
     uint32_t ow = 1088, oh = 480;    /* the size every frame comes at */
     OutputPart part;                 /* and the part it is (set_part) */
 
-    explicit Run(const char *crop, unsigned level_bits = 0, bool gpu_copy = false)
+    explicit Run(const char *crop, unsigned level_bits = 0, bool gpu_copy = false, uint32_t w = 1088, uint32_t h = 480)
+        : ow(w), oh(h)
     {
         calls.clear();
         SourceCrop c;
         parse_source_crop(crop, &c);
         std::string err;
-        if (!dec.init("/dev/null", 1088, 480, level_bits, gpu_copy, &err, c))
+        if (!dec.init("/dev/null", w, h, level_bits, gpu_copy, &err, c))
             fprintf(stderr, "init: %s\n", err.c_str());
     }
     Decoder::FrameSink sink()
@@ -154,6 +155,8 @@ struct Run {
 };
 
 const char *const kAndroidAutoCrop = "1280x720:0,0,1280,564";
+/* iDrive 8: the HUD's part of the cluster display (id8_hud.h) */
+const char *const kId8Crop = "1920x900:502,192,916,526";
 
 }  // namespace
 
@@ -239,6 +242,20 @@ int main()
         /* The compatible SPS's picture is waited for once, to find it needs
          * another rect; Android Auto's six are waited for. */
         expect(count("decode-sync") == 7, "the waits: android auto's pictures and the change");
+    }
+    {
+        /* iDrive 8: the cluster display's 1920x900 stream cropped to the
+         * HUD's part, scaled to 612x352; a stream of another size (an IC
+         * box given the mid display's 1920x720) whole; each change of size
+         * a new sequence set up for its rect, back to the crop. */
+        Run r(kId8Crop, 0, false, 612, 352);
+        r.sequence("1920x900", 3, 10);
+        r.sequence("1920x720", 2, 20);
+        r.sequence("1920x900", 2, 30);
+        expect(r.pictures == std::vector<uint8_t>({10, 11, 12, 20, 21, 30, 31}), "iDrive 8: every picture of each size");
+        expect(count("vpp 502,192,916,526") == 5 && count("vpp 0,0,1920,720") == 2, "iDrive 8: 1920x900 cropped, 1920x720 whole");
+        expect(count("init 1920x900") == 2 && count("init 1920x720") == 1, "iDrive 8: a sequence set up for each change of size");
+        expect(count("vpp-init 502,192,916,526") == 2 && count("vpp-init 0,0,1920,720") == 1, "iDrive 8: VPP set up for each rect");
     }
     {
         /* A compatible SPS that makes a sequence croppable: a larger stream,
