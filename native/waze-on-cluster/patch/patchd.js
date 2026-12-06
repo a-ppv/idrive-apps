@@ -48,8 +48,14 @@
  *                                   the capture service's log ("capture")
  *                                   (to the asker, read-only). LOGS_SOCK
  *                                   (root:systemd-journal, 0660: Save logs)
- *                                   takes this command alone, one a connection,
- *                                   and answers with the lines and health only
+ *                                   takes this command and kombi-net alone, one
+ *                                   a connection; to logs it answers with the
+ *                                   lines and health only
+ *                  {"cmd":"kombi-net"}   LOGS_SOCK only: kombi-net.txt's text
+ *                                   (logs_extra.js kombiNet), collected now
+ *                                   by read-only, time-bounded commands, one
+ *                                   collection at a time; the asker closing
+ *                                   or patchd stopping kills it
  *                  {"cmd":"cluster","on":0|1}
  *                  {"cmd":"hud","on":0|1}
  *                  {"cmd":"hud-size","hud_width_pct":0|20..100}   (over 85 saved as 85)
@@ -1672,6 +1678,7 @@ function captureCheck() {
 function quit() {
     if (quitting) return;
     quitting = true;
+    if (kombiAbort) { var a = kombiAbort; kombiAbort = null; a(); }
     if (dltRetryTimer) { clearTimeout(dltRetryTimer); dltRetryTimer = null; }
     if (dltProc) { try { dltProc.kill('SIGTERM'); } catch (e) {} }
     journalTimers.splice(0).forEach(clearTimeout);
@@ -2545,10 +2552,28 @@ function logsReply(sock) {
     });
 }
 
-/* LOGS_SOCK: one {"cmd":"logs"} a connection, answered and closed; nothing
- * else is read from it, and its clients get no other message. The reply is
- * the rings alone (logsRings), at once: Save logs reads the patches' state
- * itself. */
+/* The kombi-net collection under way (logs_extra.js kombiNet's abort), or
+ * null. */
+var kombiAbort = null;
+var KOMBI_SOCK_MS = 40000;
+
+function kombiNetReply(sock) {
+    function answer(text) { reply(sock, { ev: 'kombi-net', text: text }); sock.end(); }
+    if (quitting) return answer('(patchd is stopping)\n');
+    if (kombiAbort) return answer('(another collection is under way)\n');
+    sock.setTimeout(KOMBI_SOCK_MS);
+    var abort = require('./logs_extra.js').kombiNet(function (text) {
+        if (kombiAbort === abort) kombiAbort = null;
+        if (text !== null) answer(text);
+    });
+    kombiAbort = abort;
+    sock.on('close', function () { if (kombiAbort === abort) { kombiAbort = null; abort(); } });
+}
+
+/* LOGS_SOCK: one {"cmd":"logs"} or {"cmd":"kombi-net"} a connection,
+ * answered and closed; nothing else is read from it, and its clients get no
+ * other message. The logs reply is the rings alone (logsRings), at once:
+ * Save logs reads the patches' state itself. */
 function acceptLogs(sock) {
     var buf = '', asked = false;
     sock.setEncoding('utf8');
@@ -2561,6 +2586,7 @@ function acceptLogs(sock) {
         var msg = null;
         try { msg = JSON.parse(buf.slice(0, i)); } catch (e) { /* not a request */ }
         asked = true;
+        if (msg && msg.cmd === 'kombi-net') return kombiNetReply(sock);
         if (!msg || msg.cmd !== 'logs') { sock.destroy(); return; }
         reply(sock, logsRings());
         sock.end();

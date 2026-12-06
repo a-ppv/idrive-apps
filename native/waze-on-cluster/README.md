@@ -288,12 +288,12 @@ journal, patchd's CarPlay and DLT lines and the DLT capture's own log
 (`patchd-logs.json`), the status files, the patchers' state and the head
 unit's restart records.
 `kombi-net.txt` shows the head unit's link to the cluster (KOMBI), whose
-display service the map needs, as it was when the Logs page opened: a ping
-of the cluster, strongSwan's IPsec associations (`ipsec statusall`) and
-journal, the kernel's IPsec counters, the head unit's sockets to the
-cluster and vsomeipd's lines about services coming and going. Each command
-only reads and is stopped after 5 s; SPIs, long hex runs and hex dumps are
-left out. The cluster's fault codes are not read.
+display service the map needs, as it is when you press Save logs:
+strongSwan's IPsec associations (`ipsec statusall`) and journal, the
+kernel's IPsec counters, the head unit's sockets to the cluster, vsomeipd's
+lines about services coming and going, and a ping of the cluster. Each
+command only reads and is stopped after 5 s; SPIs, long hex runs and hex
+dumps are left out. The cluster's fault codes are not read.
 `incidents.txt` lists the tools' `INCIDENT` lines (each time the map was
 lost), the boots and the time of the export, oldest first. Every file is
 scrubbed before it goes in: VINs, MAC addresses, IP addresses outside the
