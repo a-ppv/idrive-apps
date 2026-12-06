@@ -939,6 +939,94 @@ static const crs::VideoParams *map_video(Rig &r)
     return l && std::string(l->kind()) == "video" ? &static_cast<const crs::VideoLayer *>(l)->video() : nullptr;
 }
 
+/* The cluster and the HUD both on, a moving map, the cap at 2500 KB/s (as a
+ * car remembers it): the HUD's moving frames its share cannot cover go
+ * packed, so the HUD keeps its 10 a second and the cluster most of the
+ * rest; the HUD alone, with the whole budget, goes exact. */
+static void hud_and_cluster_share()
+{
+    Rig b(false, 6000, false, true, true);
+    b.feed.reset();
+    b.sc.targets[2].share = true;
+    b.sc.budget.max_bps = 2500 * 1024;
+    b.start();
+    FeedConfig fc;
+    fc.socket = b.path;
+    fc.video.level_bits = 0;
+    fc.hud_width_pct = 70;   /* 560x244 on the 800x480 HUD */
+    MapFeeds feeds(fc, true, true, 10);
+    feeds.set_stream(true, false, Picture::Shown);
+    std::vector<uint8_t> spare;
+    int seed = 0;
+    /* a new picture every 33 ms, each unlike the last in every tile */
+    const auto pump = [&](int64_t ms) {
+        for (int64_t t = 0; t < ms; t += 5) {
+            b.now += 5;
+            if (t % 33 < 5) {
+                spare = atlas(++seed);
+                feeds.offer(&spare, (uint64_t)b.now, b.now);
+            }
+            for (int round = 0; round < 400; round++) {
+                std::vector<pollfd> fds;
+                const size_t first = b.svc->poll_fds(&fds);
+                const int n = ::poll(fds.data(), fds.size(), 0);
+                b.port.tick(b.now);
+                b.svc->after_poll(fds, first, b.now);
+                const bool pending = (feeds.cluster() && feeds.cluster()->wants_write()) ||
+                                     (feeds.hud_feed() && feeds.hud_feed()->wants_write());
+                const bool busy = scaling(feeds, b.now);
+                if (busy)
+                    usleep(1000);
+                feeds.poll(b.now);
+                if (round > 0 && n <= 0 && !pending && !busy)
+                    break;
+            }
+        }
+    };
+    const auto video = [&](int target) -> const crs::VideoLayer * {
+        for (const crs::Layer *x : b.svc->compositor().layers())
+            if (x->target() == target && std::string(x->kind()) == "video")
+                return static_cast<const crs::VideoLayer *>(x);
+        return nullptr;
+    };
+    /* the layer's frames sent and of them packed */
+    const auto counts = [&](int target, unsigned long long *packed) {
+        unsigned long long sent = 0;
+        *packed = 0;
+        if (const crs::VideoLayer *l = video(target)) {
+            const std::string s = l->stats();
+            std::sscanf(s.c_str(), "%llu sent", &sent);
+            const size_t at = s.find(" rects, ");
+            if (at != std::string::npos)
+                std::sscanf(s.c_str() + at + 8, "%llu packed", packed);
+        }
+        return sent;
+    };
+    pump(3000);
+    unsigned long long cp0, hp0;
+    const unsigned long long c0 = counts(0, &cp0), h0 = counts(2, &hp0);
+    pump(10000);
+    unsigned long long cp1, hp1;
+    const unsigned long long c1 = counts(0, &cp1), h1 = counts(2, &hp1);
+    const crs::VideoLayer *hud = video(2);
+    char name[240];
+    std::snprintf(name, sizeof name,
+                  "both, moving, cap 2500 KB/s: the HUD's frames packed when its share falls short (%llu of %llu "
+                  "in 10 s), the HUD at 10 a second, the cluster at %llu a second",
+                  hp1 - hp0, h1 - h0, (c1 - c0) / 10);
+    ok(name, hud && hud->video().pan_blocks && hp1 - hp0 >= (h1 - h0) / 2 && h1 - h0 >= 90 && (c1 - c0) / 10 >= 7);
+
+    feeds.set_cluster(false);
+    pump(3000);
+    unsigned long long hp2, hp3;
+    const unsigned long long h2 = counts(2, &hp2);
+    pump(10000);
+    const unsigned long long h3 = counts(2, &hp3);
+    std::snprintf(name, sizeof name, "the HUD alone, moving: the whole budget, its frames exact (%llu of %llu packed)",
+                  hp3 - hp2, h3 - h2);
+    ok(name, h3 - h2 >= 90 && hp3 - hp2 <= (h3 - h2) / 10);
+}
+
 /* always_packed: 0 (the default), the layer without always_packed, a still map
  * exact; 1, every update packed, the still map's too, never the exact atlas
  * or back to it; with hosted_vpp_scale, the VPP-made part packed; a host's
@@ -1833,6 +1921,7 @@ int main()
     guide_hold();
     show_off();
     only_what_is_needed();
+    hud_and_cluster_share();
     {   /* (its own scope: the names of the rest of main) */
     /* ---- MapFeeds: the cluster, and the HUD's copy when it is on ---- */
     Rig b(false, 6000, false, true, true);

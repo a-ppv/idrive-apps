@@ -267,7 +267,10 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 - **The HUD's share.** While `hud` has a layer, its layers and assets write
   from up to half of the budget, only as much as they spend; what the HUD
   leaves goes to the cluster. With the cluster idle the HUD gets the whole
-  cap. Together they never exceed it.
+  cap. Together they never exceed it. A new HUD video frame (with
+  `pan_blocks`) also goes as packed blocks while the cluster's side of the
+  budget is in debt, so a moving map on both keeps the HUD at its rate and
+  leaves the cluster most of the cap.
 - Video tiles wholly covered by opaque layers drawn above them are not
   written while they stay hidden (`src/occlusion.h`). Opaque means a video,
   or an image where its pixels have alpha 255, drawn unturned, unanimated
