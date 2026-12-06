@@ -134,6 +134,8 @@ public:
     /* The bytes that may go now, as of the last ready(); negative: the
      * debt still to repay. Unlimited: INT64_MAX. */
     int64_t allowance() const { return rate() == 0 ? INT64_MAX : allowance_; }
+    /* A share pacer (share_of). */
+    bool share() const { return source_ != nullptr; }
     /* A share pacer whose source is in debt, as of the last ready(): the
      * source wrote more than it held and its next write waits. (A source
      * at 0 while the share holds the whole burst writes nothing.) */

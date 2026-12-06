@@ -26,13 +26,12 @@ void MapFeeds::follow()
         fc.target = "hud";
         fc.rect = MapRect();   /* map_rect is the cluster's */
         fc.video.fps = hud_fps_;
-        /* pan_blocks as the cluster's: a moving HUD map whose exact frame
-         * its share cannot cover goes as packed blocks, a third of the bytes
-         * (1/4 of a cluster frame's packing at the HUD's size), so with
-         * both shown neither starves the other; alone the HUD has the whole
-         * budget and goes exact */
+        /* pan_blocks as the cluster's: while the cluster's writes wait for
+         * the budget, a moving HUD frame goes as packed blocks, a third of
+         * the bytes, so with both shown neither starves the other; alone,
+         * the HUD goes exact */
         fc.vpp_scale = false;   /* the HUD scales whole frames */
-        fc.always_packed = false;   /* and goes exact (cluster map only) */
+        fc.always_packed = false;   /* cluster map only */
         hud_.reset(new MapFeed(fc));
         hud_->set_stream(live_, frozen_, picture_);
         hud_->changed(id_);

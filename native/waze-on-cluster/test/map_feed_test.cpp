@@ -942,7 +942,7 @@ static const crs::VideoParams *map_video(Rig &r)
 /* The cluster and the HUD both on, a moving map, the cap at 2500 KB/s (as a
  * car remembers it): the HUD's moving frames its share cannot cover go
  * packed, so the HUD keeps its 10 a second and the cluster most of the
- * rest; the HUD alone, with the whole budget, goes exact. */
+ * rest; the HUD alone goes exact, past the cap too. */
 static void hud_and_cluster_share()
 {
     Rig b(false, 6000, false, true, true);
@@ -958,12 +958,16 @@ static void hud_and_cluster_share()
     feeds.set_stream(true, false, Picture::Shown);
     std::vector<uint8_t> spare;
     int seed = 0;
-    /* a new picture every 33 ms, each unlike the last in every tile */
+    /* a new picture every 33 ms, each unlike the last in every byte, its
+     * colour planes too */
     const auto pump = [&](int64_t ms) {
         for (int64_t t = 0; t < ms; t += 5) {
             b.now += 5;
             if (t % 33 < 5) {
-                spare = atlas(++seed);
+                spare.resize(1088 * 720);
+                seed++;
+                for (size_t i = 0; i < spare.size(); i++)
+                    spare[i] = (uint8_t)((i / 5 + seed * 17) & 0xff);
                 feeds.offer(&spare, (uint64_t)b.now, b.now);
             }
             for (int round = 0; round < 400; round++) {
@@ -1025,6 +1029,19 @@ static void hud_and_cluster_share()
     std::snprintf(name, sizeof name, "the HUD alone, moving: the whole budget, its frames exact (%llu of %llu packed)",
                   hp3 - hp2, h3 - h2);
     ok(name, h3 - h2 >= 90 && hp3 - hp2 <= (h3 - h2) / 10);
+
+    /* the largest HUD map (85%, 680x300): more than the cap at 10 a second,
+     * still exact, as many as the budget takes */
+    feeds.set_hud_width(85);
+    pump(3000);
+    unsigned long long hp4, hp5;
+    const unsigned long long h4 = counts(2, &hp4);
+    pump(10000);
+    const unsigned long long h5 = counts(2, &hp5);
+    std::snprintf(name, sizeof name,
+                  "the HUD alone at 85%%, moving, past the cap: its frames exact (%llu of %llu packed)", hp5 - hp4,
+                  h5 - h4);
+    ok(name, h5 - h4 >= 60 && hp5 == hp4);
 }
 
 /* always_packed: 0 (the default), the layer without always_packed, a still map
