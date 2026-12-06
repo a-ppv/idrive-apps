@@ -940,8 +940,8 @@ static const crs::VideoParams *map_video(Rig &r)
 }
 
 /* The cluster and the HUD both on, a moving map, the cap at 2500 KB/s (as a
- * car remembers it): the HUD's moving frames its share cannot cover go
- * packed, so the HUD keeps its 10 a second and the cluster most of the
+ * car remembers it): the HUD's moving frames go packed while the
+ * cluster's writes wait, so the HUD keeps its 10 a second and the cluster most of the
  * rest; the HUD alone goes exact, past the cap too. */
 static void hud_and_cluster_share()
 {
@@ -1015,7 +1015,7 @@ static void hud_and_cluster_share()
     const crs::VideoLayer *hud = video(2);
     char name[240];
     std::snprintf(name, sizeof name,
-                  "both, moving, cap 2500 KB/s: the HUD's frames packed when its share falls short (%llu of %llu "
+                  "both, moving, cap 2500 KB/s: the HUD's frames packed while the cluster waits (%llu of %llu "
                   "in 10 s), the HUD at 10 a second, the cluster at %llu a second",
                   hp1 - hp0, h1 - h0, (c1 - c0) / 10);
     ok(name, hud && hud->video().pan_blocks && hp1 - hp0 >= (h1 - h0) / 2 && h1 - h0 >= 90 && (c1 - c0) / 10 >= 7);
