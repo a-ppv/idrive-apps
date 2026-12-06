@@ -473,26 +473,32 @@ test('versions: nothing goes below the highest version of a component ever publi
     const high = highWater({ components: [{ id: 'a', version: '1.0.2', highest: '1.0.4' }, { id: 'b', version: '2.0.0' }] },
         ['a@1.0.3', 'b@2.0.1', 'catalog', 'b@x']);
     assert.deepStrictEqual(high, { a: '1.0.4', b: '2.0.1' }, 'the catalog\'s highest, its versions and the tags');
-    assert.match(regression({ id: 'a', version: '1.0.3' }, '1.0.4', []), /older than 1\.0\.4, the highest version of a published/);
-    assert.match(regression({ id: 'a', version: '1.0.4' }, '1.0.4', []), /was published before and its release is gone/);
-    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4']), null, 'its release there: completed');
-    assert.strictEqual(regression({ id: 'a', version: '1.0.5' }, '1.0.4', []), null);
-    assert.strictEqual(regression({ id: 'n', version: '0.0.1' }, undefined, []), null);
+    assert.match(regression({ id: 'a', version: '1.0.3' }, '1.0.4', [], true), /older than 1\.0\.4, the highest version of a published/);
+    assert.match(regression({ id: 'a', version: '1.0.4' }, '1.0.4', [], false), /was published before and its release is gone/);
+    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4'], false), null, 'its release there: completed');
+    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', [], true), null, 'as its tag left it: a new folder or repository');
+    assert.strictEqual(regression({ id: 'a', version: '1.0.5' }, '1.0.4', [], false), null);
+    assert.strictEqual(regression({ id: 'n', version: '0.0.1' }, undefined, [], false), null);
     const e = { id: 'a', version: '1.0.2' };
     assert.ok(setHighest(e, '1.0.4') && e.highest === '1.0.4' && !setHighest(e, '1.0.4') && setHighest(e, '0.9.0') && e.highest === '1.0.2');
     let r = versionRepo();
     r.change('native/a/hook.js', 'console.log(1);\n', 'Fix.');
     const got = (steps) => steps.map((p) => `${p.c.id}@${p.version}`).join();
     assert.strictEqual(got(plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0', highest: '1.0.7' }] }, [])), 'a@1.0.8');
-    assert.strictEqual(got(plan(components(r.root), [], r.root, null, ['a@1.0.5'])), 'a@1.0.6', 'a release of the target counts');
+    assert.strictEqual(got(plan(components(r.root), [], r.root, null, [{ tag: 'a@1.0.5', draft: true }])), 'a@1.0.6',
+        'a release of the target counts, a draft too');
     r = versionRepo();
     r.g(['tag', 'a@1.2.0']);
     r.change('native/a/hook.js', 'console.log(1);\n', 'Fix.');
     assert.strictEqual(got(plan(components(r.root), [], r.root)), 'a@1.2.1', 'a tag above component.json counts');
     r = versionRepo();
     r.g(['tag', '-d', 'a@1.0.0']);
-    assert.strictEqual(got(plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [])), 'a@1.0.1',
-        'a published version whose tag is gone gets the next one');
+    const done = plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [{ tag: 'a@1.0.0', draft: false }]);
+    assert.ok(got(done) === 'a@1.0.0' && done[0].level === 'new', 'without its tag here, its release there: kept, to complete');
+    const steps = plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [{ tag: 'a@1.0.0', draft: true }]);
+    assert.strictEqual(got(steps), 'a@1.0.1', 'a published version whose tag is gone (its release a draft) gets the next one');
+    writePlan(r.root, steps);
+    assert.ok(r.log().startsWith('# Changelog\n\n## Unreleased\n\n## 1.0.1\n\nNo changes.\n\n## 1.0.0\n'), r.log());
 });
 
 let failed = 0;

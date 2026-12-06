@@ -145,9 +145,10 @@ const targets = {
         listedUrl(entry) {
             return entry.artifact.url;
         },
-        /* The tags <id>@<version> of the artifacts in the folder. */
-        releaseTags() {
-            return fs.existsSync(WHERE) ? fs.readdirSync(WHERE).map((n) => (/^(.+@\d+\.\d+\.\d+)\.tgz$/.exec(n) || [])[1]).filter(Boolean) : [];
+        /* The artifacts in the folder, as releases { tag: <id>@<version>, draft: false }. */
+        releases() {
+            return (fs.existsSync(WHERE) ? fs.readdirSync(WHERE) : []).map((n) => (/^(.+@\d+\.\d+\.\d+)\.tgz$/.exec(n) || [])[1])
+                .filter(Boolean).map((tag) => ({ tag, draft: false }));
         },
         uploadArtifact(entry, file) {
             fs.mkdirSync(WHERE, { recursive: true });
@@ -180,11 +181,12 @@ const targets = {
                 fs.rmSync(dir, { recursive: true, force: true });
             }
         },
-        /* The tag of every release of the repository, drafts too (a
+        /* Every release of the repository, { tag, draft }: drafts too (a
          * release whose tag was deleted is one). */
-        releaseTags() {
+        releases() {
             try {
-                return gh(['api', '--paginate', `repos/${WHERE}/releases?per_page=100`, '--jq', '.[].tag_name']).split('\n').filter(Boolean);
+                return gh(['api', '--paginate', `repos/${WHERE}/releases?per_page=100`, '--jq', '.[] | "\\(.tag_name) \\(.draft)"'])
+                    .split('\n').filter(Boolean).map((l) => ({ tag: l.split(' ')[0], draft: l.split(' ')[1] === 'true' }));
             } catch (e) {
                 throw new Error(`cannot list the releases of ${WHERE}: ${String(e.stderr || e.message).trim()}`);
             }
@@ -255,7 +257,7 @@ module.exports = {
     published,
     preflight: (dryRun) => chosen().preflight(dryRun),
     listedUrl: (entry) => chosen().listedUrl(entry),
-    releaseTags: () => chosen().releaseTags(),
+    releases: () => chosen().releases(),
     uploadArtifact: (entry, file) => chosen().uploadArtifact(entry, file),
     uploadCatalogAsset: (file) => chosen().uploadCatalogAsset(file),
     uploadCatalog: (catalogFile) => chosen().uploadCatalog(catalogFile)

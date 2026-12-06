@@ -55,7 +55,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MGU_PUBLISH: github:${{ github.repository }}
-          MGU_PUBLISH_VISIBILITY: any
           COMPONENTS: ${{ inputs.components }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com

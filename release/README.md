@@ -33,8 +33,14 @@ the greatest of the published catalog's `version` and `highest` of it, its
 tags `<id>@x.y.z` and the target's releases (drafts too), so a deleted
 release or tag leaves the catalog's `highest` and a lost catalog leaves
 the tags. `stamp` steps from that highest when it is above the tree's
-version, and `publish` refuses a version not above it, except one whose
-release is there to complete. An app's package tree is `package/`; the build names it
+version; a version at or below it without its tag here gets the patch
+after it ("No changes." where its CHANGELOG has nothing new), unless its
+release is there to complete. It reads the published catalog and releases
+only with `MGU_PUBLISH` set (the Release workflow); without it, the tags.
+`publish` refuses a version not above it, except that version itself
+while its release is there to complete (not a draft) or while its
+component is as its tag left it (a new folder or repository: the same
+source gives the same bytes). An app's package tree is `package/`; the build names it
 `<id>@<version>` inside the package.
 
 One version has exactly one artifact. Builds run on `git archive HEAD` with
