@@ -57,7 +57,7 @@ function unit(waitMs, marker) {
     t.env = Object.assign({}, process.env, {
         PATH: path.join(d, 'bin') + path.delimiter + process.env.PATH,
         WOC_PATCH_SOCK: t.sock, WOC_CARPLAY: path.join(d, 'carplay'), WOC_AAPD: path.join(d, 'none'),
-        WOC_AAPD_CONF: path.join(d, 'none'), WOC_CODING: path.join(d, 'none'), WOC_PROC_MOUNTS: path.join(d, 'mounts'),
+        WOC_AAPD_CONF: path.join(d, 'none'), WOC_KOMBI: path.join(d, 'none'), WOC_PROC_MOUNTS: path.join(d, 'mounts'),
         WOC_MOUNT: '/usr/bin/true', WOC_UNIT_DIRS: path.join(d, 'units'), WOC_CAPTURE_SOCK: path.join(d, 'none.sock'),
         WOC_DLT_RECEIVE: path.join(d, 'none'), WOC_DLT_RETRY_MS: '600000', WOC_REMOUNT_LOCK: path.join(d, 'shm', 'remount.lock'),
         WOC_STATE_DIR: path.join(d, 'var'), WOC_REBOOT_CMD: nsm + ' --requestRestart 7 --normal',
@@ -73,8 +73,10 @@ function daemon(t) {
     c.stdout.on('data', function (b) { log += b; });
     c.stderr.on('data', function (b) { log += b; });
     return new Promise(function (resolve, reject) {
+        /* The log line, not the socket's file: the file is there from bind(),
+         * a moment before listen(), and a connect in between is refused. */
         (function wait(n) {
-            if (!fs.existsSync(t.sock)) {
+            if (log.indexOf('patchd listening on') < 0) {
                 if (n > 200) { reject(new Error('patchd did not listen: ' + log)); return; }
                 setTimeout(function () { wait(n + 1); }, 50);
                 return;

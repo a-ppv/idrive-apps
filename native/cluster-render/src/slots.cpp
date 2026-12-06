@@ -23,6 +23,14 @@ std::string parked_reason(Holder h)
     return h == Holder::None ? std::string("parked") : std::string("parked behind ") + holder_name(h);
 }
 
+/* A stalled fetch at kStartTimeoutMs, for its INCIDENT line. */
+std::string stall_text(bool accepted)
+{
+    return std::string(accepted ? "fetch accepted but never completed"
+                                : "no answer after a stalled fetch") +
+           " in " + std::to_string((long long)SlotManager::kStartTimeoutMs) + " ms";
+}
+
 }  // namespace
 
 const int64_t SlotManager::kTakeOverMs[6] = {1500, 1500, 1500, 1500, 10000, 30000};
@@ -186,14 +194,15 @@ static const char kPopupReason[] = "a stock pop-up shows in its place";
 /* The HMI's route guidance (HmiMain3D's roadbook scenes,
  * CRbIcRemoteActivityBase::getSceneID): on the HUD 0x01000200, 0x01000201,
  * 0x01000210 (BMW's guidance) and 0x01000211; on the cluster 0x01000300,
- * 0x01000301, 0x01000310-0x01000314 (0x01000310: the turn box) and
- * 0x01000360. No target gives way to them in its yield slots. */
+ * 0x01000301 and 0x01000310-0x01000314 (0x01000310: the turn box). No
+ * target gives way to them in its yield slots. The HMI's assisted driving
+ * view (0x01000360, Kombi_SichtAbsichtScene, in 0x111) is not guidance. */
 static bool is_guidance(uint64_t content)
 {
     switch (content) {
     case 0x01000200: case 0x01000201: case 0x01000210: case 0x01000211:
     case 0x01000300: case 0x01000301: case 0x01000310: case 0x01000311:
-    case 0x01000312: case 0x01000313: case 0x01000314: case 0x01000360:
+    case 0x01000312: case 0x01000313: case 0x01000314:
         return true;
     default:
         return false;
@@ -451,6 +460,76 @@ void SlotManager::move_hold(int i, uint64_t slot, const std::string &why, int64_
         set(i, TargetState::Idle, Holder::None, "", now_ms);
 }
 
+void SlotManager::end_alt(int i, const char *why)
+{
+    TargetSpec &spec = specs_[i];
+    if (!spec.alt_slot)
+        return;
+    log_info("target %s: stays in slot 0x%llx for the rest of the process, no move to 0x%llx: %s; slot 0x%llx %s",
+             spec.name.c_str(), (unsigned long long)spec.slot, (unsigned long long)spec.alt_slot, why,
+             (unsigned long long)spec.slot, rows_text(spec.slot).c_str());
+    spec.alt_slot = 0;
+    t_[i].alt_since_ms = -1;
+    status_gen_++;
+}
+
+void SlotManager::end_alts(const char *why)
+{
+    for (size_t i = 0; i < specs_.size(); i++)
+        end_alt((int)i, why);
+}
+
+void SlotManager::check_alt(int i, int64_t now_ms)
+{
+    TargetSpec &spec = specs_[i];
+    Target &t = t_[i];
+    if (!spec.alt_slot)
+        return;
+    const int own = slot_status(spec.slot), alt = slot_status(spec.alt_slot);
+    if (own > 0) {
+        end_alt(i, "its slot reported enabled");
+        return;
+    }
+    if (alt <= 0) {
+        t.alt_since_ms = -1;
+        return;
+    }
+    if (t.alt_since_ms < 0)
+        t.alt_since_ms = now_ms;
+    if (now_ms - t.alt_since_ms < kAltMs)
+        return;
+    std::string yields;
+    char b[24];
+    for (uint64_t s : spec.alt_yield_slots) {
+        std::snprintf(b, sizeof b, "0x%llx", (unsigned long long)s);
+        yields += (yields.empty() ? "" : ",") + std::string(b);
+    }
+    log_info("target %s: moves to its alternate slot 0x%llx, %ux%u, yield slots %s, for the rest of the process: the "
+             "slot table has reported it enabled and slot 0x%llx %s for %lld ms, 0x%llx never enabled since the start; "
+             "slot 0x%llx %s",
+             spec.name.c_str(), (unsigned long long)spec.alt_slot, spec.alt_width, spec.alt_height,
+             yields.empty() ? "none" : yields.c_str(), (unsigned long long)spec.slot,
+             own < 0 ? "not listed" : "disabled", (long long)(now_ms - t.alt_since_ms),
+             (unsigned long long)spec.slot, (unsigned long long)spec.alt_slot, rows_text(spec.alt_slot).c_str());
+    take_down(i, now_ms);
+    drop_scene(i);
+    /* A new target, every count from 0, nothing wanted: its clients' layers
+     * are of the old size until they connect again; the next pass's wants
+     * are of what is left. */
+    Target fresh;
+    fresh.since_ms = now_ms;
+    t = fresh;
+    spec.alt_from = spec.slot;
+    spec.slot = spec.alt_slot;
+    spec.width = spec.alt_width;
+    spec.height = spec.alt_height;
+    spec.yield_slots = spec.alt_yield_slots;
+    spec.alt_slot = 0;
+    status_gen_++;
+    if (on_retarget)
+        on_retarget(i, now_ms);
+}
+
 void SlotManager::note_ahead(int i)
 {
     auto it = slots_.find(specs_[i].slot);
@@ -523,6 +602,8 @@ void SlotManager::log_incident(int i, TargetState s, Holder h, const std::string
     log_warn("INCIDENT target %s lost: %s%s, since-shown %lld s", specs_[i].name.c_str(), why.c_str(), budget.c_str(),
              (long long)(t.incident_shown_ms / 1000));
     t.incident_logged = true;
+    if (s == TargetState::Unavailable)
+        gone_logged_ = true;
 }
 
 void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason, int64_t now_ms, int64_t retry_ms)
@@ -633,6 +714,17 @@ bool SlotManager::subscribed(uint64_t scene_id) const
 {
     auto s = subs_.find(scene_id);
     return s != subs_.end() && !s->second.empty();
+}
+
+bool SlotManager::other_fetched(int i) const
+{
+    for (size_t j = 0; j < t_.size(); j++) {
+        const TargetState s = t_[j].status.state;
+        if ((int)j != i && (s == TargetState::Shown || s == TargetState::Lingering || s == TargetState::Parked ||
+                            (s == TargetState::Loaded && t_[j].load_done)))
+            return true;
+    }
+    return false;
 }
 
 bool SlotManager::settled(int i, int64_t now_ms) const
@@ -832,7 +924,7 @@ void SlotManager::tick_loaded(int i, int64_t now_ms, bool *poll_slots)
         port_->no_answer(spec, now_ms);
         take_down(i, now_ms);
         if (stalled)
-            stalled_fetch(i, accepted, now_ms);
+            stalled_fetch(i, stall_text(accepted), now_ms);
         wait(i, Holder::None, true, accepted ? "fetch accepted, never completed" : "no answer from the display", now_ms);
         return;
     }
@@ -966,6 +1058,8 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
     slots_.clear();
     away_.clear();
     disabled_.clear();
+    for (Target &t : t_)
+        t.alt_since_ms = -1;   /* the reports start over */
     if (up) {
         available_since_ms_ = now_ms;
         boot_hold_ = port_->slot_table();
@@ -994,6 +1088,7 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
     }
     for (Target &t : t_)
         t.verdict = false;
+    gone_logged_ = false;
     /* The display is gone, and with it every mapping: nothing to release. */
     for (size_t i = 0; i < t_.size(); i++) {
         t_[i].requested = false;
@@ -1006,6 +1101,9 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
         set((int)i, t_[i].wanted ? TargetState::Unavailable : TargetState::Idle, Holder::None,
             t_[i].wanted ? "display service not available" : "", now_ms);
     }
+    if (gone_logged_ && on_display_gone)
+        on_display_gone(now_ms);
+    gone_logged_ = false;
 }
 
 void SlotManager::on_shown(uint64_t scene_id, int64_t now_ms)
@@ -1022,6 +1120,7 @@ void SlotManager::on_shown(uint64_t scene_id, int64_t now_ms)
     charge_resend(i, now_ms);
     t_[i].lost_parked = false;
     t_[i].unmapped_ms = -1;
+    end_alt(i, "shown there");
     set(i, TargetState::Shown, Holder::Us, "", now_ms);
     Target &t = t_[i];
     t.remap = t.from_load = t.lock_takeover = false;
@@ -1237,6 +1336,12 @@ void SlotManager::on_refused(uint64_t scene_id, Refusal r, const std::string &wh
             h = Holder::Stock;   /* held by someone the table has not named yet */
     }
     take_down(i, now_ms);
+    /* A failed fetch of a scene no renderer is subscribed to, while the display holds no other target's fetch: the
+     * renderer may have left the participant session (the KOMBI restarting), so it counts as a stall. Another
+     * target the display shows, parks or keeps loaded proves the session works; a reconnect would only take that
+     * target down. */
+    if (r == Refusal::FetchFailed && !subscribed(specs_[i].scene_id) && !other_fetched(i))
+        stalled_fetch(i, "fetch failed (" + why + ")", now_ms);
     /* A load waits for no slot: always the ladder. */
     if (!loading && (h == Holder::Foreign || (h == Holder::Stock && !t_[i].contend)))
         wait(i, h, false, "refused: " + why, now_ms);
@@ -1583,10 +1688,13 @@ void SlotManager::tick(int64_t now_ms)
 
     for (size_t k = 0; k < specs_.size(); k++) {
         const int i = (int)k;
+        check_alt(i, now_ms);
         Target &t = t_[i];
         const TargetSpec &spec = specs_[i];
+        if (!t.wanted)
+            t.stuck = 0;
         if (!t.wanted && !loads(i))
-            t.no_fetch = t.stuck = 0;
+            t.no_fetch = 0;
         if (holding && (t.wanted || loads(i)))
             poll_slots = true;
 
@@ -1629,10 +1737,10 @@ void SlotManager::tick(int64_t now_ms)
             continue;
         }
 
-        /* A stock pop-up in a slot the target gives way to, or (on such a
-         * target: the HUD) stock content parked behind it while it doesn't
-         * contend: out of the display at once and not asked for until it has
-         * gone. */
+        /* Stock content shown in a slot the target gives way to (a pop-up,
+         * the assisted driving view), or (on such a target) stock content
+         * parked behind it while it doesn't contend: out of the display at
+         * once and not asked for until it has gone. */
         if (!spec.yield_slots.empty()) {
             if (t.wanted && popup_blocks(i, now_ms)) {
                 if (s == TargetState::Acquiring || s == TargetState::Parked || s == TargetState::Shown ||
@@ -1730,7 +1838,7 @@ void SlotManager::tick(int64_t now_ms)
                 port_->no_answer(spec, now_ms);
                 take_down(i, now_ms);
                 if (stalled)
-                    stalled_fetch(i, accepted, now_ms);
+                    stalled_fetch(i, stall_text(accepted), now_ms);
                 wait(i, Holder::None, true, accepted ? "fetch accepted, never completed" : "no answer from the display",
                      now_ms);
             } else {
@@ -1891,6 +1999,8 @@ int64_t SlotManager::wake_in_ms(int64_t now_ms) const
         }
         if (t.unmapped_ms >= 0)
             at(t.unmapped_ms + kNotMappedMs);
+        if (specs_[i].alt_slot && t.alt_since_ms >= 0)
+            at(t.alt_since_ms + kAltMs);
         auto r = released_.find(specs_[i].scene_id);
         if ((t.wanted || loads((int)i)) && r != released_.end() && !settled((int)i, now_ms))
             at(r->second + kConfirmMs);
@@ -1903,7 +2013,7 @@ bool SlotManager::at_rest() const
     for (size_t i = 0; i < specs_.size(); i++) {
         const Target &t = t_[i];
         if (t.status.state != TargetState::Idle || t.wanted || loads((int)i) || t.requested || t.loaded || t.kept ||
-            t.remap || t.unmapped_ms >= 0 || t.verdict)
+            t.remap || t.unmapped_ms >= 0 || t.verdict || (specs_[i].alt_slot && t.alt_since_ms >= 0))
             return false;
     }
     return true;
@@ -1967,7 +2077,7 @@ void SlotManager::verify(int i, int64_t now_ms)
         wait(i, Holder::None, true, reason, now_ms);
 }
 
-void SlotManager::stalled_fetch(int i, bool accepted, int64_t now_ms)
+void SlotManager::stalled_fetch(int i, const std::string &what, int64_t now_ms)
 {
     Target &t = t_[i];
     const TargetSpec &spec = specs_[i];
@@ -1977,10 +2087,8 @@ void SlotManager::stalled_fetch(int i, bool accepted, int64_t now_ms)
     if (t.wanted)
         t.stuck++;
     const bool fresh = t.no_fetch >= 2 && t.scene;
-    log_warn("INCIDENT target %s stalled: %s in %lld ms, %d in a row; %s; asking again on the ladder",
-             spec.name.c_str(),
-             accepted ? "fetch accepted but never completed" : "no answer after a fetch accepted and never completed",
-             (long long)kStartTimeoutMs, t.no_fetch,
+    log_warn("INCIDENT target %s stalled: %s, %d in a row; %s; asking again on the ladder", spec.name.c_str(),
+             what.c_str(), t.no_fetch,
              fresh ? "republishing its scene: unpublished, published fresh at the next request" : "its scene kept");
     if (fresh)
         drop_scene(i);

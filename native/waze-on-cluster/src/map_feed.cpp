@@ -48,9 +48,18 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         status_asked_ = false;
         target_states_.clear();   /* each target's comes again on this connection */
         log_info("render: connected to the cluster renderer (%s; %s)", client_.backend.c_str(), client_.targets.c_str());
+        /* the target's size in this hello other than the one the layer was
+         * made for (cluster-render's HUD found to be the F Series one) */
+        uint32_t tw = 0, th = 0;
+        const bool resized = layer_ && target_size(client_.targets, cfg_.target, &tw, &th) &&
+                             (tw != made_w_ || th != made_h_);
+        if (resized)
+            log_info("render: %s is %ux%u now (was %ux%u): the map's layer made again for it", cfg_.target.c_str(),
+                     tw, th, made_w_, made_h_);
         if (!layer_) {
             make_layer();
-        } else if ((cfg_.always_packed && unpacked_why_ != kOddSize &&
+        } else if (resized ||
+                   (cfg_.always_packed && unpacked_why_ != kOddSize &&
                     (unpacked_why_ == nullptr) != client_.takes_always_packed()) ||
                    layer_fresh_ != client_.takes_fresh_ms()) {
             /* a cluster-render that takes always_packed or fresh_ms now, or
@@ -109,6 +118,8 @@ void MapFeed::make_layer()
         log_error("render: %s", refused_.c_str());
         return;
     }
+    made_w_ = tw;
+    made_h_ = th;
     show_due_ = false;
     refused_.clear();
     layer_state_ = "stalled";
@@ -263,15 +274,16 @@ void MapFeed::remake_layer()
 }
 
 /* Where the map goes on a target of tw x th: the kit's fitted rect, or on
- * the HUD with a size set, that width (the picture's shape kept, at most the
- * HUD's height), centred; on the HUD then moved by the offset, held inside
- * the scene. */
+ * the HUD with a size set (or the F Series HUD's 480x240), that width (the
+ * picture's shape kept, at most the HUD's height), centred; on the HUD then
+ * moved by the offset, held inside the scene. */
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
         return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
     crk::QuadRect q;
-    const unsigned pct = cfg_.hud_width_pct;
+    const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
+    const unsigned pct = !cfg_.hud_width_pct && f_series ? kHudStandardPct : cfg_.hud_width_pct;
     if (!pct) {
         q = crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
     } else {

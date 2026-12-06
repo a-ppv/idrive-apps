@@ -4,9 +4,10 @@
  * "Upload budget"): the bytes the layers wrote, their budget holds, the
  * average time from a frame's offer to its flush, and the deepest TCP send
  * queue among the head unit's connections with the peer it goes to. On a
- * removal the last kSeconds go to the log in one line; once a minute, a
- * summary. Nothing here steers the cap: on the car none of these rose
- * reliably before a removal (README.md). */
+ * removal, and when the display service goes away with a target shown, the
+ * last kSeconds go to the log in one line; once a minute, a summary.
+ * Nothing here steers the cap: on the car none of these rose reliably
+ * before a removal (README.md). */
 #ifndef CRS_LINK_TRACE_H
 #define CRS_LINK_TRACE_H
 

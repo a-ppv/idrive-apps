@@ -82,7 +82,39 @@ A **target** is one slot with one scene. On iDrive 7:
 |---|---|---|---|
 | `map` | 0x100 | 1088x480 | the central map area, under the gauges |
 | `panel` | 0x203 | 1920x720 | the whole cluster, over the gauges |
-| `hud` | 0x323 | 800x480 | the head-up display |
+| `hud` | 0x323, or 0x373 | 800x480, or 480x240 | the head-up display |
+
+**The HUD.** The F Series HUD (seen on a 1 Series F40) is slot 0x373,
+480x240, its pop-ups in 0x371 and 0x372. The KOMBI lists the slots of both
+HUDs, enabled (status 1 or 2) for the HUD the car has and disabled (status
+0) for the other. With `hud_slot = auto`, the default, `hud` starts on 0x323
+and moves to 0x373 for the rest of the run once the slot table has reported
+0x373 enabled and 0x323 disabled or not listed for 10 s on end. A report of
+0x323 enabled first, or `hud` shown there, keeps it on 0x323 for the run
+(logged once: `target hud: stays in slot 0x323 for the rest of the process,
+no move to 0x373: ...`), so it never moves back and forth, and a standard
+HUD's car is as before. When it moves:
+
+- the log has `target hud: moves to its alternate slot 0x373, 480x240, yield
+  slots 0x371,0x372, ...` once, and `client N (...): closed: target hud is
+  480x240 in slot 0x373 now` for each client with anything on `hud`, or
+  with nothing yet after its hello;
+- those clients connect again, and their `hello` says `hud:480x240`. Lay
+  out from the hello's size after every hello;
+- the status's target line reads `target hud: slot 0x373 scene 0x1000400
+  480x240: ... (auto: moved from 0x323)`. Before the move it ends in
+  `(auto: 0x373 480x240 once the slot table has it enabled and 0x323 not)`,
+  and that goes once 0x323 is reported enabled. The slot lines (`slot 0x373
+  status 1: ...`) show what the KOMBI reports.
+
+What is set in the local conf is taken as it is, with no move: a
+`hud_size` or `hud_yield_slots` of other values than 800x480 and
+0x321,0x322 keep `hud` on 0x323 as before `auto`, `hud_slot = 0x373`, `hud_size =
+480x240` and
+`hud_yield_slots = 0x371,0x372` force the F Series HUD, and `hud_slot =
+0x323` the standard one. `hud` takes no other slot. `hud_slot = auto` need
+not be in the local conf (it is the default); there, a cluster-render from
+before it would leave the HUD out.
 
 iDrive 8's targets are in "iDrive 8". The service's `hello` event names the
 targets and their sizes.
@@ -133,10 +165,17 @@ Every client's layers on a target are drawn in that target's scene.
   heartbeats. If the stock map still shows first, `map` takes over from it
   at once, then on its usual steps.
 - **The HUD** and **giving way.** `hud` gives way while the stock HMI shows its lists on the
-  HUD (the media source list, playlists, recent calls), and comes back
-  `hud_yield_ms` (1500) after they go; never for route guidance. A layer
-  with `yield` 0 keeps it shown over them. `hud_yield_slots = 0x321,0x322`
-  also gives way to calls and other pop-ups.
+  HUD (0x322: the media source list, playlists, recent calls) or its
+  pop-ups (0x321: calls, apps' pop-ups such as Traffic Camera Information,
+  the xOffroad and M Drift widgets), and comes back `hud_yield_ms` (1500)
+  after they go; never for route guidance. A layer with `yield` 0 keeps it
+  shown over them. On the standard HUD, `hud_yield_slots = 0x322` gives way
+  to the lists alone (it keeps `hud` on 0x323, "The HUD").
+  `map` gives way the same way
+  while the cluster shows BMW's assisted driving view (slot 0x111), as the
+  stock map does, and comes back `map_yield_ms` (1500) after it goes;
+  `map_yield_slots =` (empty) in the local conf keeps it shown under the
+  view.
 - **Guide hold** (iDrive 7, `guide_hold = 1`, the default). While `map` is
   shown and the stock HMI's CarPlay turn box (content 0x01000310) is in its
   slot (0x105 or 0x103, found by itself with `guide_slots = auto`), the
@@ -161,7 +200,9 @@ Every client's layers on a target are drawn in that target's scene.
   at once.
 - **Stalled fetches** (iDrive 7). A fetch the KOMBI accepts and does not
   complete within 5 s, or a request after one that gets no answer, is asked
-  for again on the retry steps. From the second in a row the scene is published again, and every third in a row
+  for again on the retry steps. So is a fetch the KOMBI keeps failing while
+  it holds none of the service's other scenes, as after the KOMBI restarts
+  with the head unit. From the second in a row the scene is published again, and every third in a row
   the service reconnects to RAMSES, at most once a minute. Each is logged
   as an `INCIDENT` line.
 
@@ -184,14 +225,15 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   it (each with a target shown 10 min in all and no removal) the next drive
   tries one step higher, and keeps it if that drive is clean; a removal
   there keeps the old ceiling and starts the count over. A firmware update
-  or another KOMBI variant forgets it. `upload_kb_per_s` set in the local
+  forgets it. `upload_kb_per_s` set in the local
   conf is the ceiling, and the remembered one is not used.
 - **What the log keeps.** One `INCIDENT` line each time a shown target is
   lost (why, the cap and ceiling, how long it was shown) and when it is
   back (put back after a lock, asked for in full, or shown again by the
-  cluster). On a removal, the 30 s before it second by second: KB written,
-  budget holds, offer-to-flush time and the deepest TCP send queue on the
-  head unit with its peer; once a minute, a summary of the same. In the car
+  cluster). On a removal, and when the display service goes away while a
+  target is shown, the 30 s before it second by second: KB written, budget
+  holds, offer-to-flush time and the deepest TCP send queue on the head
+  unit with its peer; once a minute, a summary of the same. In the car
   logs none of these rose reliably before a removal, so none steers the
   cap.
 - Within the cap the top layers write first. A video frame whose exact
@@ -431,9 +473,13 @@ with it (`Conflicts=`). One systemd unit serves both generations: it runs
 
 ### Supported head units
 
-Every iDrive 7 and iDrive 8 head-unit variant. On a head unit whose variant
-cannot be read (a kernel command line with no `hwvariant=`, or two that
-disagree) the service draws nothing: it stays up holding only its socket, a
+Every iDrive 7 and iDrive 8 head-unit variant, on head-unit software with
+vsomeip 3 (`libvsomeip3.so.3` in `/usr/lib`, which `cluster-render-idrive7`
+links and `cluster-render-idrive8` loads through RAMSES 27's
+`libvsomeip.so.2`; 2019 software has only vsomeip 2). On a head unit whose
+variant cannot be read (a kernel command line with no `hwvariant=`, or two
+that disagree), or whose software has no `libvsomeip3.so.3`, the service
+draws nothing: it stays up holding only its socket, a
 status request gets `not supported on this car (head unit: ...)` and any
 other message an `error` event with that reason.
 

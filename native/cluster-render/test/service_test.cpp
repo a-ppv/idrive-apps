@@ -1608,6 +1608,59 @@ static bool gauge_edited(const FakeFileScene *s, float turn)
            s->shown.visible.count("quad") && !s->shown.visible.at("quad");
 }
 
+/* hud_slot = auto on an F40-like slot table (0x323 disabled, 0x371-0x373
+ * enabled): the hello says hud:800x480 until the HUD moves to 0x373 10 s
+ * on; then the client with a layer on the HUD, and one with nothing yet,
+ * are closed, connect again with hud:480x240 in their hello, and the HUD's
+ * layer is shown in 0x373; the map's client is left alone; the status's
+ * target line names the move. */
+static void hud_auto_move()
+{
+    Rig r;
+    TargetSpec h;
+    h.name = "hud"; h.slot = 0x323; h.scene_id = 0x01000400; h.width = 800; h.height = 480; h.linger_ms = 3000;
+    h.yield_slots = {0x321, 0x322};
+    h.alt_slot = 0x373; h.alt_width = 480; h.alt_height = 240; h.alt_yield_slots = {0x371, 0x372};
+    r.sc.targets.push_back(h);
+    r.start();
+    std::vector<SlotInfo> f40;
+    for (const auto &e : std::vector<std::pair<uint64_t, uint32_t>>{
+             {0x321, 0}, {0x322, 0}, {0x323, 0}, {0x371, 1}, {0x372, 1}, {0x373, 1}}) {
+        SlotInfo s;
+        s.slot = e.first;
+        s.status = e.second;
+        f40.push_back(s);
+    }
+    r.svc->slots().on_slots(f40, r.now);
+    cr::Client a("waze-hud", r.path), b("waze-map", r.path), c("later", r.path);
+    Events ea, eb, ec;
+    ea.wire(a);
+    eb.wire(b);
+    ec.wire(c);
+    r.clients = {&a, &b, &c};
+    r.pump(50);
+    const cr::EffectOptions white{"#version 100\nvoid main(){gl_FragColor=vec4(1.0);}", "", 0};
+    cr::LayerOptions lo;
+    lo.target = "hud";
+    a.effect(lo, white);
+    lo.target = "map";
+    b.effect(lo, white);
+    r.pump(3000);
+    ok("hud auto: hud:800x480 in the hello before the move, not asked for in 0x323 (disabled)",
+       a.targets.find("hud:800x480") != std::string::npos && !r.port.row(0x323, 0x01000400) && ea.ready == 1);
+    r.pump(8000);
+    ok("hud auto: moved; the HUD's client closed and back with hud:480x240 in its hello",
+       ea.ready == 2 && a.targets.find("hud:480x240") != std::string::npos);
+    ok("hud auto: the map's client left alone", eb.ready == 1);
+    ok("hud auto: a client with nothing yet after its hello closed too, back with hud:480x240",
+       ec.ready == 2 && c.targets.find("hud:480x240") != std::string::npos);
+    r.pump(2000);
+    ok("hud auto: its layer shown in 0x373", ea.target["hud"] == "shown" && r.port.row(0x373, 0x01000400));
+    ok("hud auto: the status names the move",
+       has(r.svc->server().status_text(r.now), "target hud: slot 0x373 scene 0x1000400 480x240: shown") &&
+           r.svc->server().status_text(r.now).find("(auto: moved from 0x323)") != std::string::npos);
+}
+
 /* The HUD's layers decide whether it gives way: by default it does, to a
  * pop-up in a yield slot, and is asked for again yield_ms after it goes;
  * yield 0 keeps it shown over pop-ups, 1 gives way again; a client that
@@ -1617,7 +1670,7 @@ static void hud_yield_choice()
     Rig r;
     TargetSpec h;
     h.name = "hud"; h.slot = 0x323; h.scene_id = 0x01000400; h.width = 800; h.height = 480; h.linger_ms = 3000;
-    h.yield_slots = {0x322};   /* as cluster-render.conf ships it */
+    h.yield_slots = {0x321, 0x322};   /* as cluster-render.conf ships it */
     h.yield_ms = 1500;
     r.sc.targets.push_back(h);
     r.start();
@@ -5167,6 +5220,21 @@ int main()
         std::string first;
         std::getline(in, first);
         ok("a removal at 5000: the 30 s before logged, 4500 remembered", trace && first == "ceiling_kb 4500");
+        const uint64_t cap = lr.svc->compositor().governor().cap();
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        lr.svc->slots().on_display_gone(lr.now);
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        int traces = 0;
+        for (const std::string &l : lines)
+            traces += l.find("upload: the ") != std::string::npos && l.find(" s before, oldest first:") != std::string::npos;
+        lr.pump(1100);
+        std::ifstream in2(file);
+        std::string first2;
+        std::getline(in2, first2);
+        ok("the display service gone with a target shown: the 30 s before logged once, the cap and the ceiling kept",
+           traces == 1 && lr.svc->compositor().governor().cap() == cap && first2 == "ceiling_kb 4500");
         lr.svc.reset();
         if (std::system(("rm -rf " + dir).c_str()) != 0)
             std::printf("cleanup failed\n");
@@ -5179,6 +5247,7 @@ int main()
     guide_hold();
     guide_hold_choice();
     hud_yield_choice();
+    hud_auto_move();
     display_drops();
     loss_guard();
     shader_pacing();
