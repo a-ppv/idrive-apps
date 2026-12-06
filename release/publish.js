@@ -145,6 +145,10 @@ const targets = {
         listedUrl(entry) {
             return entry.artifact.url;
         },
+        /* The tags <id>@<version> of the artifacts in the folder. */
+        releaseTags() {
+            return fs.existsSync(WHERE) ? fs.readdirSync(WHERE).map((n) => (/^(.+@\d+\.\d+\.\d+)\.tgz$/.exec(n) || [])[1]).filter(Boolean) : [];
+        },
         uploadArtifact(entry, file) {
             fs.mkdirSync(WHERE, { recursive: true });
             fs.copyFileSync(file, path.join(WHERE, entry.artifact.name));
@@ -174,6 +178,15 @@ const targets = {
                 throw new Error(`cannot read the published catalog from ${WHERE}: ${String(e.stderr).trim()}`);
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
+            }
+        },
+        /* The tag of every release of the repository, drafts too (a
+         * release whose tag was deleted is one). */
+        releaseTags() {
+            try {
+                return gh(['api', '--paginate', `repos/${WHERE}/releases?per_page=100`, '--jq', '.[].tag_name']).split('\n').filter(Boolean);
+            } catch (e) {
+                throw new Error(`cannot list the releases of ${WHERE}: ${String(e.stderr || e.message).trim()}`);
             }
         },
         /* A published entry's artifact url as this repository lists it
@@ -242,6 +255,7 @@ module.exports = {
     published,
     preflight: (dryRun) => chosen().preflight(dryRun),
     listedUrl: (entry) => chosen().listedUrl(entry),
+    releaseTags: () => chosen().releaseTags(),
     uploadArtifact: (entry, file) => chosen().uploadArtifact(entry, file),
     uploadCatalogAsset: (file) => chosen().uploadCatalogAsset(file),
     uploadCatalog: (catalogFile) => chosen().uploadCatalog(catalogFile)

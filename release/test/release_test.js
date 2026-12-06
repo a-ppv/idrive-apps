@@ -39,7 +39,7 @@ const zlib = require('zlib');
 const cp = require('child_process');
 const { buildArtifact } = require('../tool_artifact.js');
 const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, releaseChangelog, plan, writePlan,
-    prLabels } = require('../release.js');
+    prLabels, highWater, regression, setHighest } = require('../release.js');
 const catalog = require('../catalog.js');
 
 /* The members of a tgz the packer wrote (ustar), by name. */
@@ -325,7 +325,7 @@ function versionRepo() {
         return steps.map((p) => `${p.c.id}@${p.version}`);
     };
     const json = (id) => JSON.parse(fs.readFileSync(path.join(root, 'native', id, 'component.json'), 'utf8'));
-    return { root, change, stamp, json, log: () => fs.readFileSync(path.join(root, 'native', 'a', 'CHANGELOG.md'), 'utf8') };
+    return { root, g, change, stamp, json, log: () => fs.readFileSync(path.join(root, 'native', 'a', 'CHANGELOG.md'), 'utf8') };
 }
 
 test('versions: the next version, a patch or what a label asks for', () => {
@@ -466,6 +466,33 @@ test('writePlan: regex metacharacters in a required component id match literally
     assert.deepStrictEqual(r.stamp(['b']), ['a.x@1.0.1', 'b@2.0.1']);
     assert.strictEqual(r.json('b').requires['a.x'], '1.0.1');
     assert.strictEqual(r.json('b').description, '"aZx": "next"', 'literal dot did not match aZx');
+});
+
+test('versions: nothing goes below the highest version of a component ever published', () => {
+    process.env.MGU_RELEASE_LABELS = 'off';
+    const high = highWater({ components: [{ id: 'a', version: '1.0.2', highest: '1.0.4' }, { id: 'b', version: '2.0.0' }] },
+        ['a@1.0.3', 'b@2.0.1', 'catalog', 'b@x']);
+    assert.deepStrictEqual(high, { a: '1.0.4', b: '2.0.1' }, 'the catalog\'s highest, its versions and the tags');
+    assert.match(regression({ id: 'a', version: '1.0.3' }, '1.0.4', []), /older than 1\.0\.4, the highest version of a published/);
+    assert.match(regression({ id: 'a', version: '1.0.4' }, '1.0.4', []), /was published before and its release is gone/);
+    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4']), null, 'its release there: completed');
+    assert.strictEqual(regression({ id: 'a', version: '1.0.5' }, '1.0.4', []), null);
+    assert.strictEqual(regression({ id: 'n', version: '0.0.1' }, undefined, []), null);
+    const e = { id: 'a', version: '1.0.2' };
+    assert.ok(setHighest(e, '1.0.4') && e.highest === '1.0.4' && !setHighest(e, '1.0.4') && setHighest(e, '0.9.0') && e.highest === '1.0.2');
+    let r = versionRepo();
+    r.change('native/a/hook.js', 'console.log(1);\n', 'Fix.');
+    const got = (steps) => steps.map((p) => `${p.c.id}@${p.version}`).join();
+    assert.strictEqual(got(plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0', highest: '1.0.7' }] }, [])), 'a@1.0.8');
+    assert.strictEqual(got(plan(components(r.root), [], r.root, null, ['a@1.0.5'])), 'a@1.0.6', 'a release of the target counts');
+    r = versionRepo();
+    r.g(['tag', 'a@1.2.0']);
+    r.change('native/a/hook.js', 'console.log(1);\n', 'Fix.');
+    assert.strictEqual(got(plan(components(r.root), [], r.root)), 'a@1.2.1', 'a tag above component.json counts');
+    r = versionRepo();
+    r.g(['tag', '-d', 'a@1.0.0']);
+    assert.strictEqual(got(plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [])), 'a@1.0.1',
+        'a published version whose tag is gone gets the next one');
 });
 
 let failed = 0;
