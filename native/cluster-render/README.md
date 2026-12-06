@@ -239,8 +239,7 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 - Within the cap the top layers write first. A video frame whose exact
   write the budget cannot cover (on the HUD: while the cluster's writes
   wait, below) goes as packed 4x4 blocks (with `pan_blocks`), the exact
-  picture follows when the budget allows, and only
-  the newest frame waits.
+  picture follows when the budget allows, and only the newest frame waits.
 - **Always packed.** A video layer sent with `always_packed` 1 (optional,
   PROTOCOL.md; only to a service whose hello has `always_packed` 1) writes
   every update as packed 4x4 blocks, never the exact atlas, for about a
