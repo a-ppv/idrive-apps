@@ -2565,6 +2565,7 @@ function kombiNetReply(sock) {
     var abort = require('./logs_extra.js').kombiNet(function (text) {
         if (kombiAbort === abort) kombiAbort = null;
         if (text !== null) answer(text);
+        else if (quitting) answer('(patchd is stopping)\n');
     });
     kombiAbort = abort;
     sock.on('close', function () { if (kombiAbort === abort) { kombiAbort = null; abort(); } });

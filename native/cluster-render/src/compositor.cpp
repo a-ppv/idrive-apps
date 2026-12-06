@@ -2928,7 +2928,7 @@ void Compositor::evidence(const TargetSpec &t, Evidence e, int64_t now_ms, const
 {
     if (t.share) {
         uint64_t skipped = 0;
-        if (share_logged_[t.name].due(now_ms, 10000, &skipped))
+        if (share_logged_[std::make_pair(t.name, e)].due(now_ms, 10000, &skipped))
             log_info("target %s: %s (the HUD share's: the upload cap stays%s)", t.name.c_str(), detail.c_str(),
                      skipped ? (", " + std::to_string(skipped) + " more not logged").c_str() : "");
     } else
