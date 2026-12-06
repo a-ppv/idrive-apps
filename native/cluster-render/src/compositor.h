@@ -251,7 +251,7 @@ public:
     {
         shader_pace_ms_ = ms;
         shader_burst_ = std::max(1, burst);
-        fx_tokens_ = shader_burst_;
+        fx_tokens_ = fx_cap_ = shader_burst_;
     }
     /* A layer that waited for its shaders' turn is attached now (the loss
      * guard counts it as the owner's change on target). */
@@ -766,9 +766,10 @@ private:
         /* The occlusion walk's layers above the lowest video, by draw
          * order: kept to save allocating it each tick. */
         std::vector<std::pair<int32_t, uint32_t>> walk;
-        /* New shaders sent into it while the display fetches its scene
-         * (shader pacing): it gets them as one whole when it subscribes. */
-        size_t unshown_fx = 0;
+        /* New shaders sent into its scene while the display fetches it
+         * (shader pacing): the display gets them as one whole when it
+         * subscribes; until then they count against the burst. */
+        std::set<size_t> fx_pending;
     };
     struct VideoSpec {
         uint32_t id = 0;
@@ -1045,13 +1046,24 @@ private:
     std::map<int, size_t> fx_hash_;
     std::set<size_t> fx_sent_;   /* the shaders the display has had */
     double fx_tokens_ = 1;       /* new shaders that may go now */
-    size_t fx_unshown_ = 0;      /* sent into targets being fetched: held from the burst */
+    double fx_cap_ = 1;          /* what fx_tokens_ refills up to: the burst less what targets being fetched hold */
     int64_t fx_refill_ms_ = -1;
     bool fx_waiting_ = false;
+    std::vector<size_t> shader_hashes(const Entry &e) const;
+    /* A new shader may go into target's scene: the display is fetching it
+     * or has it. */
+    bool shaders_turn(int target) const { return slots_->fetching(target) || slots_->fetched(target); }
     /* e's new shaders may go now, taking their turn; false: it waits. */
     bool shaders_go(const Entry &e);
     void refill_shaders();
+    /* Each target's pending shaders: the display's once it has the scene;
+     * forgotten with the scene; when a fetch ends without the display
+     * having it, the layers that brought them wait their turn again. */
+    void settle_shaders();
     void admit_shaders();
+    /* e (in canvas in, or none) leaves the scene to wait for its shaders'
+     * turn. */
+    void withdraw(Entry &e, CanvasEntry *in);
     int64_t now_ms_ = 0;
     std::vector<FpsRequest> fps_requests_;
     bool capped_ = false;   /* a video's clock may be held: cap_videos() has work */

@@ -622,6 +622,9 @@ public:
         const TargetState st = t_[target].status.state;
         return preparing_ == target || st == TargetState::Acquiring || st == TargetState::Loading;
     }
+    /* The display has the target's scene: Shown, Lingering, Parked, or
+     * Loaded with its fetch done. */
+    bool fetched(int target) const;
     /* The target's last mapping event (our request of it, or the display's
      * first showing after that, as on_availability logs it) or fetch of its
      * scene for a preload; kNoMapping: none. */

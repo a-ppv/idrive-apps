@@ -59,11 +59,15 @@
  * heavy layer comes after its turn's cap, ahead of waze; waze with only a
  * hidden layer beside the heavy app; a suspend between the mapping and
  * the loss, and one ending a quarantine; a drop
- * long after the last mapping leaving every app connected (loss_guard).
+ * long after the last mapping leaving every app connected; the HUD moved
+ * by hud_slot auto leaving a quarantined app's parked connection alone
+ * (loss_guard).
  * Shader pacing: a burst of new shaders at once, then one every
  * shader_pace_ms, again after the display service came back, an app with a
  * burst's worth as without pacing, a burst counting once across targets
- * being fetched, a parked target holding nothing back, a shown mesh's new parts and an exclusive
+ * being fetched, a parked target holding nothing back, a failed fetch
+ * (its scene kept or published again) bringing a burst at most at the
+ * next, a shown mesh's new parts and an exclusive
  * layer waiting their turns, the exclusive one suspending nothing until
  * shown, shared ones and pacing 0 at once (shader_pacing). */
 #include <fcntl.h>
@@ -787,6 +791,46 @@ static void loss_guard_sleep()
     ok("a sleep of ignition_ms or more ends the quarantine", h.quarantine.empty() && heavy_made(r));
 }
 
+/* hud_slot = auto moving the HUD while heavy is quarantined: its parked
+ * connection is left alone (told nothing again), waze's too. */
+static void loss_guard_hud_move()
+{
+    Rig r;
+    TargetSpec hs;
+    hs.name = "hud"; hs.slot = 0x323; hs.scene_id = 0x010004f9; hs.width = 800; hs.height = 480; hs.linger_ms = 3000;
+    hs.yield_slots = {0x321, 0x322};
+    hs.alt_slot = 0x373; hs.alt_width = 480; hs.alt_height = 240; hs.alt_yield_slots = {0x371, 0x372};
+    r.sc.targets.push_back(hs);
+    r.start();
+    cr::Client w("waze", r.path), h("heavy", r.path);
+    Events ew;
+    ew.wire(w);
+    int told = 0;
+    h.on_quarantine = [&told](const std::string &) { told++; };
+    r.clients = {&w, &h};
+    r.pump(50);
+    effect_on(w, "map", 1);
+    effect_on(h, "map", kHeavyZ);
+    drive(r, 240000);
+    const int before = told;
+    const int ready = ew.ready;
+    std::vector<SlotInfo> f40;
+    for (const auto &e : std::vector<std::pair<uint64_t, uint32_t>>{
+             {0x321, 0}, {0x322, 0}, {0x323, 0}, {0x371, 1}, {0x372, 1}, {0x373, 1}}) {
+        SlotInfo s;
+        s.slot = e.first;
+        s.status = e.second;
+        f40.push_back(s);
+    }
+    r.svc->slots().on_slots(f40, r.now);
+    r.pump(12000);
+    ok(("hud move while heavy is quarantined: its parked connection left alone (" + std::to_string(before) + ", " +
+        std::to_string(told) + "), waze's too")
+           .c_str(),
+       !h.quarantine.empty() && before >= 1 && told == before && ew.ready == ready &&
+           has(r.svc->server().status_text(r.now), "(auto: moved from 0x323)"));
+}
+
 /* heavy's panel parked behind the stock HMI's content through its turn,
  * shown only during waze's: waze is never struck. */
 static void loss_guard_parked_turn()
@@ -1065,6 +1109,56 @@ static void shader_pacing()
         r.pump(9000);
         ok("  shown at its turn, then the layers below wait under it",
            ec.layer[top] == "shown" && ew.layer[below] == "suspended");
+    }
+    {
+        /* The panel's fetch fails once, then twice in a row (its scene
+         * published again): the shaders sent into it while it was fetched
+         * wait their turn again, so the fetch that shows it brings a burst
+         * of new shaders at most. */
+        for (int fails = 1; fails <= 2; fails++) {
+            Rig r;
+            r.port.grant_ms = 600000;
+            cr::Client c("theme", r.path);
+            Events ec;
+            ec.wire(c);
+            r.clients = {&c};
+            r.pump(50);
+            cr::LayerOptions lo;
+            lo.target = "panel";
+            lo.contend = true;
+            for (int i = 0; i < 40; i++) {
+                lo.x = (i % 16) * 120;
+                lo.y = (i / 16) * 90;
+                lo.w = 110;
+                lo.h = 80;
+                c.effect(lo, cr::EffectOptions{fs(300 + i), "", 0});
+            }
+            const uint64_t scene = r.sc.targets[1].scene_id;
+            bool failed = true;
+            for (int f = 0; f < fails; f++) {
+                for (int i = 0; i < 2000 && r.svc->slots().status(1).state != TargetState::Acquiring; i++)
+                    r.pump(5);
+                r.pump(1500);
+                failed = failed && r.svc->slots().status(1).state == TargetState::Acquiring;
+                r.port.pending.erase(scene);
+                r.svc->slots().on_refused(scene, Refusal::FetchFailed, "E_FETCH_STATUS_FAILED", r.now);
+                r.pump(5);
+                failed = failed && r.svc->slots().status(1).state == TargetState::Waiting;
+                r.pump(3000);   /* the burst whole again */
+            }
+            r.port.grant_ms = 50;
+            for (int i = 0; i < 4000 && r.svc->slots().status(1).state != TargetState::Shown; i++)
+                r.pump(5);
+            r.pump(20);
+            const int first = shown(ec);
+            ok(("pacing: a fetch failed " + std::to_string(fails) +
+                (fails == 1 ? " time, its scene kept" : " times, its scene published again") +
+                ": the fetch that shows it brings a burst at most (" + std::to_string(first) + ")")
+                   .c_str(),
+               failed && r.svc->slots().status(1).state == TargetState::Shown && first >= 1 && first <= 16);
+            r.pump(8000);
+            ok("  and all shown in their turns", shown(ec) == 40);
+        }
     }
     {
         Rig r;
@@ -5250,6 +5344,7 @@ int main()
     hud_auto_move();
     display_drops();
     loss_guard();
+    loss_guard_hud_move();
     shader_pacing();
     repeats();
     fresh_frames();

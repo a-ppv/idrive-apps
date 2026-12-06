@@ -1141,8 +1141,8 @@ Every JSON message has `ev`.
 
 Layer states (a scene's too, [above](#scene-files)): `shown`; `waiting`
 (its target is not shown yet or is taken, an asset it samples is not
-written yet, or a scene file without `layers` 1 is on its target; `reason`
-says which);
+written yet, a new shader of it waits its turn on the display, or a scene
+file without `layers` 1 is on its target; `reason` says which);
 `suspended` (below an exclusive layer); `stalled` (no content yet: no frame,
 no part with geometry, an asset it samples without pixels; or a video's
 frames stopped); `hidden`; `error` (the renderer refused it). Target states:

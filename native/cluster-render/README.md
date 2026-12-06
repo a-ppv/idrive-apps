@@ -407,8 +407,10 @@ lets up to `shader_burst` (16) new shaders reach it at once, then one every
 `shader_pace_ms` (125 ms) across targets: an app with up to a burst of
 shaders of its own shows at once, and a layer or mesh part bringing one past
 that waits its turn (`a new shader waits its turn on the display`). A layer
-whose shaders the KOMBI already has goes at once, and what goes into a
-target the KOMBI is still fetching counts against the burst until it has it.
+whose shaders the KOMBI already has goes at once. A new shader goes into a
+target's scene only while the KOMBI fetches it or has it; what goes in
+while it fetches counts against the burst until it has it, and if the fetch
+fails the layers that brought it wait their turn again for the next.
 When the display service goes away the scenes go too, and they are published
 again the same way. `shader_pace_ms = 0`: no pacing. Nothing is refused:
 pacing only spreads new shaders out. A single shader too costly to compile
@@ -504,8 +506,8 @@ node release/tool_artifact.js native/cluster-render --out /tmp/kit   # runs make
 [`cluster-render.conf`](cluster-render.conf) lists every setting with its
 default: the generation (`auto`, `7` or `8`), the identity, the targets
 (slot, content class, scene id, size, linger; on iDrive 8 the `id8_` ones),
-the targets that take scene files, the guide hold, the upload budget, the
-loss guard and the tick. A unit's own settings go in
+the targets that take scene files, the guide hold, the upload budget,
+shader pacing, the loss guard and the tick. A unit's own settings go in
 `/var/opt/cluster-render/cluster-render.local.conf`, which updates keep;
 each key there replaces the shipped value, and `key += a,b` adds to a list.
 `-s key=value` on the command line overrides both. An error in the shipped

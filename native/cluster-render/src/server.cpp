@@ -607,9 +607,11 @@ void Server::close_clients_on(int target)
 {
     const TargetSpec &spec = slots_->targets()[target];
     /* and a client that has said hello and has nothing yet: its next layer
-     * may be on target, laid out for the size its hello said */
+     * may be on target, laid out for the size its hello said (a parked
+     * one has had no answer yet: it gets the new size when let in) */
     for (Client &c : clients_)
-        if (!c.closing && (comp_->uses(c.id, target) || (!c.app.empty() && c.refs.empty() && c.assets.empty()))) {
+        if (!c.closing && !c.parked &&
+            (comp_->uses(c.id, target) || (!c.app.empty() && c.refs.empty() && c.assets.empty()))) {
             log_info("client %llu (%s): closed: target %s is %ux%u in slot 0x%llx now; it connects again with that in "
                      "its hello",
                      (unsigned long long)c.id, c.app.empty() ? "?" : c.app.c_str(), spec.name.c_str(), spec.width,
@@ -767,7 +769,9 @@ void Server::on_display(bool up, int64_t now_ms)
                 for (const Client &c : clients_)
                     if (!c.closing && !c.parked && c.greeted && app_key(c) == *a)
                         for (const auto &kv : c.events)
-                            made = made || now_ms - kv.second <= window;
+                            made = made || (kv.second > woke_ms_ && now_ms - kv.second >= 0 &&
+                                            now_ms - kv.second <= window &&
+                                            (slots_->requested(kv.first) || slots_->loaded(kv.first)));
                 const bool unsettled = std::find(unsettled_.begin(), unsettled_.end(), *a) != unsettled_.end();
                 if ((made || unsettled) && std::find(candidates.begin(), candidates.end(), *a) == candidates.end())
                     candidates.push_back(*a);

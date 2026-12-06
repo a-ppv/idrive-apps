@@ -716,14 +716,18 @@ bool SlotManager::subscribed(uint64_t scene_id) const
     return s != subs_.end() && !s->second.empty();
 }
 
+bool SlotManager::fetched(int target) const
+{
+    const TargetState s = t_[target].status.state;
+    return s == TargetState::Shown || s == TargetState::Lingering || s == TargetState::Parked ||
+           (s == TargetState::Loaded && t_[target].load_done);
+}
+
 bool SlotManager::other_fetched(int i) const
 {
-    for (size_t j = 0; j < t_.size(); j++) {
-        const TargetState s = t_[j].status.state;
-        if ((int)j != i && (s == TargetState::Shown || s == TargetState::Lingering || s == TargetState::Parked ||
-                            (s == TargetState::Loaded && t_[j].load_done)))
+    for (size_t j = 0; j < t_.size(); j++)
+        if ((int)j != i && fetched((int)j))
             return true;
-    }
     return false;
 }
 
