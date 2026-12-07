@@ -232,7 +232,7 @@ function components(root = REPO) {
     };
     fs.readdirSync(path.join(root, 'native')).sort().forEach((id) => {
         const dir = `native/${id}`;
-        tool(dir, id, [dir, `:(exclude,glob)${dir}/*.md`, `:(exclude)${dir}/test`]);
+        tool(dir, id, [dir, `:(exclude,glob)${dir}/*.md`, `:(exclude,glob)${dir}/**/test/**`]);
     });
     const texts = catalogTexts(out.map((c) => c.id), root);
     out.forEach((c) => {
