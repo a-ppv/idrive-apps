@@ -475,7 +475,8 @@ test('versions: nothing goes below the highest version of a component ever publi
     assert.deepStrictEqual(high, { a: '1.0.4', b: '2.0.1' }, 'the catalog\'s highest, its versions and the tags');
     assert.match(regression({ id: 'a', version: '1.0.3' }, '1.0.4', [], true), /older than 1\.0\.4, the highest version of a published/);
     assert.match(regression({ id: 'a', version: '1.0.4' }, '1.0.4', [], false), /was published before and its release is gone/);
-    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4'], false), null, 'its release there: completed');
+    assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4'], null), null, 'its release there, no tag of it here: completed');
+    assert.match(regression({ id: 'a', version: '1.0.4' }, '1.0.4', ['a@1.0.4'], false), /was published before/, 'changed since its tag: refused');
     assert.strictEqual(regression({ id: 'a', version: '1.0.4' }, '1.0.4', [], true), null, 'as its tag left it: a new folder or repository');
     assert.strictEqual(regression({ id: 'a', version: '1.0.5' }, '1.0.4', [], false), null);
     assert.strictEqual(regression({ id: 'n', version: '0.0.1' }, undefined, [], false), null);
@@ -493,8 +494,10 @@ test('versions: nothing goes below the highest version of a component ever publi
     assert.strictEqual(got(plan(components(r.root), [], r.root)), 'a@1.2.1', 'a tag above component.json counts');
     r = versionRepo();
     r.g(['tag', '-d', 'a@1.0.0']);
-    const done = plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [{ tag: 'a@1.0.0', draft: false }]);
+    const done = plan(components(r.root), [], r.root, null, [{ tag: 'a@1.0.0', draft: false }]);
     assert.ok(got(done) === 'a@1.0.0' && done[0].level === 'new', 'without its tag here, its release there: kept, to complete');
+    assert.strictEqual(got(plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [{ tag: 'a@1.0.0', draft: false }])),
+        'a@1.0.1', 'a version the published catalog lists is not one to complete');
     const steps = plan(components(r.root), [], r.root, { components: [{ id: 'a', version: '1.0.0' }] }, [{ tag: 'a@1.0.0', draft: true }]);
     assert.strictEqual(got(steps), 'a@1.0.1', 'a published version whose tag is gone (its release a draft) gets the next one');
     writePlan(r.root, steps);
