@@ -8,7 +8,11 @@
  * shown on the cluster). The turn card shows the first of them, CarPlay's
  * and Android Auto's guidance included. A request not answered in
  * kReplyTimeoutMs no longer holds the next back. While no request goes,
- * the card shows and holds nothing from it.
+ * the card shows and holds nothing from it. The request is laid out for
+ * the minor version the navigation offers, 5.0 or 5.1 (route_box.h),
+ * which vsomeip tells by calling an availability handler registered for a
+ * minor version when that one or a later one is offered; with 5.2 or later
+ * none goes, and the log says so once.
  *
  * A vsomeip application of this process ("woc-guidance", not one of the
  * unit's fixed client ids), with the unit's own /etc/vsomeip: uid 5000's
@@ -112,6 +116,8 @@ public:
 private:
     void wake();
     void on_availability(bool up);
+    /* GuidanceEventList 5.minor or later offered (minor 1 or 2), or not */
+    void on_minor(unsigned minor, bool up);
     void on_guide_availability(bool up);
     void on_reply(const std::shared_ptr<vsomeip_v3::message> &msg);
     void on_guiding(const std::shared_ptr<vsomeip_v3::message> &msg, bool provider);
@@ -136,6 +142,8 @@ private:
     std::mutex mutex_;   /* what follows: written by vsomeip's thread */
     bool up_ = false;    /* GuidanceEventList's service */
     std::chrono::steady_clock::time_point up_since_;
+    bool at_least_[2] = {false, false};   /* 5.1 or later, 5.2 or later offered (on_minor) */
+    unsigned logged_minor_ = ~0u;          /* the minor version last logged */
     bool wanted_ = false;      /* the card wanted (set_wanted) */
     bool querying_ = false;    /* requests go: up, settled, guiding, wanted */
     bool pending_ = false;     /* a request not answered yet */

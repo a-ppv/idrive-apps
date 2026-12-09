@@ -108,26 +108,35 @@ std::string road_text(const std::string &t)
 
 }  // namespace
 
-const std::vector<uint8_t> &query_request()
+namespace {
+
+std::vector<uint8_t> make_request(unsigned minor)
 {
-    static const std::vector<uint8_t> bytes = [] {
-        std::vector<uint8_t> b;
-        auto u32 = [&b](uint32_t v) {
-            for (int s = 24; s >= 0; s -= 8)
-                b.push_back((uint8_t)(v >> s));
-        };
-        u32(52);                 /* the array: one configuration's bytes */
-        u32(4), u32(1), u32(1);  /* startPoint's anchor: a reference point, the car's position */
-        u32(0);                  /* its offsets: none */
-        u32(3);                  /* maxElementCount */
-        u32(0);                  /* endPoints: none */
-        u32(8), u32(1), u32(2);  /* includedTypes: active manoeuvres, destinations */
-        u32(0);                  /* options: none */
-        u32(1000);               /* minimumUpdateIntervalMs */
-        u32(0), u32(0);          /* segmentItemRasterLength: 0.0 */
-        return b;
-    }();
-    return bytes;
+    std::vector<uint8_t> b;
+    auto u32 = [&b](uint32_t v) {
+        for (int s = 24; s >= 0; s -= 8)
+            b.push_back((uint8_t)(v >> s));
+    };
+    u32(minor == 1 ? 56 : 52);   /* the array: one configuration's bytes */
+    u32(4), u32(1), u32(1);      /* startPoint's anchor: a reference point, the car's position */
+    u32(0);                      /* its offsets: none */
+    u32(3);                      /* maxElementCount */
+    u32(0);                      /* endPoints: none */
+    u32(8), u32(1), u32(2);      /* includedTypes: active manoeuvres, destinations */
+    if (minor == 1)
+        u32(0);                  /* 5.1: the viewport's last array, none */
+    u32(0);                      /* options: none */
+    u32(1000);                   /* minimumUpdateIntervalMs */
+    u32(0), u32(0);              /* segmentItemRasterLength: 0.0 */
+    return b;
+}
+
+}  // namespace
+
+const std::vector<uint8_t> &query_request(unsigned minor)
+{
+    static const std::vector<uint8_t> v50 = make_request(0), v51 = make_request(1), none;
+    return minor == 0 ? v50 : minor == 1 ? v51 : none;
 }
 
 QueryReply parse_query_reply(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *out, uint32_t *error)

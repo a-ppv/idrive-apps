@@ -197,8 +197,11 @@ answers with them and keeps nothing (`src/guidance_link.h`,
 once when the navigation starts to guide or guidance passes to another
 phone, only while the navigation guides, the card is on and the map shows
 on the cluster; otherwise it asks nothing and the card shows nothing of
-it. An error or a reply it cannot read is logged once, with its first 16
-bytes in hex. Each of the events is a kind (a turn, a fork, a roundabout, the destination, an
+it. The request is laid out for the version of GuidanceEventList the
+navigation offers, 5.0 or 5.1 (newer head-unit software adds a member to
+the view's configuration); for 5.2 or later it sends none and the log says
+so once. An error or a reply it cannot read is logged once, with its
+first 16 bytes in hex. Each of the events is a kind (a turn, a fork, a roundabout, the destination, an
 empty slot) and a direction: a turn's straight on, left, slight, sharp,
 right or U-turn, a fork's keep left or right, a roundabout's exit (its angle
 and number), the destination's side. Distances come in metres or

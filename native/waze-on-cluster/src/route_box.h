@@ -19,9 +19,13 @@
  *     endPoints       none (u32 0)
  *     includedTypes   i32 1 active manoeuvres, i32 2 destinations; with
  *                     none the navigation selects nothing
+ *     (5.1 only)      an array of unions the viewport ends with: none (u32 0)
  *     options         none (u32 0)
  *     u32 1000        minimumUpdateIntervalMs
  *     f64 0           segmentItemRasterLength
+ *
+ * GuidanceEventList 5.0 reads the first layout, 5.1 the second; another
+ * minor version is not known.
  *
  * The navigation answers each request with what such a view shows now and
  * keeps nothing:
@@ -100,8 +104,9 @@ struct RouteBoxEvent {
     uint8_t exit_number = 0;  /* a roundabout: 1 the first exit, 0 a U-turn round it */
 };
 
-/* queryContent's request (the header's), the same each time. */
-const std::vector<uint8_t> &query_request();
+/* queryContent's request (the header's) for GuidanceEventList 5.minor,
+ * the same each time; empty for a minor version not known (2 and later). */
+const std::vector<uint8_t> &query_request(unsigned minor);
 
 /* What a queryContent reply says. */
 enum class QueryReply {

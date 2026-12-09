@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Host test of the navigation's next manoeuvres (route_box.h): the
- * queryContent request byte for byte; replies with events laid out byte
+ * queryContent request byte for byte, for GuidanceEventList 5.0 and 5.1,
+ * and none for a later minor version; a turn with 5.1's member more read
+ * as before; replies with events laid out byte
  * for byte as a car sent them (made-up roads), in order, empty slots
  * included, and one with empty slots only saying there is no manoeuvre;
  * the navigation's errors and replies laid out otherwise told apart from
@@ -188,9 +190,17 @@ int main()
             0x00, 0x00, 0x03, 0xE8,                                                  /* minimumUpdateIntervalMs */
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,                          /* segmentItemRasterLength */
         };
-        const std::vector<uint8_t> &r = query_request();
-        ok("the request: one configuration, byte for byte",
+        const std::vector<uint8_t> &r = query_request(0);
+        ok("the request for 5.0: one configuration, byte for byte",
            r.size() == sizeof want && std::memcmp(r.data(), want, sizeof want) == 0);
+        /* 5.1: the same with the viewport's last array, empty, after
+         * includedTypes; the configuration 4 bytes longer */
+        std::vector<uint8_t> want51(want, want + sizeof want);
+        want51[3] = 0x38;
+        want51.insert(want51.begin() + 40, 4, 0);
+        ok("the request for 5.1: the viewport's last array empty after includedTypes, byte for byte",
+           query_request(1) == want51);
+        ok("no request for 5.2 or later", query_request(2).empty() && query_request(7).empty());
     }
     ok("an empty slot is the 37 bytes a car sends, a turn's head its 60 after the text",
        empty_slot().b.size() == 8 + 37 && turn("0", 4, "R. Exemplo", 7).b.size() == 8 + 144);
@@ -346,6 +356,18 @@ int main()
         ok("a direction not known yet: the plain mark",
            kind_of_event(kRouteBoxTurn, 10) == Maneuver::Other && !event_known(kRouteBoxTurn, 10) &&
                !event_known(kRouteBoxTurn, 0));
+    }
+    {
+        /* 5.1's turn: one more enum after the fields the card reads, inside
+         * the union's length */
+        Payload d = head("300", 4, "Rua Exemplo", 2);
+        d.u32(5).u32(4).u32(1).zeros(8).u32(0);
+        Payload p;
+        p.content({event(kRouteBoxTurn, d), turn("90", 4, "Rua Seguinte", 2, 1)});
+        parse(p, &e);
+        ok("a turn with a member more at its end (5.1): read as before, the next event after it",
+           e.size() == 2 && e[0].direction == 5 && e[0].text == "Rua Exemplo" && e[1].text == "Rua Seguinte" &&
+               route_box_maneuver(e, &m) && m.kind == Maneuver::Right && m.distance == "300 m");
     }
     {
         Payload p;

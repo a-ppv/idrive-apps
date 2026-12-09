@@ -51,6 +51,8 @@ const std::chrono::seconds kDestinationLogEvery(60), kDestinationLogMin(10);
 const size_t kMaxLogged = 64;
 /* a reply logged: at most its first bytes, before any road */
 const size_t kReplyLogBytes = 16;
+/* no minor version noted yet */
+const unsigned kNoMinor = ~0u;
 
 int64_t steady_ms()
 {
@@ -144,7 +146,14 @@ bool GuidanceLink::start(std::string *err)
     }
     app_->register_availability_handler(
         kService, kInstance, [this](vsomeip::service_t, vsomeip::instance_t, bool up) { on_availability(up); },
-        vsomeip::ANY_MAJOR, vsomeip::ANY_MINOR);
+        kMajor, vsomeip::ANY_MINOR);
+    /* a handler registered for a minor version is called for that one and
+     * every later one offered: which of these hold tells the minor version */
+    for (unsigned minor = 1; minor <= 2; minor++)
+        app_->register_availability_handler(
+            kService, kInstance,
+            [this, minor](vsomeip::service_t, vsomeip::instance_t, bool up) { on_minor(minor, up); }, kMajor,
+            minor);
     app_->register_message_handler(kService, kInstance, kQueryContent,
                                    [this](const std::shared_ptr<vsomeip::message> &m) { on_reply(m); });
     app_->register_availability_handler(
@@ -223,6 +232,12 @@ void GuidanceLink::stop()
         thread_.join();
     app_.reset();
     rt_.reset();
+}
+
+void GuidanceLink::on_minor(unsigned minor, bool up)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    at_least_[minor - 1] = up;
 }
 
 void GuidanceLink::on_availability(bool up)
@@ -500,13 +515,19 @@ bool GuidanceLink::take(Maneuver *m)
     }
     bool query = false, timed_out = false, guide_subscribe = false, kombi_subscribe = false, changed = false,
          first = false;
+    unsigned query_minor = 0, version_note = kNoMinor;
     std::set<uint32_t> events, units;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = std::chrono::steady_clock::now();
         const int64_t now_ms = steady_ms();
-        const bool querying = up_ && now - up_since_ >= std::chrono::milliseconds(kSettleMs) && wanted_ &&
-                              card_.guiding() == 1;
+        const bool settled = up_ && now - up_since_ >= std::chrono::milliseconds(kSettleMs);
+        const unsigned minor = at_least_[1] ? 2 : at_least_[0] ? 1 : 0;
+        if (settled && minor != logged_minor_) {
+            logged_minor_ = minor;
+            version_note = minor;
+        }
+        const bool querying = settled && !query_request(minor).empty() && wanted_ && card_.guiding() == 1;
         if (querying_ && !querying) {
             card_.clear_box();   /* no manoeuvres come: nothing shown or held */
             pending_ = false;
@@ -517,6 +538,7 @@ bool GuidanceLink::take(Maneuver *m)
         if (query_due(now_ms)) {
             timed_out = pending_;
             query = true;
+            query_minor = minor;
             pending_ = true;
             query_now_ = false;
             sent_ms_ = now_ms;
@@ -551,6 +573,10 @@ bool GuidanceLink::take(Maneuver *m)
             changed = true;
         }
     }
+    if (version_note == 0 || version_note == 1)
+        log_info("guidance: the navigation offers GuidanceEventList 5.%u", version_note);
+    else if (version_note != kNoMinor)
+        log_warn("guidance: the navigation offers GuidanceEventList 5.2 or later, not known: no requests, no turn card");
     if (timed_out)
         log_warn("guidance: a queryContent request not answered in %lld s: the next one goes",
                  (long long)(kReplyTimeoutMs / 1000));
@@ -562,7 +588,7 @@ bool GuidanceLink::take(Maneuver *m)
         req->set_method(kQueryContent);
         req->set_interface_version(kMajor);
         const std::shared_ptr<vsomeip::payload> body = rt_->create_payload();
-        const std::vector<uint8_t> &bytes = query_request();
+        const std::vector<uint8_t> &bytes = query_request(query_minor);
         body->set_data(bytes.data(), (vsomeip::length_t)bytes.size());
         req->set_payload(body);
         app_->send(req);

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-The turn card shows the navigation's next manoeuvre also when the car's setting for the cluster's navigation view is off: the tool asks the navigation for it once a second while it guides, the card is on and the map shows on the cluster.
+The turn card shows the navigation's next manoeuvre also when the car's setting for the cluster's navigation view is off: the tool asks the navigation for it once a second while it guides, the card is on and the map shows on the cluster, in the form the head unit's navigation software reads.
 
 ## 0.15.2
 
