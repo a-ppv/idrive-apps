@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* The turn card's manoeuvre from the navigation (guidance_link.h): the route
- * box's, held a while when the box empties while the navigation still
- * guides.
+/* The turn card's manoeuvre from the navigation (guidance_link.h): the
+ * first of its next manoeuvres (its route box), held a while when the box
+ * empties while the navigation still guides.
  *
  * The box empties on its own while the navigation guides: for about 1 s at
  * each recalculation, and right after a route starts, where a drive's box

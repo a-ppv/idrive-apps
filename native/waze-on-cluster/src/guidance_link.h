@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* The BMW navigation's route box on the cluster (route_box.h), read from
- * SOME/IP the way the HMI reads it: GuidanceEventList 0xFB1B major 5,
- * instance 0x0080, event 0x8002 in eventgroup 0x0002. The turn card shows
- * its next manoeuvre while the navigation guides, CarPlay's included.
+/* The BMW navigation's next manoeuvres (route_box.h), asked of
+ * GuidanceEventList (0xFB1B major 5, instance 0x0080) with its method
+ * queryContent (4), a request not marked reliable, as BMW's own client
+ * sends it, one at a time: every kQueryEveryMs, and at once when the navigation starts
+ * to guide or guidance passes to another phone, only while the navigation
+ * guides and the card is wanted (set_wanted: the turn card on and the map
+ * shown on the cluster). The turn card shows the first of them, CarPlay's
+ * and Android Auto's guidance included. A request not answered in
+ * kReplyTimeoutMs no longer holds the next back. While no request goes,
+ * the card shows and holds nothing from it.
  *
  * A vsomeip application of this process ("woc-guidance", not one of the
  * unit's fixed client ids), with the unit's own /etc/vsomeip: uid 5000's
  * security policy allows requests to 0xFB1A, 0xFB1B and 0xFB1C (the unit's
  * /etc/vsomeip/5000_5000/vsomeip_security.json; cluster-render's
- * dcsm/DCSM.md "Running as uid 5000"). It only reads: no method is
- * called, nothing is offered.
+ * dcsm/DCSM.md "Running as uid 5000"), any method. It calls queryContent
+ * and offers nothing.
  *
- * The event is requested with no type of its own (ET_UNKNOWN) and its group
- * subscribed only once the navigation has offered the service for
- * kSettleMs: a request that comes before the provider's registration, and
- * names a type, can stand in the routing manager's table in its place.
+ * Events are requested with no type of their own (ET_UNKNOWN) and their
+ * groups subscribed only once the service has been offered for kSettleMs:
+ * a request that comes before the provider's registration, and names a
+ * type, can stand in the routing manager's table in its place. The first
+ * queryContent waits as long.
  *
  * It also reads, from the Guidance service (0xFB1A major 7, instance
  * 0x0080), which uid 5000's policy allows too, subscribed the same way:
@@ -40,15 +47,17 @@
  * calls once the turn card is first on: the binary does not link it, so it
  * starts on head-unit software without vsomeip 3 too.
  *
- * vsomeip's thread parses each notification and keeps the box's manoeuvre,
- * the guiding and the arrival time; fd() turns readable when one comes, and
- * take() hands the card's manoeuvre to the main loop, each pass, as the
- * hold's time runs out too. The route box's service gone, the card shows
- * and holds nothing; the Guidance service's, the guiding and the arrival
- * time are not known.
+ * vsomeip's thread parses each reply and notification and keeps the
+ * manoeuvre, the guiding and the arrival time; fd() turns readable when
+ * one comes, and take() sends the request when it is due and hands the
+ * card's manoeuvre to the main loop, each pass, as the hold's time runs
+ * out too. GuidanceEventList's service gone, the card shows and holds
+ * nothing; the Guidance service's, the guiding and the arrival time are
+ * not known.
  * The log names event kinds, directions and units the card does not know
- * yet (route_box.h; the first 64 of each), and guidanceState's and
- * guidingProvider's changes, never a road. */
+ * yet (route_box.h; the first 64 of each), guidanceState's and
+ * guidingProvider's changes, and each error and reply the card cannot read
+ * once (its code or length and its first 16 bytes in hex), never a road. */
 #ifndef WOC_GUIDANCE_LINK_H
 #define WOC_GUIDANCE_LINK_H
 
@@ -66,13 +75,14 @@
 #include "guided_card.h"
 #include "turn_card.h"
 
-namespace vsomeip_v3 { class application; class message; }
+namespace vsomeip_v3 { class application; class message; class runtime; }
 
 namespace woc {
 
 class GuidanceLink {
 public:
     static const int64_t kSettleMs = 5000;
+    static const int64_t kQueryEveryMs = 1000, kReplyTimeoutMs = 5000;
 
     GuidanceLink();
     ~GuidanceLink();
@@ -83,12 +93,18 @@ public:
     bool start(std::string *err);
     void stop();
 
-    /* Readable when a notification came, or a subscription may be due;
-     * -1 before start. */
+    /* Readable when a reply or notification came, or a subscription may be
+     * due; -1 before start. */
     int fd() const { return wake_[0]; }
-    /* On the main loop, each pass: subscribes once due; true and the card's
-     * manoeuvre when it changed since the last call. */
+    /* Whether the card is wanted: the turn card on and the map shown on the
+     * cluster. Main loop. */
+    void set_wanted(bool wanted);
+    /* On the main loop, each pass: subscribes once due, and sends the
+     * request once due; true and the card's manoeuvre when it changed since
+     * the last call. */
     bool take(Maneuver *m);
+    /* Until the next request is due (0: now), -1 while none would go. */
+    int64_t wake_in_ms();
     /* The navigation's guidingProvider: 0 none, 1 CarPlay, 2 Android Auto,
      * ...; -1 not known. Any thread. */
     int provider() const { return provider_.load(); }
@@ -97,7 +113,7 @@ private:
     void wake();
     void on_availability(bool up);
     void on_guide_availability(bool up);
-    void on_message(const std::shared_ptr<vsomeip_v3::message> &msg);
+    void on_reply(const std::shared_ptr<vsomeip_v3::message> &msg);
     void on_guiding(const std::shared_ptr<vsomeip_v3::message> &msg, bool provider);
     void on_destination(const std::shared_ptr<vsomeip_v3::message> &msg);
     void on_kombi_availability(bool up);
@@ -105,14 +121,27 @@ private:
     /* Logs a change of the arrival time's check (arrival.h); under mutex_. */
     void note_check();
 
+    /* A request is due now (now_ms): under mutex_. */
+    bool query_due(int64_t now_ms) const;
+    /* A reply's error or layout logged once each (kind: 'e' the navigation's
+     * error, 'r' vsomeip's return code, 'u' a reply not laid out as
+     * route_box.h says, with its length as code); under mutex_ */
+    bool note_once(char kind, uint32_t code);
+
     int wake_[2] = {-1, -1};
+    std::shared_ptr<vsomeip_v3::runtime> rt_;
     std::shared_ptr<vsomeip_v3::application> app_;
     std::thread thread_;
 
     std::mutex mutex_;   /* what follows: written by vsomeip's thread */
-    bool up_ = false;    /* the route box's service */
+    bool up_ = false;    /* GuidanceEventList's service */
     std::chrono::steady_clock::time_point up_since_;
-    bool subscribed_ = false;
+    bool wanted_ = false;      /* the card wanted (set_wanted) */
+    bool querying_ = false;    /* requests go: up, settled, guiding, wanted */
+    bool pending_ = false;     /* a request not answered yet */
+    bool query_now_ = false;   /* the next request due at once */
+    int64_t sent_ms_ = 0;      /* when the last request went (steady_ms) */
+    std::set<uint64_t> noted_;   /* note_once's */
     bool guide_up_ = false;   /* the Guidance service */
     std::chrono::steady_clock::time_point guide_up_since_;
     bool guide_subscribed_ = false;
@@ -131,7 +160,7 @@ private:
     /* events (kind << 16 | direction) and units not known, not logged yet */
     std::set<uint32_t> new_events_, new_units_;
     std::set<uint32_t> logged_events_, logged_units_;
-    uint64_t notifications_ = 0;
+    uint64_t replies_ = 0;
     bool first_logged_ = false;
     std::atomic<int> provider_{-1};
 };

@@ -650,6 +650,13 @@ bool MapFeed::unseen() const
     return t != target_states_.end() && (t->second == "parked" || t->second == "waiting" || t->second == "unavailable");
 }
 
+bool MapFeed::shown() const
+{
+    /* status()'s "showing" */
+    return refused_.empty() && client_.connected() && live_ && !frozen_ && picture_ == Picture::Shown &&
+           !(hosted() && !host_.shown) && layer_state_ == "shown" && !unseen();
+}
+
 void MapFeed::follow_seen(int64_t now_ms)
 {
     const bool unseen = this->unseen();

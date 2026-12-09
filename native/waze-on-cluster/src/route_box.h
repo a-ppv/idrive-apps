@@ -1,15 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* The BMW navigation's route box: the next manoeuvres it shows on each
- * screen, as GuidanceEventList (SOME/IP 0xFB1B, major 5, instance 0x0080)
- * sends them in its event 0x8002, and the turn card's manoeuvre made of the
- * cluster's (turn_card.h). guidance_link.h receives the event.
+/* The BMW navigation's next manoeuvres, as GuidanceEventList (SOME/IP
+ * 0xFB1B, major 5, instance 0x0080) answers its method queryContent (4),
+ * and the turn card's manoeuvre made of them (turn_card.h).
+ * guidance_link.h sends the request and receives the reply.
  *
- * The payload is CommonAPI's big-endian serialisation: strings a u32 length
- * over a UTF-8 BOM, the text and a NUL; a union a u32 length, a u32 tag and
- * that many bytes. Each screen ("IC.RB.Main" the cluster's box,
- * "CID.WidgetRB.Big" the central display's) is its name, then
+ * Both are CommonAPI's big-endian serialisation with no deployment of their
+ * own: an array a u32 of its bytes, then its elements; a struct its members
+ * one after another; an enum an i32; strings a u32 length over a UTF-8 BOM,
+ * the text and a NUL; a union a u32 length, a u32 tag (1 its first member)
+ * and that many bytes.
  *
- *   u32 (1 or 2), u32 0, u32 0, u8 (the events shown), u32 the events' bytes
+ * The request is one view's configuration (GuidanceEventListConfig[]):
+ *
+ *   u32 its bytes, then the view's
+ *     startPoint      anchor: union, tag 1 (a reference point), i32 1 the
+ *                     car's position; offsets: none (u32 0)
+ *     u32 3           maxElementCount
+ *     endPoints       none (u32 0)
+ *     includedTypes   i32 1 active manoeuvres, i32 2 destinations; with
+ *                     none the navigation selects nothing
+ *     options         none (u32 0)
+ *     u32 1000        minimumUpdateIntervalMs
+ *     f64 0           segmentItemRasterLength
+ *
+ * The navigation answers each request with what such a view shows now and
+ * keeps nothing:
+ *
+ *   u32 error         0, else 1 an unknown view, 2 the view's parameters
+ *                     not valid
+ *   u32 bytes         the views' contents (ViewContent[]), one here:
+ *     u32 sequence, u8 valid, i32 offset, u32 count (17 bytes with the
+ *     next), u32 the events' bytes, the events
+ *   4 x f64           distances
  *
  * and its events, the next manoeuvre first, each a union:
  *
@@ -45,9 +67,10 @@
  * before led to; 8 not seen), its keep left and right a fork's 1 and 2, a
  * roundabout's exit CarPlay's angle (360 added to one of 0 or less, 180 for
  * a U-turn round it) and number. Drives had the turns noted on the road,
- * and a fork and roundabouts the kinds 4 and 5 with these fields. This is
- * how a car sent it (iDrive 7, Google Maps over CarPlay, 2026-11), not an
- * interface definition: a payload laid out otherwise yields no manoeuvre. */
+ * and a fork and roundabouts the kinds 4 and 5 with these fields. The
+ * events are laid out as a car sent them (iDrive 7, Google Maps over
+ * CarPlay, 2026-11), not from an interface definition: an event laid out
+ * otherwise yields no manoeuvre. */
 #ifndef WOC_ROUTE_BOX_H
 #define WOC_ROUTE_BOX_H
 
@@ -61,15 +84,12 @@
 
 namespace woc {
 
-/* The cluster's route box. */
-extern const char kClusterRouteBox[];   /* "IC.RB.Main" */
-
 /* Event kinds (the union's tags) and turn directions, as the navigation
  * sends them. */
 const uint32_t kRouteBoxTurn = 2, kRouteBoxFork = 4, kRouteBoxRoundabout = 5, kRouteBoxDestination = 6,
                kRouteBoxEmpty = 7;
 
-/* One event of a screen's route box. */
+/* One of the view's events. */
 struct RouteBoxEvent {
     uint32_t kind = 0;        /* one of the kRouteBox kinds, or one not known */
     std::string distance;     /* "300"; blank when none is shown */
@@ -80,11 +100,17 @@ struct RouteBoxEvent {
     uint8_t exit_number = 0;  /* a roundabout: 1 the first exit, 0 a U-turn round it */
 };
 
-/* The events of the screen named screen in an event 0x8002 payload, in
- * order, empty slots included. false: the payload does not name that screen
- * (it may name others), so it says nothing of it; true: what that screen
- * shows (no events, or empty slots only: no manoeuvre). */
-bool parse_route_box(const uint8_t *p, size_t n, const std::string &screen, std::vector<RouteBoxEvent> *out);
+/* queryContent's request (the header's), the same each time. */
+const std::vector<uint8_t> &query_request();
+
+/* What a queryContent reply says. */
+enum class QueryReply {
+    Content,   /* the view's events, in order, empty slots included (none: no manoeuvre) */
+    Error,     /* the navigation's error, non-zero */
+    Unknown,   /* not laid out as the header says */
+};
+/* The reply's events into out (cleared), or its error into error. */
+QueryReply parse_query_reply(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *out, uint32_t *error);
 
 /* The card's arrow for an event; Maneuver::Other for a kind or direction
  * not known yet, Maneuver::None for an empty slot. */
@@ -98,7 +124,7 @@ std::string route_box_distance(const std::string &distance, uint32_t unit);
 /* Whether route_box_distance knows unit (0, 1 or 4). */
 bool unit_known(uint32_t unit);
 
-/* The turn card's manoeuvre for a screen's events: the first one's; none
+/* The turn card's manoeuvre for the view's events: the first one's; none
  * when every slot is empty. A roundabout's exit_deg is its exit angle from
  * -179 to 180 (270 is -90), and a roundabout without an exit angle the
  * plain mark. The road is the event's text without spaces at its ends, two

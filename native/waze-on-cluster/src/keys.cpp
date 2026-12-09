@@ -31,8 +31,8 @@ void define_keys(cld::Config *cfg)
     cfg->define("hide_bmw_guidance", "1");
     cfg->define("turn_card", "top");
     cfg->define("turn_card_state_file", "/var/opt/waze-on-cluster/state/turn-card.state.conf");
-    /* The turn card's manoeuvres from the navigation's route box
-     * (guidance_link.h); 0: the app's example only. */
+    /* The turn card's manoeuvres from the navigation (guidance_link.h);
+     * 0: the app's example only. */
     cfg->define("guidance", "1");
     cfg->define("state_file", "/var/opt/waze-on-cluster/state/waze-on-cluster.state.conf");
     cfg->define("map_state_file", "/var/opt/waze-on-cluster/map.state.conf");

@@ -407,8 +407,16 @@ int serve(Config cfg)
         /* A decoded frame wakes it (the producer's ready fd), and so do the
          * renderer's socket and each scale worker's eventfd; otherwise poll
          * every 250 ms while active or disconnected, and every 1000 ms while
-         * idle and connected. */
-        const int64_t wake = feed.wake_in_ms(now_ms());
+         * idle and connected, sooner when the navigation's next request is
+         * due. */
+        int64_t wake = feed.wake_in_ms(now_ms());
+        if (guided) {
+            /* the navigation's next request due (guidance_link.h) */
+            guidance.set_wanted(card.mode() != TurnCardSetting::Off && feed.cluster_shown());
+            const int64_t g = guidance.wake_in_ms();
+            if (g >= 0 && (wake < 0 || g < wake))
+                wake = g;
+        }
         const int base_poll = (!active && feed.connected()) ? 1000 : 250;
         int n = poll(p.data(), p.size(), wake >= 0 && wake < base_poll ? (int)wake : base_poll);
         if (n < 0 && errno != EINTR)
@@ -425,7 +433,7 @@ int serve(Config cfg)
             control_ev = true;
         }
         Maneuver next;
-        if (guided && guidance.take(&next))   /* each pass: it also subscribes once due */
+        if (guided && guidance.take(&next))   /* each pass: it also subscribes and asks once due */
             server.set_guided(next);
         const int64_t now = now_ms();
         server.tick(now);

@@ -187,17 +187,24 @@ has is a `?`, and a line that does not fit ends in an ellipsis.
 `make build/host/turn_card_preview` writes every kind of card as one
 picture, `scripts` the road names in each pack's script.
 
-What it shows is the BMW navigation's next manoeuvre as the cluster's route
-box has it, CarPlay's guidance included (`guidance = 1`): the tool reads
-GuidanceEventList (SOME/IP 0xFB1B, event 0x8002) as uid 5000, the way the
-HMI does, and only reads (`src/guidance_link.h`, `src/route_box.h`). Each
-of its events is a kind (a turn, a fork, a roundabout, the destination, an
+What it shows is the BMW navigation's next manoeuvre, CarPlay's and
+Android Auto's guidance included (`guidance = 1`), whatever the car's own
+setting for the cluster's navigation view: the tool asks GuidanceEventList
+(SOME/IP 0xFB1B) as uid 5000 for the next three manoeuvres and
+destinations from the car's position with its method queryContent, which
+answers with them and keeps nothing (`src/guidance_link.h`,
+`src/route_box.h`). It asks once a second, one request at a time, and at
+once when the navigation starts to guide or guidance passes to another
+phone, only while the navigation guides, the card is on and the map shows
+on the cluster; otherwise it asks nothing and the card shows nothing of
+it. An error or a reply it cannot read is logged once, with its first 16
+bytes in hex. Each of the events is a kind (a turn, a fork, a roundabout, the destination, an
 empty slot) and a direction: a turn's straight on, left, slight, sharp,
 right or U-turn, a fork's keep left or right, a roundabout's exit (its angle
 and number), the destination's side. Distances come in metres or
 kilometres. A kind not seen on a drive yet (a ferry, a motorway entry) gets
 a plain mark, with the distance and road still shown, and the log names its
-number once, never the road. The box empties now and then while the
+number once, never the road. The list empties now and then while the
 navigation guides (a route's start, a recalculation); the tool also reads
 whether it guides (Guidance 0xFB1A: guidanceState, event 0x8002, for BMW's
 own route, and guidingProvider, event 0x8015, for CarPlay's or Android

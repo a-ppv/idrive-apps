@@ -270,6 +270,8 @@ public:
     bool disabled() const;
     /* Nothing of the map is seen (the header's "Unseen"). */
     bool unseen() const;
+    /* The map shows: its status "showing" and not unseen. */
+    bool shown() const;
     /* The producer has the newest frame's picture on its way (VideoProducer::
      * picture_pending), for the moment the map is seen again. */
     void set_picture_coming(bool coming) { picture_coming_ = coming; }

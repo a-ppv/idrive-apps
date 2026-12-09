@@ -20,8 +20,7 @@ namespace {
 const vsomeip::service_t kService = 0xFB1B;   /* GuidanceEventList */
 const vsomeip::instance_t kInstance = 0x0080;
 const vsomeip::major_version_t kMajor = 5;
-const vsomeip::event_t kEvent = 0x8002;        /* the route box of each screen */
-const vsomeip::eventgroup_t kGroup = 0x0002;
+const vsomeip::method_t kQueryContent = 0x0004;
 const vsomeip::service_t kGuidance = 0xFB1A;   /* Guidance */
 const vsomeip::major_version_t kGuidanceMajor = 7;
 /* Guidance's fields the card reads, each an event in a group of its own */
@@ -47,9 +46,11 @@ const char kVsomeipLib[] = "libvsomeip3.so.3";
  * position and more); a change of that part at most once a minute, or
  * once every 10 s when what the card shows of it changes */
 const std::chrono::seconds kDestinationLogEvery(60), kDestinationLogMin(10);
-/* Route box event kinds and units not known yet, each logged once: at most
- * this many of each */
+/* Event kinds and units not known yet, each logged once, and errors and
+ * replies the card cannot read: at most this many of each */
 const size_t kMaxLogged = 64;
+/* a reply logged: at most its first bytes, before any road */
+const size_t kReplyLogBytes = 16;
 
 int64_t steady_ms()
 {
@@ -101,6 +102,8 @@ std::string hex(const vsomeip::byte_t *d, size_t n)
 }  // namespace
 
 const int64_t GuidanceLink::kSettleMs;
+const int64_t GuidanceLink::kQueryEveryMs;
+const int64_t GuidanceLink::kReplyTimeoutMs;
 
 GuidanceLink::GuidanceLink()
 {
@@ -128,12 +131,12 @@ bool GuidanceLink::start(std::string *err)
         *err = "pipe failed";
         return false;
     }
-    const std::shared_ptr<vsomeip::runtime> rt = load_runtime(err);
-    if (!rt)
+    rt_ = load_runtime(err);
+    if (!rt_)
         return false;
     /* No VSOMEIP_CONFIGURATION: the unit's /etc/vsomeip, as the HMI and
      * cluster-render have it. */
-    app_ = rt->create_application(kAppName);
+    app_ = rt_->create_application(kAppName);
     if (!app_ || !app_->init()) {
         app_.reset();
         *err = "vsomeip application did not initialise";
@@ -142,18 +145,8 @@ bool GuidanceLink::start(std::string *err)
     app_->register_availability_handler(
         kService, kInstance, [this](vsomeip::service_t, vsomeip::instance_t, bool up) { on_availability(up); },
         vsomeip::ANY_MAJOR, vsomeip::ANY_MINOR);
-    app_->register_message_handler(kService, kInstance, kEvent,
-                                   [this](const std::shared_ptr<vsomeip::message> &m) { on_message(m); });
-    app_->register_subscription_status_handler(
-        kService, kInstance, kGroup, kEvent,
-        [](const vsomeip::service_t, const vsomeip::instance_t, const vsomeip::eventgroup_t, const vsomeip::event_t,
-           const uint16_t code) {
-            if (code == 0)
-                log_info("guidance: the navigation's route box subscribed");
-            else
-                log_warn("guidance: the route box's subscription refused (%u)", (unsigned)code);
-        },
-        true);
+    app_->register_message_handler(kService, kInstance, kQueryContent,
+                                   [this](const std::shared_ptr<vsomeip::message> &m) { on_reply(m); });
     app_->register_availability_handler(
         kGuidance, kInstance, [this](vsomeip::service_t, vsomeip::instance_t, bool up) { on_guide_availability(up); },
         vsomeip::ANY_MAJOR, vsomeip::ANY_MINOR);
@@ -196,8 +189,8 @@ bool GuidanceLink::start(std::string *err)
     app_->request_service(kKombi, kKombiInstance, kKombiMajor, vsomeip::ANY_MINOR);
     std::shared_ptr<vsomeip::application> app = app_;
     thread_ = std::thread([app] { app->start(); });
-    log_info("guidance: vsomeip application %s, waiting for the navigation's route box (0x%04x.0x%04x)", kAppName,
-             (unsigned)kService, (unsigned)kInstance);
+    log_info("guidance: vsomeip application %s, waiting for the navigation's GuidanceEventList (0x%04x.0x%04x)",
+             kAppName, (unsigned)kService, (unsigned)kInstance);
     return true;
 }
 
@@ -205,20 +198,15 @@ void GuidanceLink::stop()
 {
     if (!app_)
         return;
-    bool subscribed, guide_subscribed, kombi_subscribed;
+    bool guide_subscribed, kombi_subscribed;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        subscribed = subscribed_;
         guide_subscribed = guide_subscribed_;
         kombi_subscribed = kombi_subscribed_;
     }
     if (kombi_subscribed) {
         app_->unsubscribe(kKombi, kKombiInstance, kKombiGroup);
         app_->release_event(kKombi, kKombiInstance, kShowTimeDate);
-    }
-    if (subscribed) {
-        app_->unsubscribe(kService, kInstance, kGroup);
-        app_->release_event(kService, kInstance, kEvent);
     }
     if (guide_subscribed) {
         for (const auto &f : kGuidanceFields) {
@@ -234,6 +222,7 @@ void GuidanceLink::stop()
     if (thread_.joinable())
         thread_.join();
     app_.reset();
+    rt_.reset();
 }
 
 void GuidanceLink::on_availability(bool up)
@@ -243,12 +232,14 @@ void GuidanceLink::on_availability(bool up)
         if (up == up_)
             return;
         up_ = up;
-        if (up)
+        if (up) {
             up_since_ = std::chrono::steady_clock::now();
-        else
-            card_.clear_box();   /* no box: nothing to hold either */
+        } else {
+            card_.clear_box();   /* no manoeuvres: nothing to hold either */
+            pending_ = false;    /* no reply comes */
+        }
     }
-    log_info("guidance: the navigation's route box %s", up ? "offered" : "gone");
+    log_info("guidance: the navigation's GuidanceEventList %s", up ? "offered" : "gone");
     wake();
 }
 
@@ -365,6 +356,9 @@ void GuidanceLink::on_guiding(const std::shared_ptr<vsomeip::message> &msg, bool
             arrival_.provider(before, v);
             provider_.store(v);
         }
+        /* guidance starting or passing to another phone: asked at once */
+        if ((now == 1 && was != 1) || (provider && v != before))
+            query_now_ = true;
     }
     if (v == before)
         return;
@@ -407,34 +401,94 @@ void GuidanceLink::on_destination(const std::shared_ptr<vsomeip::message> &msg)
         wake();
 }
 
-void GuidanceLink::on_message(const std::shared_ptr<vsomeip::message> &msg)
+bool GuidanceLink::note_once(char kind, uint32_t code)
 {
-    const std::shared_ptr<vsomeip::payload> pl = msg ? msg->get_payload() : nullptr;
-    if (!pl)
+    const uint64_t key = (uint64_t)(uint8_t)kind << 32 | code;
+    if (noted_.count(key) || noted_.size() >= 3 * kMaxLogged)
+        return false;
+    noted_.insert(key);
+    return true;
+}
+
+void GuidanceLink::on_reply(const std::shared_ptr<vsomeip::message> &msg)
+{
+    if (!msg)
         return;
+    const std::shared_ptr<vsomeip::payload> pl = msg->get_payload();
+    const vsomeip::byte_t *d = pl ? pl->get_data() : nullptr;
+    const size_t n = pl ? pl->get_length() : 0;
+    const std::string head = hex(d, n < kReplyLogBytes ? n : kReplyLogBytes);
+    const unsigned rc = (unsigned)msg->get_return_code();
+    const bool response = msg->get_message_type() == vsomeip::message_type_e::MT_RESPONSE &&
+                          msg->get_return_code() == vsomeip::return_code_e::E_OK;
     std::vector<RouteBoxEvent> events;
-    if (!parse_route_box(pl->get_data(), pl->get_length(), kClusterRouteBox, &events))
-        return;   /* about other screens only */
+    uint32_t error = 0;
+    const QueryReply r = response ? parse_query_reply(d, n, &events, &error) : QueryReply::Unknown;
     Maneuver m;
-    const bool whole = route_box_maneuver(events, &m);
+    const bool whole = r == QueryReply::Content && route_box_maneuver(events, &m);
+    bool log_rc = false, log_error = false, log_unknown = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        notifications_++;
-        if (!events.empty()) {
-            const RouteBoxEvent &e = events.front();
-            const uint32_t key = (e.kind & 0xFFFF) << 16 | (e.direction & 0xFFFF);
-            if (!event_known(e.kind, e.direction) && !logged_events_.count(key) &&
-                logged_events_.size() + new_events_.size() < kMaxLogged)
-                new_events_.insert(key);
-            if (e.kind != kRouteBoxEmpty && !unit_known(e.unit) && !logged_units_.count(e.unit) &&
-                logged_units_.size() + new_units_.size() < kMaxLogged)
-                new_units_.insert(e.unit);
+        pending_ = false;
+        if (!response) {
+            log_rc = note_once('r', rc);
+        } else if (r == QueryReply::Error) {
+            log_error = note_once('e', error);
+        } else if (r == QueryReply::Unknown) {
+            log_unknown = note_once('u', (uint32_t)n);
+        } else {
+            replies_++;
+            if (!events.empty()) {
+                const RouteBoxEvent &e = events.front();
+                const uint32_t key = (e.kind & 0xFFFF) << 16 | (e.direction & 0xFFFF);
+                if (!event_known(e.kind, e.direction) && !logged_events_.count(key) &&
+                    logged_events_.size() + new_events_.size() < kMaxLogged)
+                    new_events_.insert(key);
+                if (e.kind != kRouteBoxEmpty && !unit_known(e.unit) && !logged_units_.count(e.unit) &&
+                    logged_units_.size() + new_units_.size() < kMaxLogged)
+                    new_units_.insert(e.unit);
+            }
+            /* the list mid-rebuild: the card keeps what it had; a reply
+             * after the requests stopped: not shown */
+            if (whole && querying_)
+                card_.set_box(m, steady_ms());
         }
-        /* the list mid-rebuild: the box keeps what it had */
-        if (whole)
-            card_.set_box(m, steady_ms());
     }
+    if (log_rc)
+        log_warn("guidance: queryContent not answered: message type 0x%02x, return code 0x%02x, %zu bytes: %s",
+                 (unsigned)msg->get_message_type(), rc, n, head.c_str());
+    if (log_error)
+        log_warn("guidance: queryContent's error %u, %zu bytes: %s", (unsigned)error, n, head.c_str());
+    if (log_unknown)
+        log_warn("guidance: a queryContent reply the card cannot read, %zu bytes: %s", n, head.c_str());
     wake();
+}
+
+bool GuidanceLink::query_due(int64_t now_ms) const
+{
+    if (!querying_)
+        return false;
+    if (pending_ && now_ms - sent_ms_ < kReplyTimeoutMs)
+        return false;
+    return query_now_ || now_ms - sent_ms_ >= kQueryEveryMs;
+}
+
+void GuidanceLink::set_wanted(bool wanted)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    wanted_ = wanted;
+}
+
+int64_t GuidanceLink::wake_in_ms()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!querying_)
+        return -1;
+    const int64_t now = steady_ms();
+    if (query_due(now))
+        return 0;
+    const int64_t next = pending_ ? sent_ms_ + kReplyTimeoutMs : sent_ms_ + kQueryEveryMs;
+    return next > now ? next - now : 0;
 }
 
 bool GuidanceLink::take(Maneuver *m)
@@ -444,15 +498,31 @@ bool GuidanceLink::take(Maneuver *m)
     char buf[64];
     while (read(wake_[0], buf, sizeof buf) > 0) {
     }
-    bool subscribe = false, guide_subscribe = false, kombi_subscribe = false, changed = false, first = false;
+    bool query = false, timed_out = false, guide_subscribe = false, kombi_subscribe = false, changed = false,
+         first = false;
     std::set<uint32_t> events, units;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = std::chrono::steady_clock::now();
-        if (up_ && !subscribed_ && now - up_since_ >= std::chrono::milliseconds(kSettleMs)) {
-            subscribed_ = true;
-            subscribe = true;
+        const int64_t now_ms = steady_ms();
+        const bool querying = up_ && now - up_since_ >= std::chrono::milliseconds(kSettleMs) && wanted_ &&
+                              card_.guiding() == 1;
+        if (querying_ && !querying) {
+            card_.clear_box();   /* no manoeuvres come: nothing shown or held */
+            pending_ = false;
         }
+        if (!querying_ && querying)
+            query_now_ = true;
+        querying_ = querying;
+        if (query_due(now_ms)) {
+            timed_out = pending_;
+            query = true;
+            pending_ = true;
+            query_now_ = false;
+            sent_ms_ = now_ms;
+        }
+        if (timed_out)
+            timed_out = note_once('t', 0);
         if (guide_up_ && !guide_subscribed_ && now - guide_up_since_ >= std::chrono::milliseconds(kSettleMs)) {
             guide_subscribed_ = true;
             guide_subscribe = true;
@@ -461,7 +531,7 @@ bool GuidanceLink::take(Maneuver *m)
             kombi_subscribed_ = true;
             kombi_subscribe = true;
         }
-        if (notifications_ && !first_logged_) {
+        if (replies_ && !first_logged_) {
             first_logged_ = true;
             first = true;
         }
@@ -481,13 +551,21 @@ bool GuidanceLink::take(Maneuver *m)
             changed = true;
         }
     }
-    if (subscribe) {
+    if (timed_out)
+        log_warn("guidance: a queryContent request not answered in %lld s: the next one goes",
+                 (long long)(kReplyTimeoutMs / 1000));
+    if (query) {
         /* outside the lock: vsomeip may call the handlers from here */
-        app_->request_event(kService, kInstance, kEvent, std::set<vsomeip::eventgroup_t>{kGroup},
-                            vsomeip::event_type_e::ET_UNKNOWN, vsomeip::reliability_type_e::RT_UNKNOWN);
-        app_->subscribe(kService, kInstance, kGroup, kMajor);
-        log_info("guidance: asking for the route box, its service offered %lld s ago",
-                 (long long)(kSettleMs / 1000));
+        const std::shared_ptr<vsomeip::message> req = rt_->create_request(false);
+        req->set_service(kService);
+        req->set_instance(kInstance);
+        req->set_method(kQueryContent);
+        req->set_interface_version(kMajor);
+        const std::shared_ptr<vsomeip::payload> body = rt_->create_payload();
+        const std::vector<uint8_t> &bytes = query_request();
+        body->set_data(bytes.data(), (vsomeip::length_t)bytes.size());
+        req->set_payload(body);
+        app_->send(req);
     }
     if (guide_subscribe) {
         for (const auto &f : kGuidanceFields) {
@@ -506,12 +584,12 @@ bool GuidanceLink::take(Maneuver *m)
         log_info("guidance: asking for the car's clock, KombiIF offered %lld s ago", (long long)(kSettleMs / 1000));
     }
     if (first)
-        log_info("guidance: the first route box for the cluster came");
+        log_info("guidance: the navigation's first manoeuvres came (queryContent)");
     for (uint32_t k : events)
-        log_info("guidance: route box event kind %u, direction %u, not known yet: a plain mark on the card",
+        log_info("guidance: event kind %u, direction %u, not known yet: a plain mark on the card",
                  (unsigned)(k >> 16), (unsigned)(k & 0xFFFF));
     for (uint32_t u : units)
-        log_info("guidance: route box distance unit %u not known yet: the number alone", (unsigned)u);
+        log_info("guidance: distance unit %u not known yet: the number alone", (unsigned)u);
     return changed;
 }
 

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Host test of the navigation's route box (route_box.h), on payloads laid
- * out byte for byte as a car sent them (made-up roads): a screen's events
- * in order, empty slots included, and the other screens' left out; a
- * payload without the cluster's screen saying nothing of it, and one with
- * it and empty slots only saying there is no manoeuvre; each turn's
- * direction, a fork's side, a roundabout's exit and the destination's side
- * as the card's arrow, and the plain mark for a kind or direction not known;
- * the distance's text and unit, metres and kilometres; a
- * text's length never taken for its direction; the list mid-rebuild
- * keeping the card; cut, garbled and
- * implausible input read without a fault and without inventing events; the
- * card held through the box's empty spells while the navigation guides, as
- * its guidanceState or guidingProvider says, for CarPlay, Android Auto and
- * BMW's own route (guided_card.h). */
+/* Host test of the navigation's next manoeuvres (route_box.h): the
+ * queryContent request byte for byte; replies with events laid out byte
+ * for byte as a car sent them (made-up roads), in order, empty slots
+ * included, and one with empty slots only saying there is no manoeuvre;
+ * the navigation's errors and replies laid out otherwise told apart from
+ * content; each turn's direction, a fork's side, a roundabout's exit and
+ * the destination's side as the card's arrow, and the plain mark for a
+ * kind or direction not known; the distance's text and unit, metres and
+ * kilometres; a text's length never taken for its direction; the list
+ * mid-rebuild keeping the card; cut, garbled and implausible input read
+ * without a fault and without inventing events; the card held through the
+ * box's empty spells while the navigation guides, as its guidanceState or
+ * guidingProvider says, for CarPlay, Android Auto and BMW's own route
+ * (guided_card.h). */
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -77,20 +77,18 @@ struct Payload {
         b.push_back(0);
         return *this;
     }
-    /* a screen: its name, its header and its events */
-    Payload &screen(const std::string &name, const std::vector<Payload> &events)
+    /* a queryContent reply: no error, one view's content (its header and
+     * its events), the distances */
+    Payload &content(const std::vector<Payload> &events)
     {
-        str(name);
         size_t bytes = 0;
-        uint8_t shown = 0;
-        for (const Payload &e : events) {
+        for (const Payload &e : events)
             bytes += e.b.size();
-            shown += e.b.size() >= 8 && e.b[7] != kRouteBoxEmpty;
-        }
-        u32(2).u32(0).u32(0).u8(shown).u32((uint32_t)bytes);
+        u32(0).u32((uint32_t)(17 + bytes));
+        u32(0xFFFFFFFF).u8(1).u32(0).u32((uint32_t)events.size()).u32((uint32_t)bytes);
         for (const Payload &e : events)
             raw(e);
-        return *this;
+        return f64(23000).f64(23000).f64(1200).f64(1200);
     }
 };
 
@@ -158,9 +156,15 @@ Payload empty_slot()
     return event(kRouteBoxEmpty, d);
 }
 
-bool parse(const Payload &p, const std::string &screen, std::vector<RouteBoxEvent> *e)
+bool parse(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *e)
 {
-    return parse_route_box(p.b.data(), p.b.size(), screen, e);
+    uint32_t error;
+    return parse_query_reply(p, n, e, &error) == QueryReply::Content;
+}
+
+bool parse(const Payload &p, std::vector<RouteBoxEvent> *e)
+{
+    return parse(p.b.data(), p.b.size(), e);
 }
 
 }  // namespace
@@ -170,16 +174,34 @@ int main()
     std::vector<RouteBoxEvent> e;
     Maneuver m;
 
+    {
+        /* one configuration: the car's position, 3 events, active
+         * manoeuvres and destinations, 1000 ms, no raster */
+        const uint8_t want[] = {
+            0x00, 0x00, 0x00, 0x34,                                                  /* its bytes: 52 */
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,  /* anchor: CCP */
+            0x00, 0x00, 0x00, 0x00,                                                  /* offsets: none */
+            0x00, 0x00, 0x00, 0x03,                                                  /* maxElementCount */
+            0x00, 0x00, 0x00, 0x00,                                                  /* endPoints: none */
+            0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,  /* includedTypes */
+            0x00, 0x00, 0x00, 0x00,                                                  /* options: none */
+            0x00, 0x00, 0x03, 0xE8,                                                  /* minimumUpdateIntervalMs */
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,                          /* segmentItemRasterLength */
+        };
+        const std::vector<uint8_t> &r = query_request();
+        ok("the request: one configuration, byte for byte",
+           r.size() == sizeof want && std::memcmp(r.data(), want, sizeof want) == 0);
+    }
     ok("an empty slot is the 37 bytes a car sends, a turn's head its 60 after the text",
        empty_slot().b.size() == 8 + 37 && turn("0", 4, "R. Exemplo", 7).b.size() == 8 + 144);
     ok("and as a car sends them, a fork 60 after the text, a roundabout 59",
        fork("0", 4, "R. Exemplo", 2).b.size() == 8 + 144 && roundabout("0", 4, "R. Exemplo", 270, 3).b.size() == 8 + 143);
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {turn("300", 4, "Rua Exemplo", 5), turn(" ", 0, "Rua Seguinte", 2, 1),
+        p.content({turn("300", 4, "Rua Exemplo", 5), turn(" ", 0, "Rua Seguinte", 2, 1),
                                            empty_slot()});
-        const bool named = parse(p, kClusterRouteBox, &e);
-        ok("the cluster's screen: named, its three slots in order", named && e.size() == 3 &&
+        const bool named = parse(p, &e);
+        ok("a reply: the view's three slots in order", named && e.size() == 3 &&
                                                                        e[0].kind == kRouteBoxTurn &&
                                                                        e[2].kind == kRouteBoxEmpty);
         ok("the next turn: its distance, unit, text and direction",
@@ -193,8 +215,8 @@ int main()
         /* a 15-letter road: the direction is not read from its string's
          * length field (31) */
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {turn("80", 4, "Rua Quinze Ltrs", 2)});
-        parse(p, kClusterRouteBox, &e);
+        p.content({turn("80", 4, "Rua Quinze Ltrs", 2)});
+        parse(p, &e);
         ok("a text's length is not its direction: a 15-letter road on the left is a left",
            route_box_maneuver(e, &m) && m.kind == Maneuver::Left);
     }
@@ -205,8 +227,8 @@ int main()
         bool all = true;
         for (uint32_t d = 1; d <= 9; d++) {
             Payload p;
-            p.u32(0).screen(kClusterRouteBox, {turn("100", 4, "Rua Exemplo", d)});
-            parse(p, kClusterRouteBox, &e);
+            p.content({turn("100", 4, "Rua Exemplo", d)});
+            parse(p, &e);
             all = all && route_box_maneuver(e, &m) && m.kind == want[d - 1] && event_known(kRouteBoxTurn, d);
         }
         ok("turn directions 1 to 9: straight, left, slight left, sharp left, right, slight right, sharp right, "
@@ -215,8 +237,8 @@ int main()
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {destination("100", 4, "Casa de Teste", 2), empty_slot(), empty_slot()});
-        parse(p, kClusterRouteBox, &e);
+        p.content({destination("100", 4, "Casa de Teste", 2), empty_slot(), empty_slot()});
+        parse(p, &e);
         ok("the destination ahead: the flag, its distance and name",
            route_box_maneuver(e, &m) && m.kind == Maneuver::Arrive && m.distance == "100 m" && m.road == "Casa de Teste");
         ok("the destination's sides",
@@ -227,21 +249,21 @@ int main()
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {turn("", 0, "rumo a Rua Exemplo", 1), turn(" ", 0, "Av. Seguinte", 5, 1)});
-        parse(p, kClusterRouteBox, &e);
+        p.content({turn("", 0, "rumo a Rua Exemplo", 1), turn(" ", 0, "Av. Seguinte", 5, 1)});
+        parse(p, &e);
         ok("\"towards\" with no distance: straight on, no distance",
            route_box_maneuver(e, &m) && m.kind == Maneuver::Straight && m.distance.empty());
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {fork("1,5", 1, "em dire\xC3\xA7\xC3\xA3o a Cidade Exemplo", 2), empty_slot()});
-        parse(p, kClusterRouteBox, &e);
+        p.content({fork("1,5", 1, "em dire\xC3\xA7\xC3\xA3o a Cidade Exemplo", 2), empty_slot()});
+        parse(p, &e);
         ok("a fork's 2: keep right, its kilometres",
            route_box_maneuver(e, &m) && m.kind == Maneuver::KeepRight && m.distance == "1,5 km" &&
                m.road == "em dire\xC3\xA7\xC3\xA3o a Cidade Exemplo");
         Payload two;
-        two.u32(0).screen(kClusterRouteBox, {fork("1,5", 1, "em dire\xC3\xA7\xC3\xA3o a Cidade A  Cidade B", 2)});
-        parse(two, kClusterRouteBox, &e);
+        two.content({fork("1,5", 1, "em dire\xC3\xA7\xC3\xA3o a Cidade A  Cidade B", 2)});
+        parse(two, &e);
         ok("two names two spaces apart: joined by a middle dot on the card, the event's text as sent",
            route_box_maneuver(e, &m) && m.road == "em dire\xC3\xA7\xC3\xA3o a Cidade A \xC2\xB7 Cidade B" &&
                e[0].text == "em dire\xC3\xA7\xC3\xA3o a Cidade A  Cidade B");
@@ -251,8 +273,8 @@ int main()
         bool all = true;
         for (const auto &r : roads) {
             Payload q;
-            q.u32(0).screen(kClusterRouteBox, {turn("100", 4, r.sent, 5)});
-            parse(q, kClusterRouteBox, &e);
+            q.content({turn("100", 4, r.sent, 5)});
+            parse(q, &e);
             all = all && route_box_maneuver(e, &m) && m.road == r.shown;
         }
         ok("the road's ends' spaces dropped, a run of spaces one dot, single spaces kept", all);
@@ -263,8 +285,8 @@ int main()
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {roundabout("200", 4, "Rua Exemplo", 270, 3), turn(" ", 0, "Rua Seguinte", 5, 1)});
-        parse(p, kClusterRouteBox, &e);
+        p.content({roundabout("200", 4, "Rua Exemplo", 270, 3), turn(" ", 0, "Rua Seguinte", 5, 1)});
+        parse(p, &e);
         ok("a roundabout: its exit's angle and number, the u32 after them, not taken for a direction",
            e.size() == 2 && e[0].exit_angle == 270 && e[0].exit_number == 3 && e[0].direction == 2 &&
                e[1].direction == 5 && e[1].text == "Rua Seguinte");
@@ -276,48 +298,48 @@ int main()
         bool all = true;
         for (const auto &x : exits) {
             Payload q;
-            q.u32(0).screen(kClusterRouteBox, {roundabout("50", 4, "Rua Exemplo", x.angle, x.exit)});
-            parse(q, kClusterRouteBox, &e);
+            q.content({roundabout("50", 4, "Rua Exemplo", x.angle, x.exit)});
+            parse(q, &e);
             all = all && route_box_maneuver(e, &m) && m.kind == Maneuver::Roundabout && m.exit_deg == x.deg;
         }
         ok("its exits: 360 straight on (0), 90 right, 180 a U-turn round it, 225 back left (-135), 1", all);
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {roundabout("50", 4, "Rua Exemplo", 270, 3, 1)});
-        parse(p, kClusterRouteBox, &e);
+        p.content({roundabout("50", 4, "Rua Exemplo", 270, 3, 1)});
+        parse(p, &e);
         ok("a roundabout not as where traffic keeps right: the plain mark, not known",
            route_box_maneuver(e, &m) && m.kind == Maneuver::Other && !event_known(kRouteBoxRoundabout, 1));
         Payload z;
-        z.u32(0).screen(kClusterRouteBox, {roundabout("50", 4, "Rua Exemplo", 0, 1)});
-        parse(z, kClusterRouteBox, &e);
+        z.content({roundabout("50", 4, "Rua Exemplo", 0, 1)});
+        parse(z, &e);
         ok("a roundabout with no angle (0): the plain mark", route_box_maneuver(e, &m) && m.kind == Maneuver::Other);
         Payload big;
-        big.u32(0).screen(kClusterRouteBox, {roundabout("50", 4, "Rua Exemplo", 400, 1)});
-        parse(big, kClusterRouteBox, &e);
+        big.content({roundabout("50", 4, "Rua Exemplo", 400, 1)});
+        parse(big, &e);
         ok("an angle past 360: the plain mark", route_box_maneuver(e, &m) && m.kind == Maneuver::Other);
         /* its own 4, 1 missing: the angle not trusted */
         Payload d = head("50", 4, "Rua Exemplo", 2);
         d.u8(0x01).u8(0x0E).u8(3).u32(2).u32(9).u32(9).zeros(4);
         Payload q;
-        q.u32(0).screen(kClusterRouteBox, {event(kRouteBoxRoundabout, d)});
-        parse(q, kClusterRouteBox, &e);
+        q.content({event(kRouteBoxRoundabout, d)});
+        parse(q, &e);
         ok("a roundabout without its marks after the exit: no angle, the plain mark",
            e.size() == 1 && e[0].exit_angle == 0 && e[0].direction == 0 && route_box_maneuver(e, &m) &&
                m.kind == Maneuver::Other);
         Payload whole;
-        whole.u32(0).screen(kClusterRouteBox, {roundabout("200", 4, "Rua Exemplo", 360, 2), fork(" ", 0, "Rua Seguinte", 1, 1)});
+        whole.content({roundabout("200", 4, "Rua Exemplo", 360, 2), fork(" ", 0, "Rua Seguinte", 1, 1)});
         bool fine = true;
         for (size_t n = 0; n <= whole.b.size(); n++) {
-            parse_route_box(whole.b.data(), n, kClusterRouteBox, &e);
+            parse(whole.b.data(), n, &e);
             fine = fine && e.size() <= 2 && (e.empty() || e[0].exit_angle == 0 || e[0].exit_angle == 360);
         }
         ok("a roundabout and a fork: every length read without a fault", fine);
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {event(3, head("200", 4, "Esta\xC3\xA7\xC3\xA3o Exemplo", 2))});
-        parse(p, kClusterRouteBox, &e);
+        p.content({event(3, head("200", 4, "Esta\xC3\xA7\xC3\xA3o Exemplo", 2))});
+        parse(p, &e);
         ok("a kind not known yet: the plain mark, its text as sent, accents and all",
            route_box_maneuver(e, &m) && m.kind == Maneuver::Other && m.road == "Esta\xC3\xA7\xC3\xA3o Exemplo" &&
                m.distance == "200 m" && !event_known(3, 0));
@@ -327,31 +349,31 @@ int main()
     }
     {
         Payload p;
-        p.u32(0)
-            .screen("CID.WidgetRB.Big", {turn("", 0, "Rumo a Rua Exemplo", 1)})
-            .screen(kClusterRouteBox, {turn("60", 4, "Rua Diagonal", 7)})
-            .screen("HUD.RB.All", {});
-        parse(p, kClusterRouteBox, &e);
-        ok("three screens: only the cluster's event", e.size() == 1 && e[0].text == "Rua Diagonal" && e[0].direction == 7);
-        parse(p, "CID.WidgetRB.Big", &e);
-        ok("and the central display's, asked for, only its own", e.size() == 1 && e[0].text == "Rumo a Rua Exemplo");
-        const bool hud = parse(p, "HUD.RB.All", &e);
-        ok("a screen named with no events: none, no card", hud && e.empty() && route_box_maneuver(e, &m) &&
-                                                               m.kind == Maneuver::None);
+        p.content({});
+        ok("a view with no events: content, no card",
+           parse(p, &e) && e.empty() && route_box_maneuver(e, &m) && m.kind == Maneuver::None);
+        uint32_t error = 0;
+        Payload two;
+        two.u32(2).u32(0).f64(0).f64(0).f64(0).f64(0);
+        ok("the navigation's error 2 (the view's parameters not valid): an error, its code, no events",
+           parse_query_reply(two.b.data(), two.b.size(), &e, &error) == QueryReply::Error && error == 2 && e.empty());
+        Payload none;
+        none.u32(0).u32(0).f64(0).f64(0).f64(0).f64(0);
+        ok("no view's content: not a reply the card reads",
+           parse_query_reply(none.b.data(), none.b.size(), &e, &error) == QueryReply::Unknown && e.empty());
+        Payload over;
+        over.u32(0).u32(17).u32(1).u8(1).u32(0).u32(1).u32(400);
+        ok("its events' bytes past the view's: not a reply the card reads",
+           parse_query_reply(over.b.data(), over.b.size(), &e, &error) == QueryReply::Unknown && e.empty());
     }
     {
         Payload p;
-        p.u32(0).screen("CID.WidgetRB.Big", {turn("200", 4, "Rua Exemplo", 5)});
-        ok("no cluster screen in the payload: it says nothing of it", !parse(p, kClusterRouteBox, &e) && e.empty());
-    }
-    {
-        Payload p;
-        p.u32(0).screen(kClusterRouteBox, {empty_slot(), empty_slot(), empty_slot()});
+        p.content({empty_slot(), empty_slot(), empty_slot()});
         ok("empty slots only: no manoeuvre",
-           parse(p, kClusterRouteBox, &e) && e.size() == 3 && route_box_maneuver(e, &m) && m.kind == Maneuver::None);
+           parse(p, &e) && e.size() == 3 && route_box_maneuver(e, &m) && m.kind == Maneuver::None);
         Payload q;
-        q.u32(0).screen(kClusterRouteBox, {empty_slot(), turn(" ", 0, "Rua Seguinte", 5, 1), empty_slot()});
-        parse(q, kClusterRouteBox, &e);
+        q.content({empty_slot(), turn(" ", 0, "Rua Seguinte", 5, 1), empty_slot()});
+        parse(q, &e);
         Maneuver kept;
         kept.kind = Maneuver::Left;
         ok("the first slot empty and a later one not (the list mid-rebuild): the card keeps its own",
@@ -363,38 +385,40 @@ int main()
         d.b.resize(d.b.size() - 28);
         d.zeros(28);
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {event(kRouteBoxTurn, d.u32(5).u32(4).u32(1).zeros(8))});
-        parse(p, kClusterRouteBox, &e);
+        p.content({event(kRouteBoxTurn, d.u32(5).u32(4).u32(1).zeros(8))});
+        parse(p, &e);
         ok("a turn without its marks after the text: no direction, the plain mark",
            e.size() == 1 && e[0].direction == 0 && route_box_maneuver(e, &m) && m.kind == Maneuver::Other);
     }
     {
         Payload p;
-        p.u32(0).screen(kClusterRouteBox, {turn("300", 4, "Rua Exemplo", 5), turn("90", 4, "Rua Seguinte", 2, 1)});
+        p.content({turn("300", 4, "Rua Exemplo", 5), turn("90", 4, "Rua Seguinte", 2, 1)});
         /* cut in the middle of the second event */
         Payload cut = p;
         cut.b.resize(p.b.size() - 40);
-        parse(cut, kClusterRouteBox, &e);
-        ok("cut short: the event before the cut, nothing invented",
-           e.size() == 1 && e[0].text == "Rua Exemplo" && e[0].direction == 5);
+        parse(cut, &e);
+        ok("cut short: not a reply the card reads, nothing invented", !parse(cut, &e) && e.empty());
         bool fine = true;
         for (size_t n = 0; n <= p.b.size(); n++) {
-            parse_route_box(p.b.data(), n, kClusterRouteBox, &e);
+            parse(p.b.data(), n, &e);
             fine = fine && e.size() <= 2 && (e.empty() || e[0].text.empty() || e[0].text == "Rua Exemplo");
         }
         ok("every length of it read without a fault", fine);
-        /* an event's length past the screen's bytes */
+        /* an event's length past the view's events */
         Payload bad;
-        bad.u32(0).str(kClusterRouteBox).u32(2).u32(0).u32(0).u8(1).u32(20).u32(0x7FFFFFF0).u32(2).zeros(12);
-        ok("an event longer than its screen: none", parse(bad, kClusterRouteBox, &e) && e.empty());
+        bad.u32(0).u32(37).u32(1).u8(1).u32(0).u32(1).u32(20).u32(0x7FFFFFF0).u32(2).zeros(12);
+        ok("an event longer than the view's events: none", parse(bad, &e) && e.empty());
         std::vector<uint8_t> noise(4096);
         uint32_t x = 12345;
         for (uint8_t &c : noise) {
             x = x * 1103515245u + 12345u;
             c = (uint8_t)(x >> 16);
         }
-        ok("noise: nothing", !parse_route_box(noise.data(), noise.size(), kClusterRouteBox, &e) && e.empty());
-        ok("nothing at all: nothing", !parse_route_box(nullptr, 0, kClusterRouteBox, &e) && e.empty());
+        bool quiet = true;
+        for (size_t n = 0; n <= noise.size(); n += 7)
+            quiet = quiet && (!parse(noise.data(), n, &e) || e.size() <= 16);
+        ok("noise: read without a fault", quiet);
+        ok("nothing at all: nothing", !parse(nullptr, 0, &e) && e.empty());
     }
 
     /* the card while the navigation guides (guided_card.h) */

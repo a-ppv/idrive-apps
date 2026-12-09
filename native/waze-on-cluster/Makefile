@@ -5,7 +5,7 @@
 #   make test                 host build + NAL, RTP, the SPS fields, the decoder
 #                             against a fake MSDK, receive queue and catch-up, stream health,
 #                             keyframe wait, the turn-box setting, the turn card and the
-#                             navigation's route box and arrival time it shows, the map's saved settings,
+#                             navigation's next manoeuvres and arrival time it shows, the map's saved settings,
 #                             the opt-in settings, aapd's input relay payloads, the map feed
 #                             against the shared renderer, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
@@ -416,7 +416,7 @@ $(T)/waze-on-cluster: $(call objs,$(SRC),$(T)/obj) $(STUBS)
 		abi/libmfx.symbols abi/libva.symbols abi/libva-drm.symbols abi/libias_avb.symbols
 
 # A stub of the unit's libvsomeip3, from the shared renderer's DCSM client
-# (its ABI list and stub tool): for the navigation's route box
+# (its ABI list and stub tool): for the navigation's next manoeuvres
 # (src/guidance_link.h) and aapd's input relays.
 $(T)/stub/libvsomeip3.so.3: $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 	mkdir -p $(@D)

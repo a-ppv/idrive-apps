@@ -5,8 +5,6 @@
 
 namespace woc {
 
-const char kClusterRouteBox[] = "IC.RB.Main";
-
 namespace {
 
 /* Longer strings are not the route box's: a length field read in the
@@ -48,7 +46,7 @@ std::vector<Str> strings(const uint8_t *p, size_t n)
     return out;
 }
 
-/* At most this many events a screen: a car sends 3. */
+/* At most this many events: the request asks for 3. */
 const size_t kMaxEvents = 16;
 
 /* An event's distance, unit, text and direction, and a roundabout's exit
@@ -110,37 +108,60 @@ std::string road_text(const std::string &t)
 
 }  // namespace
 
-bool parse_route_box(const uint8_t *p, size_t n, const std::string &screen, std::vector<RouteBoxEvent> *out)
+const std::vector<uint8_t> &query_request()
+{
+    static const std::vector<uint8_t> bytes = [] {
+        std::vector<uint8_t> b;
+        auto u32 = [&b](uint32_t v) {
+            for (int s = 24; s >= 0; s -= 8)
+                b.push_back((uint8_t)(v >> s));
+        };
+        u32(52);                 /* the array: one configuration's bytes */
+        u32(4), u32(1), u32(1);  /* startPoint's anchor: a reference point, the car's position */
+        u32(0);                  /* its offsets: none */
+        u32(3);                  /* maxElementCount */
+        u32(0);                  /* endPoints: none */
+        u32(8), u32(1), u32(2);  /* includedTypes: active manoeuvres, destinations */
+        u32(0);                  /* options: none */
+        u32(1000);               /* minimumUpdateIntervalMs */
+        u32(0), u32(0);          /* segmentItemRasterLength: 0.0 */
+        return b;
+    }();
+    return bytes;
+}
+
+QueryReply parse_query_reply(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *out, uint32_t *error)
 {
     out->clear();
-    if (!p || screen.empty())
-        return false;
-    const size_t len = screen.size() + 4;   /* the name's string: BOM, name, NUL */
-    for (size_t i = 0; n >= 4 + len && i <= n - 4 - len; i++) {
-        if (u32_at(p + i) != len || p[i + 4] != 0xEF || p[i + 5] != 0xBB || p[i + 6] != 0xBF ||
-            p[i + 3 + len] != 0 || std::memcmp(p + i + 7, screen.data(), screen.size()) != 0)
-            continue;
-        /* the screen's header: u32, u32, u32, u8, then the events' bytes */
-        const size_t h = i + 4 + len;
-        if (n - h < 17)
-            return true;
-        size_t q = h + 17;
-        const uint32_t bytes = u32_at(p + h + 13);
-        const size_t end = bytes <= n - q ? q + bytes : n;
-        while (end - q >= 8 && out->size() < kMaxEvents) {
-            const uint32_t elen = u32_at(p + q), kind = u32_at(p + q + 4);
-            if (elen > end - q - 8)
-                break;   /* cut short, or not an event */
-            RouteBoxEvent e;
-            e.kind = kind;
-            if (kind != kRouteBoxEmpty)
-                read_event(p + q + 8, elen, &e);   /* by its kind */
-            out->push_back(e);
-            q += 8 + elen;
-        }
-        return true;
+    *error = 0;
+    if (!p || n < 8)
+        return QueryReply::Unknown;
+    *error = u32_at(p);
+    if (*error != 0)
+        return QueryReply::Error;
+    /* the contents' bytes, then the first view's header: sequence, valid,
+     * offset, count and its events' bytes */
+    const uint32_t views = u32_at(p + 4);
+    if (views < 17 || views > n - 8)
+        return QueryReply::Unknown;
+    const size_t end_views = 8 + (size_t)views;
+    size_t q = 8 + 17;
+    const uint32_t bytes = u32_at(p + q - 4);
+    if (bytes > end_views - q)
+        return QueryReply::Unknown;
+    const size_t end = q + bytes;
+    while (end - q >= 8 && out->size() < kMaxEvents) {
+        const uint32_t elen = u32_at(p + q), kind = u32_at(p + q + 4);
+        if (elen > end - q - 8)
+            break;   /* not an event */
+        RouteBoxEvent e;
+        e.kind = kind;
+        if (kind != kRouteBoxEmpty)
+            read_event(p + q + 8, elen, &e);   /* by its kind */
+        out->push_back(e);
+        q += 8 + elen;
     }
-    return false;
+    return QueryReply::Content;
 }
 
 Maneuver::Kind kind_of_event(uint32_t kind, uint32_t direction)
