@@ -7,7 +7,7 @@
  * guides and the card is wanted (set_wanted: the turn card on and the map
  * shown on the cluster). The turn card shows the first of them, CarPlay's
  * and Android Auto's guidance included. A request not answered in
- * kReplyTimeoutMs no longer holds the next back. While no request goes,
+ * kReplyTimeoutMs counts as an empty list and the next one goes. While no request goes,
  * the card shows and holds nothing from it. The request is laid out for
  * the minor version the navigation offers, 5.0 or 5.1 (route_box.h),
  * which vsomeip tells by calling an availability handler registered for a
@@ -60,8 +60,9 @@
  * not known.
  * The log names event kinds, directions and units the card does not know
  * yet (route_box.h; the first 64 of each), guidanceState's and
- * guidingProvider's changes, and each error and reply the card cannot read
- * once (its code or length and its first 16 bytes in hex), never a road. */
+ * guidingProvider's changes, each error code and each vsomeip return code
+ * once, and the first reply the card cannot read and the first request not
+ * answered (with a reply's first 16 bytes in hex), never a road. */
 #ifndef WOC_GUIDANCE_LINK_H
 #define WOC_GUIDANCE_LINK_H
 
@@ -129,9 +130,10 @@ private:
 
     /* A request is due now (now_ms): under mutex_. */
     bool query_due(int64_t now_ms) const;
-    /* A reply's error or layout logged once each (kind: 'e' the navigation's
-     * error, 'r' vsomeip's return code, 'u' a reply not laid out as
-     * route_box.h says, with its length as code); under mutex_ */
+    /* Whether to log this one (kind: 'e' the navigation's error, 'r'
+     * vsomeip's return code, each by code; 'u' a reply not laid out as
+     * route_box.h says, 't' a request not answered, code 0): the first of
+     * each, kMaxLogged in all; under mutex_ */
     bool note_once(char kind, uint32_t code);
 
     int wake_[2] = {-1, -1};

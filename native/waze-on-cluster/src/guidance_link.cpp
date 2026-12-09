@@ -46,8 +46,8 @@ const char kVsomeipLib[] = "libvsomeip3.so.3";
  * position and more); a change of that part at most once a minute, or
  * once every 10 s when what the card shows of it changes */
 const std::chrono::seconds kDestinationLogEvery(60), kDestinationLogMin(10);
-/* Event kinds and units not known yet, each logged once, and errors and
- * replies the card cannot read: at most this many of each */
+/* Event kinds and units not known yet, each logged once: at most this many
+ * of each; and at most this many note_once entries in all */
 const size_t kMaxLogged = 64;
 /* a reply logged: at most its first bytes, before any road */
 const size_t kReplyLogBytes = 16;
@@ -419,7 +419,7 @@ void GuidanceLink::on_destination(const std::shared_ptr<vsomeip::message> &msg)
 bool GuidanceLink::note_once(char kind, uint32_t code)
 {
     const uint64_t key = (uint64_t)(uint8_t)kind << 32 | code;
-    if (noted_.count(key) || noted_.size() >= 3 * kMaxLogged)
+    if (noted_.count(key) || noted_.size() >= kMaxLogged)
         return false;
     noted_.insert(key);
     return true;
@@ -445,12 +445,16 @@ void GuidanceLink::on_reply(const std::shared_ptr<vsomeip::message> &msg)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         pending_ = false;
+        /* no manoeuvres in it: an empty list, so a distance is not kept
+         * past guided_card.h's grace */
+        if (r != QueryReply::Content && querying_)
+            card_.set_box(Maneuver(), steady_ms());
         if (!response) {
             log_rc = note_once('r', rc);
         } else if (r == QueryReply::Error) {
             log_error = note_once('e', error);
         } else if (r == QueryReply::Unknown) {
-            log_unknown = note_once('u', (uint32_t)n);
+            log_unknown = note_once('u', 0);
         } else {
             replies_++;
             if (!events.empty()) {
@@ -543,8 +547,10 @@ bool GuidanceLink::take(Maneuver *m)
             query_now_ = false;
             sent_ms_ = now_ms;
         }
-        if (timed_out)
+        if (timed_out) {
+            card_.set_box(Maneuver(), now_ms);   /* as an empty list */
             timed_out = note_once('t', 0);
+        }
         if (guide_up_ && !guide_subscribed_ && now - guide_up_since_ >= std::chrono::milliseconds(kSettleMs)) {
             guide_subscribed_ = true;
             guide_subscribe = true;

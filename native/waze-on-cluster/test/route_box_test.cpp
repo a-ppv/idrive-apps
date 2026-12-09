@@ -418,7 +418,6 @@ int main()
         /* cut in the middle of the second event */
         Payload cut = p;
         cut.b.resize(p.b.size() - 40);
-        parse(cut, &e);
         ok("cut short: not a reply the card reads, nothing invented", !parse(cut, &e) && e.empty());
         bool fine = true;
         for (size_t n = 0; n <= p.b.size(); n++) {
@@ -430,16 +429,18 @@ int main()
         Payload bad;
         bad.u32(0).u32(37).u32(1).u8(1).u32(0).u32(1).u32(20).u32(0x7FFFFFF0).u32(2).zeros(12);
         ok("an event longer than the view's events: none", parse(bad, &e) && e.empty());
-        std::vector<uint8_t> noise(4096);
-        uint32_t x = 12345;
-        for (uint8_t &c : noise) {
-            x = x * 1103515245u + 12345u;
-            c = (uint8_t)(x >> 16);
-        }
+        /* every byte of a real reply spoilt in turn: lengths and kinds that
+         * lie are read without a fault */
         bool quiet = true;
-        for (size_t n = 0; n <= noise.size(); n += 7)
-            quiet = quiet && (!parse(noise.data(), n, &e) || e.size() <= 16);
-        ok("noise: read without a fault", quiet);
+        for (size_t i = 0; i < p.b.size(); i++) {
+            for (uint8_t v : {(uint8_t)0x00, (uint8_t)0x7F, (uint8_t)0xFF}) {
+                std::vector<uint8_t> spoilt = p.b;
+                spoilt[i] = v;
+                parse(spoilt.data(), spoilt.size(), &e);
+                quiet = quiet && e.size() <= 16;
+            }
+        }
+        ok("a reply with any one byte spoilt: read without a fault, at most 16 events", quiet);
         ok("nothing at all: nothing", !parse(nullptr, 0, &e) && e.empty());
     }
 
