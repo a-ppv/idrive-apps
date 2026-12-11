@@ -953,23 +953,30 @@ var MOV_EAX_RAX = [0x8b, 0x00], XCHG_AX = [0x66, 0x90];
 
 /* The constant getter at `to`: a function of at most 0x40 bytes whose one
  * rip-relative lea before its ret is `lea rax,[rip+C]`, with no call
- * before the ret, and C a 32-bit value inside a loaded segment that is not
- * writable. { off, c (C's file offset), value } or null. */
+ * before the ret and nothing writing rax after the lea, whose only branches
+ * before the ret go past it to a call (its stack-protector failure), and C
+ * a 32-bit value inside a loaded segment that is not writable. { off, c
+ * (C's file offset), value } or null. */
 function constGetter(im, to) {
     var fn = im.func(to), buf = im.buf;
     if (!fn || fn.off !== to || fn.end - fn.off > 0x40) return null;
-    var ins = linear(buf, fn.off, fn.end), c = null, leas = 0;
+    var ins = linear(buf, fn.off, fn.end), c = null, leas = 0, jumps = [];
     if (!ins) return null;
     for (var k = 0; k < ins.length; k++) {
         var x = ins[k];
         if (x.i.kind === 'exit') break;
-        if (x.i.kind !== 'op' && x.i.kind !== 'jcc') return null;
+        if (x.i.kind === 'jcc') { jumps.push(x.i.to); continue; }
+        if (x.i.kind !== 'op') return null;
         if (buf[x.at + 1] === 0x8d && (buf[x.at] & 0xfb) === 0x48 && (buf[x.at + 2] & 0xc7) === 0x05) {
             leas++;
             if (buf[x.at] === 0x48 && buf[x.at + 2] === 0x05) c = leaVa(im, x.at + 3, x.at + 7);
-        }
+        } else if (leas && x.i.w.indexOf(0) >= 0) return null;
     }
-    if (k === ins.length || leas !== 1 || c === null) return null;
+    if (k === ins.length || !ins[k].i.ret || leas !== 1 || c === null) return null;
+    var ret = ins[k];
+    if (jumps.some(function (to) {
+        return to <= ret.at || !ins.some(function (y) { return y.at === to && y.i.kind === 'call'; });
+    })) return null;
     var seg = im.load.filter(function (s) { return c >= s.va && c + 4 <= s.va + s.size; })[0];
     if (!seg || (seg.flags & 2)) return null;
     var off = im.off(c);
@@ -978,31 +985,36 @@ function constGetter(im, to) {
 
 /* Where the value eax holds after ins[k] goes: ins[k + 1] spills it to the
  * stack (`mov [rbp|rsp+disp],eax`); the code after it runs straight (no
- * branch; calls, which leave the caller's stack alone, allowed) and stores
- * nothing else to that slot up to the first load of the slot into ecx; and
- * the first call after that load, with no branch or write of ecx between
- * them, is the constructor it is handed to. { ctor } or null. */
+ * branch; calls allowed, and for an rsp slot nothing moving rsp) and names
+ * the slot in no instruction up to the first load of the slot into ecx;
+ * and the first call after that load, with no branch or write of ecx
+ * between them, is the constructor it is handed to. { ctor } or null. */
 function fpsUse(im, ins, k) {
     var buf = im.buf, s = ins[k + 1];
     if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0) return null;
     var m = buf[s.at + 1], mod = m >> 6, rm = m & 7, n = mod === 1 ? 1 : mod === 2 ? 4 : 0;
     if (!n || (rm !== 5 && !(rm === 4 && buf[s.at + 2] === 0x24))) return null;
-    var mem = buf.slice(s.at + 1, s.at + 2 + n + (rm === 4 ? 1 : 0));
-    /* the opcode of x (past its 66 and REX prefixes) when x's memory
-     * operand is the slot, else null */
+    var mem = buf.slice(s.at + 1, s.at + 2 + n + (rm === 4 ? 1 : 0)), PREFIXES = [0x66, 0xf2, 0xf3, 0xf0, 0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65];
+    /* 'load' when x is `mov ecx,[slot]`, 'other' when any other x may
+     * name the slot (its ModRM and displacement appear after the opcode
+     * byte, with no REX picking another base or index), else null */
     function onSlot(x) {
-        var p = x.at;
-        while (buf[p] === 0x66) p++;
-        if ((buf[p] & 0xf0) === 0x40) p++;
-        if (p + 1 + mem.length !== x.at + x.i.len || (buf[p + 1] & 0xc7) !== (mem[0] & 0xc7) ||
-            !buf.slice(p + 2, p + 1 + mem.length).equals(mem.slice(1))) return null;
-        return { op: buf[p], reg: (buf[p + 1] >> 3) & 7, plain: p === x.at };
+        var p = x.at, end = x.at + x.i.len;
+        while (PREFIXES.indexOf(buf[p]) >= 0) p++;
+        var rex = (buf[p] & 0xf0) === 0x40 ? buf[p++] : 0;
+        if (rex & 3) return null;
+        for (var q = p + 1; q + mem.length <= end; q++) {
+            if ((buf[q] & 0xc7) !== (mem[0] & 0xc7) || !buf.slice(q + 1, q + mem.length).equals(mem.slice(1))) continue;
+            return p === x.at && buf[p] === 0x8b && q === p + 1 && ((buf[q] >> 3) & 7) === 1 && q + mem.length === end ? 'load' : 'other';
+        }
+        return null;
     }
     for (var j = k + 2; j < ins.length; j++) {
         var x = ins[j], o = onSlot(x);
-        if (o && o.plain && o.op === 0x8b && o.reg === 1) break;
-        if (o && [0x88, 0x89, 0xc6, 0xc7].indexOf(o.op) >= 0) return null;
+        if (o === 'load') break;
+        if (o) return null;
         if (x.i.kind !== 'op' && x.i.kind !== 'call') return null;
+        if (rm === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return null;
     }
     for (j++; j < ins.length; j++) {
         x = ins[j];
@@ -1013,23 +1025,23 @@ function fpsUse(im, ins, k) {
 }
 
 /* The max-FPS sites of the function `fn` handing its value to a
- * constructor: [{ at, k, ctor, getter (stock: the constant getter, or
- * null), imm (patched: the value loaded, or null) }]; null when `fn` does
- * not decode in a row. */
+ * constructor: [{ at, ctor, getter (stock: the constant getter, or
+ * null), imm (patched: the value loaded, or null), ins (`fn` decoded) }];
+ * null when `fn` does not decode in a row. */
 function fpsSites(im, fn) {
     var buf = im.buf, ins = linear(buf, fn.off, fn.end), out = [];
     if (!ins) return null;
     for (var k = 0; k + 1 < ins.length; k++) {
         var x = ins[k], y = ins[k + 1], getter = null, imm = null;
         if (y.i.len !== 2) continue;
-        if (x.i.kind === 'call' && buf[y.at] === MOV_EAX_RAX[0] && buf[y.at + 1] === MOV_EAX_RAX[1]) {
+        if (x.i.kind === 'call' && buf[x.at] === 0xe8 && x.i.len === 5 && buf[y.at] === MOV_EAX_RAX[0] && buf[y.at + 1] === MOV_EAX_RAX[1]) {
             getter = constGetter(im, x.i.to);
             if (!getter) continue;
         } else if (buf[x.at] === 0xb8 && x.i.len === 5 && buf[y.at] === XCHG_AX[0] && buf[y.at + 1] === XCHG_AX[1]) {
             imm = buf.readUInt32LE(x.at + 1);
         } else continue;
         var use = fpsUse(im, ins, k + 1);
-        if (use) out.push({ at: x.at, k: k, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
+        if (use) out.push({ at: x.at, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
     }
     return out;
 }
@@ -1041,7 +1053,7 @@ function fpsSites(im, fn) {
  * the next call, the display configuration's constructor. Every other
  * function calling that constructor that way (the other displays'
  * builders, at least one) reads one and the same constant getter, whose
- * constant, read-only, is a frame rate (1 to FPS_MAX); the stock site
+ * constant, read-only, is a frame rate above CLUSTER_FPS (up to FPS_MAX); the stock site
  * calls that getter. No branch lands inside the site. `is` says which form
  * it holds: 'stock' or 'patched'. */
 function locateFps(im, res) {
@@ -1060,6 +1072,7 @@ function locateFps(im, res) {
     var getter = getters[0].getter;
     if (getters.some(function (x) { return x.getter.off !== getter.off; })) return { ok: false, reason: 'max FPS: the other displays read it from different constants' };
     if (getter.value < 1 || getter.value > FPS_MAX) return { ok: false, reason: 'max FPS: the constant reads ' + getter.value + ', not a frame rate' };
+    if (getter.value <= CLUSTER_FPS) return { ok: false, reason: 'max FPS: the displays already ask for ' + getter.value + ', not above ' + CLUSTER_FPS };
     var is = site.getter ? (site.getter.off === getter.off ? 'stock' : null) : site.imm === CLUSTER_FPS ? 'patched' : null;
     if (!is) return { ok: false, reason: 'max FPS: the cluster display reads ' + (site.getter ? 'another constant than the other displays' : site.imm + ', not ' + CLUSTER_FPS) };
     var at = site.at;

@@ -117,6 +117,14 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     var s = synthetic.build({ fpsPatched: true }), loc = locator.locate(s.buf);
     ok('a build holding the max FPS edit: found patched', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'patched', json(loc.fps));
 })();
+[
+    ['a store through another base register between the spill and the load', { fpsOtherBase: true }],
+    ['an rsp slot', { fpsRsp: true }],
+    ['a getter with its stack-protector check', { fpsGuard: true }],
+].forEach(function (t) {
+    var s = synthetic.build(t[1]), loc = locator.locate(s.buf);
+    ok('max FPS (' + t[0] + '): found where it is, stock', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'stock', json(loc.fps));
+});
 
 /* Each max FPS check broken: that edit refused with what is wrong, the
  * other edits found. */
@@ -125,8 +133,13 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     ['the other display reads another constant', { fpsOther: true }, 'max FPS: the cluster display reads another constant than the other displays'],
     ['the constant 0', { fpsValue: 0 }, 'max FPS: the constant reads 0, not a frame rate'],
     ['the constant 300', { fpsValue: 300 }, 'max FPS: the constant reads 300, not a frame rate'],
+    ['the constant 30', { fpsValue: 30 }, 'max FPS: the displays already ask for 30, not above 30'],
+    ['the constant 25', { fpsValue: 25 }, 'max FPS: the displays already ask for 25, not above 30'],
     ['the value kept in a register', { fpsRegister: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
     ['another store to its slot before it is handed over', { fpsRestored: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
+    ['an immediate stored to its slot before it is handed over', { fpsStoreImm: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
+    ['an rsp slot with a push before it is handed over', { fpsRsp: true, fpsRspPush: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
+    ['a getter branching inside itself', { fpsGetterBranch: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
     ['a jump into the site', { fpsJumpedInto: true }, 'max FPS: a branch into the site'],
     ['a dynamic relocation over the site', { relocFps: true }, 'max FPS: a dynamic relocation over the edit'],
 ].forEach(function (t) {

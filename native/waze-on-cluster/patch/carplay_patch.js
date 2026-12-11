@@ -718,7 +718,7 @@ function cmdRevert(target, yes, force, dropBackup) {
     if (!yes) die('pass --yes to proceed');
     writeInPlace(target, out);
     var after = readTarget(target), ca = regionWise ? classify(after) : null;
-    if (!after.equals(out) || (ca && (!ca.ok || urlsOurs(ca) || unrecognised(ca).length || urlsLeft(after, p.bc).length ||
+    if (!after.equals(out) || (ca && (!ca.ok || urlsOurs(ca) || ca.fps.state === 'patched' || unrecognised(ca).length || urlsLeft(after, p.bc).length ||
         EDITS.some(function (e) { return ca[e].state !== 'original'; })))) die('restore verification failed');
     record.ensure(target, revRec);
     process.stdout.write(after.equals(orig) ? 'restored OK. sha256 now ' + b.hash + '\n'

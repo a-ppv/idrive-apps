@@ -465,8 +465,8 @@ gate says yes and the block, the string's only reader, never runs.
 
 A dynamic relocation over either site refuses the edit.
 
-**A build where it is not found.** Edits 5 and 6 are the edits a build may
-lack. When a check fails, `status` and `probe` show `mapurl: NOT APPLIED
+**A build where it is not found.** Edits 5, 6 and 7 are the edits a build
+may lack. When a check fails, `status` and `probe` show `mapurl: NOT APPLIED
 (map URL: <reason>)`, and the other edits apply, verify and revert as they
 do without it. A build missing one of Edits 1–4 is still refused.
 
@@ -639,21 +639,25 @@ constructing `ICSafeAreaProvider` and reading its geometry), which must
 decode instruction by instruction. In it, the one place holding `call
 getter ; mov eax,[rax]` (stock) or `mov eax,30 ; xchg ax,ax` (patched)
 whose value is spilled (`mov [rbp|rsp+disp],eax`) and, with no branch and no
-other store to that slot between, loaded into `ecx` for the next call, with
+other instruction naming that slot between (and for an `rsp` slot nothing
+moving `rsp`), loaded into `ecx` for the next call, with
 no branch or write of `ecx` before it: the display configuration's
 constructor. The getter is a function of at most 0x40 bytes whose one
 rip-relative `lea` before its `ret` is `lea rax,[rip+C]`, with no call
-before the `ret`, and `C` a 32-bit value in a loaded segment that is not
-writable. Every other function calling that constructor this way (the main
-display builder, at least one) reads one and the same getter, whose constant
-is a frame rate (1 to 240); the stock site calls that getter. No branch lands
+before the `ret`, nothing writing `rax` after the `lea`, its only branches
+going past the `ret` to a call (its stack-protector failure), and `C` a
+32-bit value in a loaded segment that is not writable. Every other function
+calling that constructor this way (the main display builder, at least one)
+reads one and the same getter, whose constant is a frame rate above 30 (up
+to 240); the stock site calls that getter. No branch lands
 inside the 7 bytes, and a dynamic relocation over them refuses the edit. The
 stock bytes are the call to that getter, computed from its address.
 
 **A build where it is not found** gets the other edits without it, as for
 Edits 5 and 6: `status` and `probe` show `fps: NOT APPLIED (max FPS:
 <reason>)`. A build whose cluster display reads another constant than the
-other displays, or whose site loads another rate, is one such build.
+other displays, whose displays already ask for 30 or fewer, or whose site
+loads another rate, is one such build.
 `status` shows `fps: ORIGINAL (the phone may send the cluster map 60 frames
 a second)` or `PATCHED (… 30 frames a second)`, and `verify` `max FPS stock`
 or `30`. carplay 23.12.3 lacks Edit 4's sites, and so this one's; it reads

@@ -31,7 +31,8 @@
  *           showExpr, setShowUi, twoAltGetters, altGetterCalls, altBuiltTwice,
  *           altAlone, showJumpedInto, showReadTwice, relocShow, pointShow,
  *           fpsPatched, fpsAlone, fpsOther, fpsValue, fpsRegister, fpsRestored,
- *           fpsJumpedInto, relocFps })
+ *           fpsStoreImm, fpsOtherBase, fpsRsp, fpsRspPush, fpsGuard,
+ *           fpsGetterBranch, fpsJumpedInto, relocFps })
  *     -> { buf, at: the offsets and values the locator should report }
  */
 'use strict';
@@ -153,9 +154,14 @@ function build(o) {
     getters.forEach(function (g) { fn(g[0]); b.apply(null, g[1].concat([0xc3])); });
     fn('display'); b(0xc3);
     /* The max FPS: getters returning a read-only constant's address
-     * (sub rsp ; lea rax,[rip+C] ; add rsp ; ret), and the display
-     * configuration's constructor. */
-    fn('fpsGetter'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
+     * (sub rsp ; lea rax,[rip+C] ; add rsp ; ret; with fpsGuard a
+     * stack-protector jne past the ret to a call, with fpsGetterBranch a jne
+     * to the lea), and the display configuration's constructor. */
+    fn('fpsGetter'); b(0x48, 0x83, 0xec, 0x18);
+    if (o.fpsGuard) { b(0x75); rel('fpsGetter.fail', 1); }
+    if (o.fpsGetterBranch) { b(0x75); rel('fpsGetter.lea', 1); }
+    label('fpsGetter.lea'); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
+    if (o.fpsGuard) { label('fpsGetter.fail'); call('check'); }
     fn('fpsGetter2'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps2'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     fn('dispCfg'); b(0xc3);
     fn('info'); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
@@ -163,9 +169,13 @@ function build(o) {
      * mov [rbp-0x10],eax ; mov ecx,[rbp-0x10] ; call dispCfg */
     label('info.fps');
     if (o.fpsPatched) { b(0xb8, 30, 0, 0, 0); label('info.fps.in'); b(0x66, 0x90); } else { call('fpsGetter'); label('info.fps.in'); b(0x8b, 0x00); }
-    if (o.fpsRegister) b(0x89, 0xc3, 0x90); else b(0x89, 0x45, 0xf0);
+    if (o.fpsRegister) b(0x89, 0xc3, 0x90); else if (o.fpsRsp) b(0x89, 0x44, 0x24, 0x10); else b(0x89, 0x45, 0xf0);
     if (o.fpsRestored) b(0x89, 0x5d, 0xf0);
-    b(0x8b, 0x4d, 0xf0); call('dispCfg');
+    if (o.fpsStoreImm) b(0xc7, 0x45, 0xf0, 0, 0, 0, 0);    /* mov dword [rbp-0x10],0 */
+    if (o.fpsOtherBase) b(0x41, 0x89, 0x45, 0xf0);         /* mov [r13-0x10],eax */
+    if (o.fpsRspPush) b(0x6a, 0x00);                        /* push 0 */
+    if (o.fpsRsp) b(0x8b, 0x4c, 0x24, 0x10); else b(0x8b, 0x4d, 0xf0);
+    call('dispCfg');
     if (!o.noUrlGlobal) { lea(0x48, 0x15, 'g.url'); call('display'); }
     b(0xc3);
     /* the other display's builder: the same, a call between the spill and the load */
