@@ -23,10 +23,12 @@ a video pipeline:
 1. **Ungate the second display.** A patch of carplay, applied in its
    memory at start while `/usr/bin/carplay` stays as it ships, makes `KI_KOMBI_VARIANT` 7 resolve to a supported
    cluster variant, makes CarPlay start the cluster stream itself, and
-   advertises the size the map is shown at ([patch/PATCH.md](patch/PATCH.md)).
-   Another, applied in aapd's memory while `/usr/bin/aapd` and
-   `/etc/aapd.conf` stay as they ship, does the same for Android Auto
-   (PATCH.md "Android Auto"). Each is applied only where it is supported,
+   advertises the size the map is shown at and the most frames a second it
+   is updated, 30, so the phone sends no frames the cluster never shows
+   over the Wi-Fi it shares with the phone's audio
+   ([patch/PATCH.md](patch/PATCH.md)). Another, applied in aapd's memory
+   while `/usr/bin/aapd` and `/etc/aapd.conf` stay as they ship, does the
+   same for Android Auto (PATCH.md "Android Auto"). Each is applied only where it is supported,
    and each on its own.
 2. **Capture.** The phone sends the stream as RTP to the stock media-bus sink,
    AVB stream `media_transport.avb_streaming.15`; the render joins it as an

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* carplay_locate.js — finds the six carplay-patch edit sites (PATCH.md) in a
+/* carplay_locate.js — finds the seven carplay-patch edit sites (PATCH.md) in a
  * carplay build by code and data structure. Each site has to be found exactly
  * once and pass its semantic checks; otherwise that edit carries ok:false and
  * a short reason naming what was not found. File offsets and virtual
@@ -9,8 +9,9 @@
  * resolution sites are found from the functions that load their own name
  * strings, the map URL sites from the cluster display's builder and the log
  * path the variant edit disables, the ShowUI URL sites from requestStream's
- * ShowUI call and its result check, and a site a dynamic relocation would
- * rewrite at load is refused.
+ * ShowUI call and its result check, the max FPS site from the constant the
+ * display builders hand the display configuration, and a site a dynamic
+ * relocation would rewrite at load is refused.
  * It only reads the buffer.
  *
  * Node 8 on the unit, no dependencies.
@@ -938,6 +939,140 @@ function locateShowUi(im, str, refs, inits, rela) {
     };
 }
 
+/* ---- Edit 7: the cluster display's maximum frame rate ------------------- */
+
+/* CarPlay describes each display to the phone with the most frames a second
+ * the phone may send it (Cinemo's `maxFPS`). Each display builder reads it
+ * from one read-only constant through its getter, `call getter ; mov
+ * eax,[rax]`, spills it and hands it to the display configuration's
+ * constructor as its fourth argument (ecx). The edit makes the cluster
+ * display's builder load CLUSTER_FPS instead, `mov eax,imm32 ; xchg ax,ax`,
+ * the same FPS_SITE bytes; the other displays keep the constant. */
+var CLUSTER_FPS = 30, FPS_SITE = 7, FPS_MAX = 240;
+var MOV_EAX_RAX = [0x8b, 0x00], XCHG_AX = [0x66, 0x90];
+
+/* The constant getter at `to`: a function of at most 0x40 bytes whose one
+ * rip-relative lea before its ret is `lea rax,[rip+C]`, with no call
+ * before the ret, and C a 32-bit value inside a loaded segment that is not
+ * writable. { off, c (C's file offset), value } or null. */
+function constGetter(im, to) {
+    var fn = im.func(to), buf = im.buf;
+    if (!fn || fn.off !== to || fn.end - fn.off > 0x40) return null;
+    var ins = linear(buf, fn.off, fn.end), c = null, leas = 0;
+    if (!ins) return null;
+    for (var k = 0; k < ins.length; k++) {
+        var x = ins[k];
+        if (x.i.kind === 'exit') break;
+        if (x.i.kind !== 'op' && x.i.kind !== 'jcc') return null;
+        if (buf[x.at + 1] === 0x8d && (buf[x.at] & 0xfb) === 0x48 && (buf[x.at + 2] & 0xc7) === 0x05) {
+            leas++;
+            if (buf[x.at] === 0x48 && buf[x.at + 2] === 0x05) c = leaVa(im, x.at + 3, x.at + 7);
+        }
+    }
+    if (k === ins.length || leas !== 1 || c === null) return null;
+    var seg = im.load.filter(function (s) { return c >= s.va && c + 4 <= s.va + s.size; })[0];
+    if (!seg || (seg.flags & 2)) return null;
+    var off = im.off(c);
+    return { off: to, c: off, value: buf.readUInt32LE(off) };
+}
+
+/* Where the value eax holds after ins[k] goes: ins[k + 1] spills it to the
+ * stack (`mov [rbp|rsp+disp],eax`); the code after it runs straight (no
+ * branch; calls, which leave the caller's stack alone, allowed) and stores
+ * nothing else to that slot up to the first load of the slot into ecx; and
+ * the first call after that load, with no branch or write of ecx between
+ * them, is the constructor it is handed to. { ctor } or null. */
+function fpsUse(im, ins, k) {
+    var buf = im.buf, s = ins[k + 1];
+    if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0) return null;
+    var m = buf[s.at + 1], mod = m >> 6, rm = m & 7, n = mod === 1 ? 1 : mod === 2 ? 4 : 0;
+    if (!n || (rm !== 5 && !(rm === 4 && buf[s.at + 2] === 0x24))) return null;
+    var mem = buf.slice(s.at + 1, s.at + 2 + n + (rm === 4 ? 1 : 0));
+    /* the opcode of x (past its 66 and REX prefixes) when x's memory
+     * operand is the slot, else null */
+    function onSlot(x) {
+        var p = x.at;
+        while (buf[p] === 0x66) p++;
+        if ((buf[p] & 0xf0) === 0x40) p++;
+        if (p + 1 + mem.length !== x.at + x.i.len || (buf[p + 1] & 0xc7) !== (mem[0] & 0xc7) ||
+            !buf.slice(p + 2, p + 1 + mem.length).equals(mem.slice(1))) return null;
+        return { op: buf[p], reg: (buf[p + 1] >> 3) & 7, plain: p === x.at };
+    }
+    for (var j = k + 2; j < ins.length; j++) {
+        var x = ins[j], o = onSlot(x);
+        if (o && o.plain && o.op === 0x8b && o.reg === 1) break;
+        if (o && [0x88, 0x89, 0xc6, 0xc7].indexOf(o.op) >= 0) return null;
+        if (x.i.kind !== 'op' && x.i.kind !== 'call') return null;
+    }
+    for (j++; j < ins.length; j++) {
+        x = ins[j];
+        if (x.i.kind === 'call') return { ctor: x.i.to };
+        if (x.i.kind !== 'op' || x.i.w.indexOf(1) >= 0) return null;
+    }
+    return null;
+}
+
+/* The max-FPS sites of the function `fn` handing its value to a
+ * constructor: [{ at, k, ctor, getter (stock: the constant getter, or
+ * null), imm (patched: the value loaded, or null) }]; null when `fn` does
+ * not decode in a row. */
+function fpsSites(im, fn) {
+    var buf = im.buf, ins = linear(buf, fn.off, fn.end), out = [];
+    if (!ins) return null;
+    for (var k = 0; k + 1 < ins.length; k++) {
+        var x = ins[k], y = ins[k + 1], getter = null, imm = null;
+        if (y.i.len !== 2) continue;
+        if (x.i.kind === 'call' && buf[y.at] === MOV_EAX_RAX[0] && buf[y.at + 1] === MOV_EAX_RAX[1]) {
+            getter = constGetter(im, x.i.to);
+            if (!getter) continue;
+        } else if (buf[x.at] === 0xb8 && x.i.len === 5 && buf[y.at] === XCHG_AX[0] && buf[y.at + 1] === XCHG_AX[1]) {
+            imm = buf.readUInt32LE(x.at + 1);
+        } else continue;
+        var use = fpsUse(im, ins, k + 1);
+        if (use) out.push({ at: x.at, k: k, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
+    }
+    return out;
+}
+
+/* The site (res: Edit 4's locate, whose one reader is the cluster display
+ * builder, Edit 5's): in the builder, decoded in a row, the one place
+ * holding `call getter ; mov eax,[rax]` (stock) or `mov eax,CLUSTER_FPS ;
+ * xchg ax,ax` (patched), the value spilled once and loaded into ecx for
+ * the next call, the display configuration's constructor. Every other
+ * function calling that constructor that way (the other displays'
+ * builders, at least one) reads one and the same constant getter, whose
+ * constant, read-only, is a frame rate (1 to FPS_MAX); the stock site
+ * calls that getter. No branch lands inside the site. `is` says which form
+ * it holds: 'stock' or 'patched'. */
+function locateFps(im, res) {
+    if (!res.ok) return { ok: false, reason: 'max FPS: no cluster display builder (' + res.reason + ')' };
+    if (res.readers.length !== 1) return { ok: false, reason: 'max FPS: ' + res.readers.length + ' cluster display builders' };
+    var fn = res.readers[0], sites = fpsSites(im, fn);
+    if (!sites) return { ok: false, reason: 'max FPS: the cluster display builder not decoded' };
+    if (sites.length !== 1) return { ok: false, reason: 'max FPS: the cluster display builder\'s max FPS ' + (sites.length ? 'read ' + sites.length + ' times' : 'not found') };
+    var site = sites[0], getters = [];
+    im.callers(site.ctor).forEach(function (at) {
+        var g = im.func(at);
+        if (!g || g.off === fn.off || getters.some(function (x) { return x.fn === g.off; })) return;
+        (fpsSites(im, g) || []).forEach(function (s) { if (s.ctor === site.ctor && s.getter) getters.push({ fn: g.off, getter: s.getter }); });
+    });
+    if (!getters.length) return { ok: false, reason: 'max FPS: no other display given its max FPS' };
+    var getter = getters[0].getter;
+    if (getters.some(function (x) { return x.getter.off !== getter.off; })) return { ok: false, reason: 'max FPS: the other displays read it from different constants' };
+    if (getter.value < 1 || getter.value > FPS_MAX) return { ok: false, reason: 'max FPS: the constant reads ' + getter.value + ', not a frame rate' };
+    var is = site.getter ? (site.getter.off === getter.off ? 'stock' : null) : site.imm === CLUSTER_FPS ? 'patched' : null;
+    if (!is) return { ok: false, reason: 'max FPS: the cluster display reads ' + (site.getter ? 'another constant than the other displays' : site.imm + ', not ' + CLUSTER_FPS) };
+    var at = site.at;
+    if (site.ins.some(function (x) { return (x.i.kind === 'jmp' || x.i.kind === 'jcc' || x.i.kind === 'call') && x.i.to > at && x.i.to < at + FPS_SITE; }) ||
+        im.branchesInto(at + 1, at + FPS_SITE - 1, true).length) return { ok: false, reason: 'max FPS: a branch into the site' };
+    var stock = Buffer.from([0xe8].concat(rel32(im, at + 5, getter.off), MOV_EAX_RAX));
+    var patched = Buffer.from([0xb8, CLUSTER_FPS & 0xff, (CLUSTER_FPS >>> 8) & 0xff, 0, 0].concat(XCHG_AX));
+    return {
+        ok: true, site: at, len: FPS_SITE, builder: fn.off, getter: getter.off, constant: getter.c, stockFps: getter.value, fps: CLUSTER_FPS,
+        ctor: site.ctor, is: is, stockBytes: stock.toString('hex'), patchedBytes: patched.toString('hex'),
+    };
+}
+
 /* ---- relocations and version -------------------------------------------- */
 
 function parseRelocs(im) {
@@ -998,15 +1133,15 @@ function version(buf, pkg) {
     return seen.length === 1 ? seen[0] : null;
 }
 
-/* All six sites: { elf: true|false, reason (not an ELF / why), buildId,
- * version, variant, sink, selfstart, res, mapurl, showui }, each edit { ok,
- * reason } plus its offsets and stock/patched values. ok is true when the
- * first four were found; the map URL and ShowUI URL edits are applied where
- * they are found, and their reasons say why not. */
+/* All seven sites: { elf: true|false, reason (not an ELF / why), buildId,
+ * version, variant, sink, selfstart, res, mapurl, showui, fps }, each edit
+ * { ok, reason } plus its offsets and stock/patched values. ok is true when
+ * the first four were found; the map URL, ShowUI URL and max FPS edits are
+ * applied where they are found, and their reasons say why not. */
 function locate(buf) {
     var elf = parseElf(buf);
     var none = { ok: false, reason: 'not located' };
-    if (!elf.load) return { ok: false, elf: false, reason: elf.reason, buildId: null, version: null, variant: none, sink: none, selfstart: none, res: none, mapurl: none, showui: none };
+    if (!elf.load) return { ok: false, elf: false, reason: elf.reason, buildId: null, version: null, variant: none, sink: none, selfstart: none, res: none, mapurl: none, showui: none, fps: none };
     var im = new Image(buf, elf), str = {}, offs = [], sink = locateSink(buf), spare = spareString(buf);
     Object.keys(NAMES).forEach(function (k) {
         str[k] = namedString(buf, NAMES[k][0], NAMES[k][1], NAMES[k][2]);
@@ -1025,7 +1160,7 @@ function locate(buf) {
     if (out.sink.ok) regions.push(['sink', out.sink.offset, out.sink.len]);
     if (out.selfstart.ok) regions.push(['selfstart', out.selfstart.offset, 5]);
     if (out.res.ok) [out.res.mm, out.res.px, out.res.safe1, out.res.safe2].forEach(function (o) { regions.push(['res', o, 8]); });
-    var label = { variant: 'variant', sink: 'sink', selfstart: 'self-start', res: 'resolution', mapurl: 'map URL', showui: 'ShowUI URL' };
+    var label = { variant: 'variant', sink: 'sink', selfstart: 'self-start', res: 'resolution', mapurl: 'map URL', showui: 'ShowUI URL', fps: 'max FPS' };
     function refuse(hit) {
         Object.keys(label).forEach(function (e) {
             if (out[e] && out[e].ok && (hit.all || hit.edits.indexOf(e) >= 0))
@@ -1040,6 +1175,8 @@ function locate(buf) {
     if (out.mapurl.ok) refuse(relocated(im, [['mapurl', out.mapurl.slot, out.mapurl.len], ['mapurl', out.mapurl.lea, 7]]));
     out.showui = locateShowUi(im, str, refs, inits, hit.addends);
     if (out.showui.ok) refuse(relocated(im, [['showui', out.showui.str, out.showui.len], ['showui', out.showui.call, out.showui.callLen]]));
+    out.fps = locateFps(im, out.res);
+    if (out.fps.ok) refuse(relocated(im, [['fps', out.fps.site, out.fps.len]]));
     var failed = [out.variant, out.sink, out.selfstart, out.res].filter(function (e) { return !e.ok; });
     out.ok = failed.length === 0;
     if (failed.length) out.reason = failed.map(function (e) { return e.reason; }).join('; ');
@@ -1104,7 +1241,7 @@ function sha256(b) { return require('crypto').createHash('sha256').update(b).dig
 
 module.exports = {
     locate: locate, buildId: elfBuildId, SINK_STOCK: SINK_STOCK, MAP_URL: MAP_URL, MAP_URL_FORMS: FORMS, SHOWUI_URL: SHOWUI_URL, ALT_URL: ALT_URL,
-    SHOWUI_ETA_URL: SHOWUI_ETA_URL,
+    SHOWUI_ETA_URL: SHOWUI_ETA_URL, CLUSTER_FPS: CLUSTER_FPS,
     stockOriginal: stockOriginal, partsDiffering: partsDiffering,
     /* both patchers' words for a file another build than its backup by its
      * build-id: a car software update replaced it */

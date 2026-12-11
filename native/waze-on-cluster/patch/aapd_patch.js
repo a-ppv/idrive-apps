@@ -318,13 +318,18 @@ function confNotOriginal(text) {
     return conf.check(text) || (conf.edited(text, text) ? 'it holds our geometry without our backup' : null);
 }
 
+/* An edit of aapd.conf (aapd_conf.js edited) as the status shows it. */
+function geometryOf(g) {
+    return g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ', ' + (g.fps ? g.fps + ' fps' : 'frame rate as shipped');
+}
+
 function geometryText(cur, b) {
     if (!cur) return 'MISSING';
     var text = cur.toString('utf8');
     if (!b || b.err) { var why = confNotOriginal(text); return why ? 'UNKNOWN (' + why + ')' : 'ORIGINAL'; }
     if (cur.equals(b.buf)) return 'ORIGINAL';
     var g = conf.edited(b.buf.toString('utf8'), text);
-    return g ? 'PATCHED (' + g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ')' : 'UNKNOWN (not our edit of the backup)';
+    return g ? 'PATCHED (' + geometryOf(g) + ')' : 'UNKNOWN (not our edit of the backup)';
 }
 
 function line(k, v) { process.stdout.write((k + ':                ').slice(0, 17) + v + '\n'); }
@@ -528,7 +533,7 @@ function cmdOverlay(t, planFile, confCopy) {
     line('redirect', conf0);
     if (conf0 === 'NONE') bad.push('aapd does not read the copy of aapd.conf');
     var orig = readOr(t.conf), copy = confCopy ? readOr(confCopy) : null, g = orig && copy ? conf.edited(orig.toString('utf8'), copy.toString('utf8')) : null;
-    line('geometry', !copy ? 'MISSING' : g ? 'PATCHED (' + g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ')' : 'UNKNOWN (not our edit of ' + t.conf + ')');
+    line('geometry', !copy ? 'MISSING' : g ? 'PATCHED (' + geometryOf(g) + ')' : 'UNKNOWN (not our edit of ' + t.conf + ')');
     if (!g) bad.push('the copy of aapd.conf is not our edit of ' + t.conf);
     line('edits', o.edits.join(' '));
     line('overlay', bad.length ? 'NO — ' + bad.join('; ') : 'ok');

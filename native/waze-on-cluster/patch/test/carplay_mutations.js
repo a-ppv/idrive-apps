@@ -7,12 +7,14 @@
  * bytes that release wrote. Nothing here holds BMW bytes; everything is
  * derived from the buffer passed in.
  *
- *   require('./carplay_mutations.js')(REF) -> { LOC, EXPECT, sites, CASES, MAP_CASES, SHOWUI_CASES, oldRelease }
+ *   require('./carplay_mutations.js')(REF) -> { LOC, EXPECT, sites, CASES, MAP_CASES, SHOWUI_CASES, FPS_CASES, oldRelease }
  *     CASES: [name, mutate(buf) -> buf' or nothing, allowed outcomes, expected sites]
  *     MAP_CASES: [name, mutate(buf), allowed outcomes of the map URL edit,
  *                 { slotIs, leaIs } expected when found]
  *     SHOWUI_CASES: [name, mutate(buf), allowed outcomes of the ShowUI URL
  *                 edit, { strIs, callIs } expected when found]
+ *     FPS_CASES: [name, mutate(buf), allowed outcomes of the max FPS edit,
+ *                 { is } expected when found]
  *     oldRelease(): [{ name, original, patched }]
  */
 'use strict';
@@ -417,6 +419,31 @@ var SHOWUI_CASES = [
     ['a dynamic relocation over the call site', function (b) { b.writeUInt32LE(vaOf(b, SHOW.call + 2), firstRela(b)); }, ['refused']],
 ];
 
+/* ---- the max FPS edit ---------------------------------------------------- */
+
+var FPS = LOC.fps;
+if (!FPS.ok) throw new Error('max FPS not located in the reference: ' + FPS.reason);
+var FPS_PATCHED = Buffer.from(FPS.patchedBytes, 'hex');
+/* The other display builder's read of the constant: call getter ; mov eax,[rax]. */
+var FPS_OTHER = (function () {
+    for (var p = REF.indexOf(0xe8); p >= 0; p = REF.indexOf(0xe8, p + 1)) {
+        if (p !== FPS.site && REF[p + 5] === 0x8b && REF[p + 6] === 0x00 && offOf(REF, (vaOf(REF, p + 5) + REF.readInt32LE(p + 1)) >>> 0) === FPS.getter) return p;
+    }
+    throw new Error('the other display builder\'s max FPS read not found in the reference');
+})();
+var FPS_CASES = [
+    ['the max FPS edit written', function (b) { FPS_PATCHED.copy(b, FPS.site); }, ['correct'], { is: 'patched' }],
+    ['the site loading another rate', function (b) { FPS_PATCHED.copy(b, FPS.site); b[FPS.site + 1] = 60; }, ['refused']],
+    ['the site cut short after 5 bytes', function (b) { FPS_PATCHED.copy(b, FPS.site, 0, 5); }, ['refused']],
+    ['the cluster display\'s value kept in a register', function (b) { Buffer.from('89c3', 'hex').copy(b, FPS.site + 7); b.fill(0x90, FPS.site + 9, FPS.site + 13); }, ['refused']],
+    ['the other display\'s value not read', function (b) { b[FPS_OTHER + 6] = 0x08; }, ['refused']],
+    ['the constant reads 0', function (b) { b.writeUInt32LE(0, FPS.constant); }, ['refused']],
+    ['the constant reads 500', function (b) { b.writeUInt32LE(500, FPS.constant); }, ['refused']],
+    ['the getter calls a function before it returns', function (b) { b[FPS.getter + 0x14] = 0xe8; setRel(b, FPS.getter + 0x15, FPS.getter + 0x19, SS); }, ['refused']],
+    ['a jump into the site', function (b) { b[VICTIM.off] = 0xe9; setRel(b, VICTIM.off + 1, VICTIM.off + 5, FPS.site + 5); }, ['refused']],
+    ['a dynamic relocation over the site', function (b) { b.writeUInt32LE(vaOf(b, FPS.site + 1), firstRela(b)); }, ['refused']],
+];
+
 /* ---- builds an older release patched ------------------------------------ */
 
 /* The edits that release wrote where its locator found the sites: the variant
@@ -456,5 +483,5 @@ function oldRelease() {
     });
 }
 
-return { LOC: LOC, EXPECT: EXPECT, sites: sites, CASES: CASES, MAP_CASES: MAP_CASES, SHOWUI_CASES: SHOWUI_CASES, oldRelease: oldRelease };
+return { LOC: LOC, EXPECT: EXPECT, sites: sites, CASES: CASES, MAP_CASES: MAP_CASES, SHOWUI_CASES: SHOWUI_CASES, FPS_CASES: FPS_CASES, oldRelease: oldRelease };
 };

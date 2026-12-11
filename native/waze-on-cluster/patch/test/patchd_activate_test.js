@@ -227,11 +227,13 @@ function fresh(buf) {
  * stock AVB sink), with our backup and its record. */
 function earlierPatch() { patcher(['apply', '--target', TGT, '--panel', 'high', '--coding', headUnit.CODING, '--yes']); }
 /* An earlier release's app patch `b` (carplay 22.28.3) with this version's
- * bytes where they differ: the safe area 8x368 at (534,72) and the ShowUI
- * URL asking for the map alone (PATCH.md, Edits 4 and 6). */
+ * bytes where they differ: the safe area 8x368 at (534,72), the ShowUI
+ * URL asking for the map alone and the cluster display's max FPS 30
+ * (PATCH.md, Edits 4, 6 and 7). */
 function asThisVersion(b) {
     Buffer.from('0000000008000000', 'hex').copy(b, 0x20ca66); Buffer.from('7001000016024800', 'hex').copy(b, 0x20ca74);
     Buffer.alloc(64).copy(b, 0x2908a0); b.write('mCinemoCarPlay->ShowUI(\0maps:/car/instrumentcluster/map', 0x2908a0, 'latin1');
+    Buffer.from('b81e0000006690', 'hex').copy(b, 0x207a24);
     return b;
 }
 /* Whether the app as published up to 0.6.21 calls patchd's status ps

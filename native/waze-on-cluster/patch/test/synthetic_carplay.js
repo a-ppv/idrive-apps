@@ -14,11 +14,13 @@
  * requestStream's ShowUI call with the cluster display's URL read through
  * its getter (the global the static initializer builds from
  * "maps:/car/instrumentcluster") and its result checked with its log text,
- * plus program headers, a build-id note, an .eh_frame_hdr search table and,
- * with relocSink, relocUrl, pointSpare, relocShow or pointShow, a dynamic
- * relocation over the sink slot, the initial URL's lea or the ShowUI call
- * site, or one storing an address inside the spare string or the ShowUI log
- * text. Code and data sit in two segments whose addresses differ from their
+ * the cluster display builder and another display builder each reading the
+ * max FPS constant through its getter, spilling it and handing it to the
+ * display configuration's constructor in ecx, plus program headers, a build-id note, an .eh_frame_hdr search table and,
+ * with relocSink, relocUrl, pointSpare, relocShow, pointShow or relocFps, a
+ * dynamic relocation over the sink slot, the initial URL's lea, the ShowUI
+ * call site or the max FPS site, or one storing an address inside the spare
+ * string or the ShowUI log text. Code and data sit in two segments whose addresses differ from their
  * file offsets by different amounts.
  *
  *   build({ pad, codeVa, dataVa, dataAt, highViaJne, midFirst, twoSinks,
@@ -27,7 +29,9 @@
  *           urlBuiltTwice, urlFrom, urlCtorOther, noUrlGlobal, noUrlDtor,
  *           showSwapped, showFrom, showRaxRead, showRsiSet, showUnchecked,
  *           showExpr, setShowUi, twoAltGetters, altGetterCalls, altBuiltTwice,
- *           altAlone, showJumpedInto, showReadTwice, relocShow, pointShow })
+ *           altAlone, showJumpedInto, showReadTwice, relocShow, pointShow,
+ *           fpsPatched, fpsAlone, fpsOther, fpsValue, fpsRegister, fpsRestored,
+ *           fpsJumpedInto, relocFps })
  *     -> { buf, at: the offsets and values the locator should report }
  */
 'use strict';
@@ -148,9 +152,28 @@ function build(o) {
         ['g24', [0x48, 0x8b, 0x47, 0x24]], ['g2c', [0x0f, 0xb7, 0x47, 0x2c]], ['g2e', [0x0f, 0xb7, 0x47, 0x2e]]];
     getters.forEach(function (g) { fn(g[0]); b.apply(null, g[1].concat([0xc3])); });
     fn('display'); b(0xc3);
+    /* The max FPS: getters returning a read-only constant's address
+     * (sub rsp ; lea rax,[rip+C] ; add rsp ; ret), and the display
+     * configuration's constructor. */
+    fn('fpsGetter'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
+    fn('fpsGetter2'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps2'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
+    fn('dispCfg'); b(0xc3);
     fn('info'); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
+    /* call getter ; mov eax,[rax] (or the patched mov eax,30 ; xchg ax,ax) ;
+     * mov [rbp-0x10],eax ; mov ecx,[rbp-0x10] ; call dispCfg */
+    label('info.fps');
+    if (o.fpsPatched) { b(0xb8, 30, 0, 0, 0); label('info.fps.in'); b(0x66, 0x90); } else { call('fpsGetter'); label('info.fps.in'); b(0x8b, 0x00); }
+    if (o.fpsRegister) b(0x89, 0xc3, 0x90); else b(0x89, 0x45, 0xf0);
+    if (o.fpsRestored) b(0x89, 0x5d, 0xf0);
+    b(0x8b, 0x4d, 0xf0); call('dispCfg');
     if (!o.noUrlGlobal) { lea(0x48, 0x15, 'g.url'); call('display'); }
     b(0xc3);
+    /* the other display's builder: the same, a call between the spill and the load */
+    if (!o.fpsAlone) {
+        fn('mainInfo'); call(o.fpsOther ? 'fpsGetter2' : 'fpsGetter'); b(0x8b, 0x00, 0x89, 0x45, 0xe8); call('check');
+        b(0x8b, 0x4d, 0xe8); call('dispCfg'); b(0xc3);
+    }
+    if (o.fpsJumpedInto) { fn('jumper3'); b(0xe9); rel('info.fps.in', 4); }
 
     /* The static initializer: two global std::strings, each built (lea rsi ;
      * lea rdi ; call) and its destructor registered, the first from "maps:",
@@ -217,6 +240,9 @@ function build(o) {
     labels['g.url'] = pd; pd += 32;
     labels['g.alt'] = pd; pd += 32;
     labels['g.dso'] = pd; pd += 8;
+    pd = (pd + 3) & ~3;
+    labels['c.fps'] = pd; buf.writeUInt32LE(o.fpsValue !== undefined ? o.fpsValue : 60, pd); pd += 4;
+    labels['c.fps2'] = pd; buf.writeUInt32LE(50, pd); pd += 4;
     str('s.decoy', 'mCarPlay->GetDisplaySource(videoSource, uiid)');
     for (var n = 0; n < (o.twoSinks ? 2 : 1); n++) {
         str('s.before' + n, 'checkError().');
@@ -242,6 +268,7 @@ function build(o) {
     if (o.pointSpare) relas.push({ at: 'g.dso', addend: 's.spare', plus: 4 });
     if (o.relocShow) relas.push({ at: 'rs.showui' });
     if (o.pointShow) relas.push({ at: 'g.dso', addend: 's.show', plus: 30 });
+    if (o.relocFps) relas.push({ at: 'info.fps' });
     if (relas.length) {
         pd = (pd + 7) & ~7;
         labels.rela = pd;
@@ -295,6 +322,7 @@ function build(o) {
             stock: STOCK_HIGH,
             spare: labels['s.spare'], urlLea: labels['sinit.url'], info: labels.info, log: labels['start.spare'], gUrl: labels['g.url'], gateCmp: labels['altGate.cmp'],
             showStr: labels['s.show'], showCall: labels['rs.showui'], altGetter: labels.altGetter,
+            fpsSite: labels['info.fps'], fpsGetter: labels.fpsGetter, fpsConst: labels['c.fps'], fpsCtor: labels.dispCfg,
         },
     };
 }

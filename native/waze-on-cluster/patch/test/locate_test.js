@@ -18,7 +18,9 @@
  * a plan's ShowUI URL the map alone, its default safe area 8x368 at 534,72
  * there and 504x368 at 286,72 on a build without the ShowUI URL edit, an
  * explicit --safe either way; carplay 22.28.3's stock bytes of both edits
- * checked against the code they encode. With CARPLAY_BIN, the reference
+ * checked against the code they encode; the max FPS site found by
+ * structure, stock and patched, each of its checks broken with the other
+ * edits found. With CARPLAY_BIN, the reference
  * build's sites are the documented offsets; with CARPLAY_BINS (paths
  * separated by `:`), every other build is located or refused as recorded
  * in OTHER_BUILDS, and one not recorded is reported.
@@ -87,6 +89,9 @@ function writeShowUi(b, at, which, cut, form) {
     if (which !== 'call') Buffer.from(form === 'eta' ? m.strEtaBytes : m.strBytes, 'hex').copy(b, at.showStr);
     if (which !== 'str') call.slice(0, cut === undefined ? call.length : cut).copy(b, at.showCall);
 }
+/* The max FPS site the locator reports, and where the fixture put it. */
+function fpsSites(loc) { var m = loc.fps; return m.ok ? { fpsSite: m.site, fpsGetter: m.getter, fpsConst: m.constant, fpsCtor: m.ctor } : m.reason; }
+function fpsExpected(at) { return { fpsSite: at.fpsSite, fpsGetter: at.fpsGetter, fpsConst: at.fpsConst, fpsCtor: at.fpsCtor }; }
 function reasons(loc) { return ['variant', 'sink', 'selfstart', 'res'].filter(function (e) { return !loc[e].ok; }).map(function (e) { return loc[e].reason; }); }
 
 var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, highViaJne: true, midFirst: true };
@@ -99,7 +104,41 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
         mapIs(loc.mapurl) === 'stock/stock', json(loc.mapurl));
     ok(t[0] + ': the ShowUI URL sites found where they are, stock', json(showSites(loc)) === json(showExpected(s.at)) &&
         showIs(loc.showui) === 'stock/stock', json(loc.showui));
+    ok(t[0] + ': the max FPS site found where it is, stock, the constant 60', json(fpsSites(loc)) === json(fpsExpected(s.at)) &&
+        loc.fps.is === 'stock' && loc.fps.stockFps === 60 && loc.fps.fps === 30 && loc.fps.len === 7, json(loc.fps));
+    var b = Buffer.from(s.buf);
+    Buffer.from(loc.fps.patchedBytes, 'hex').copy(b, s.at.fpsSite);
+    var lp = locator.locate(b);
+    ok(t[0] + ': the max FPS site written (mov eax,30 ; xchg ax,ax) found patched, stock bytes the getter\'s call', lp.ok &&
+        json(fpsSites(lp)) === json(fpsExpected(s.at)) && lp.fps.is === 'patched' && loc.fps.patchedBytes === 'b81e0000006690' &&
+        lp.fps.stockBytes === loc.fps.stockBytes && loc.fps.stockBytes === s.buf.toString('hex', s.at.fpsSite, s.at.fpsSite + 7), json(lp.fps));
 });
+(function () {
+    var s = synthetic.build({ fpsPatched: true }), loc = locator.locate(s.buf);
+    ok('a build holding the max FPS edit: found patched', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'patched', json(loc.fps));
+})();
+
+/* Each max FPS check broken: that edit refused with what is wrong, the
+ * other edits found. */
+[
+    ['no other display given it', { fpsAlone: true }, 'max FPS: no other display given its max FPS'],
+    ['the other display reads another constant', { fpsOther: true }, 'max FPS: the cluster display reads another constant than the other displays'],
+    ['the constant 0', { fpsValue: 0 }, 'max FPS: the constant reads 0, not a frame rate'],
+    ['the constant 300', { fpsValue: 300 }, 'max FPS: the constant reads 300, not a frame rate'],
+    ['the value kept in a register', { fpsRegister: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
+    ['another store to its slot before it is handed over', { fpsRestored: true }, 'max FPS: the cluster display builder\'s max FPS not found'],
+    ['a jump into the site', { fpsJumpedInto: true }, 'max FPS: a branch into the site'],
+    ['a dynamic relocation over the site', { relocFps: true }, 'max FPS: a dynamic relocation over the edit'],
+].forEach(function (t) {
+    var loc = locator.locate(synthetic.build(t[1]).buf);
+    ok('max FPS (' + t[0] + '): ' + t[2], loc.ok && loc.mapurl.ok && loc.showui.ok && !loc.fps.ok && loc.fps.reason === t[2], json([reasons(loc), loc.fps]));
+});
+(function () {
+    var s = synthetic.build({}), b = Buffer.from(s.buf);
+    b.writeUInt32LE(60, s.at.fpsSite + 1); b[s.at.fpsSite] = 0xb8; b[s.at.fpsSite + 5] = 0x66; b[s.at.fpsSite + 6] = 0x90;
+    var loc = locator.locate(b);
+    ok('max FPS (the site loading another rate): refused, the other edits found', loc.ok && loc.fps.reason === 'max FPS: the cluster display reads 60, not 30', json(loc.fps));
+})();
 [['the two movs swapped', { showSwapped: true }], ['mov rdi from another register', { showFrom: 'rbx' }]].forEach(function (t) {
     var s = synthetic.build(t[1]), loc = locator.locate(s.buf), b = Buffer.from(s.buf);
     ok('ShowUI URL (' + t[0] + '): found where it is, stock', json(showSites(loc)) === json(showExpected(s.at)) && showIs(loc.showui) === 'stock/stock', json(loc.showui));
@@ -329,7 +368,7 @@ try {
     ok('status: the map URL PATCHED, the ShowUI URL PATCHED WITH ETA', /^mapurl:\s+PATCHED \(the phone streams the cluster map from connect: maps:\/car\/instrumentcluster\/map\)$/m.test(r.out) &&
         /^showui:\s+PATCHED WITH ETA \(ShowUI asks the phone for maps:\/car\/instrumentcluster\?showETA=yes; the patch writes maps:\/car\/instrumentcluster\/map\)$/m.test(r.out), r.out);
     r = run(['verify', '--target', tgt]);
-    ok('verify: enabled', r.code === 0 && /OK: variant IC_HIGH, sink udp:\/\/127\.0\.0\.1:20557\?mime_type=video\/H264, self-start on, res 1088x480, map URL on, ShowUI URL with ETA$/m.test(r.out), r.out);
+    ok('verify: enabled', r.code === 0 && /OK: variant IC_HIGH, sink udp:\/\/127\.0\.0\.1:20557\?mime_type=video\/H264, self-start on, res 1088x480, map URL on, ShowUI URL with ETA, max FPS stock$/m.test(r.out), r.out);
     r = run(['revert', '--target', tgt, '--yes']);
     ok('revert: byte-exact original', r.code === 0 && fs.readFileSync(tgt).equals(orig), r.out);
 
@@ -374,7 +413,7 @@ try {
     ok('the ShowUI URL, the map alone, in the file: PATCHED, known, restorable', /known:\s+yes, modified build/.test(r.out) && /^restorable:\s+yes$/m.test(r.out) &&
         /^showui:\s+PATCHED \(ShowUI asks the phone for maps:\/car\/instrumentcluster\/map, the map alone\)$/m.test(r.out), r.out);
     r = run(['verify', '--target', tgt]);
-    ok('the ShowUI URL, the map alone, in the file: verify says map', r.code === 0 && /, ShowUI URL map$/m.test(r.out), r.out);
+    ok('the ShowUI URL, the map alone, in the file: verify says map', r.code === 0 && /, ShowUI URL map, max FPS stock$/m.test(r.out), r.out);
     r = run(['revert', '--target', tgt, '--yes']);
     ok('the ShowUI URL, the map alone, in the file: revert restores the original byte-exact', r.code === 0 && fs.readFileSync(tgt).equals(orig), r.out);
     /* A plan asks for the map alone; its overlay reads so. */
@@ -409,7 +448,7 @@ try {
         /^mapurl:\s+PATCHED WITH ETA \(the phone streams the cluster map from connect: maps:\/car\/instrumentcluster\/map\?showETA=yes; the patch writes maps:\/car\/instrumentcluster\/map\)$/m.test(r.out) &&
         /^showui:\s+ORIGINAL \(ShowUI asks the phone for maps:\/car\/instrumentcluster\)$/m.test(r.out), r.out);
     r = run(['verify', '--target', tgt]);
-    ok('0.10.2\'s patch: verify passes, map URL on with ETA, ShowUI URL stock', r.code === 0 && /map URL on with ETA, ShowUI URL stock$/m.test(r.out), r.out);
+    ok('0.10.2\'s patch: verify passes, map URL on with ETA, ShowUI URL stock', r.code === 0 && /map URL on with ETA, ShowUI URL stock, max FPS stock$/m.test(r.out), r.out);
     [['0.10.2\'s patch', etaPatch, true], ['0.9.11\'s patch', mapPatch, false]].forEach(function (t) {
         fs.writeFileSync(tgt, t[1]);
         r = run(['revert', '--target', tgt, '--yes']);
@@ -507,7 +546,7 @@ try {
             b.readUInt32LE(ns.slot) === ns.high && b.slice(ns.showStr, ns.showStr + 64).equals(noShow.slice(ns.showStr, ns.showStr + 64)) &&
             b.slice(ns.showCall, ns.showCall + 11).equals(noShow.slice(ns.showCall, ns.showCall + 11)), r.out);
         r = run(['verify', '--target', tgt]);
-        ok('ShowUI URL ' + t[0] + ': verify passes, ShowUI URL n/a', r.code === 0 && /map URL on, ShowUI URL n\/a$/m.test(r.out), r.out);
+        ok('ShowUI URL ' + t[0] + ': verify passes, ShowUI URL n/a', r.code === 0 && /map URL on, ShowUI URL n\/a, max FPS stock$/m.test(r.out), r.out);
         r = run(['revert', '--target', tgt, '--yes']);
         ok('ShowUI URL ' + t[0] + ': revert restores it byte-exact', r.code === 0 && fs.readFileSync(tgt).equals(noShow), r.out);
     });
@@ -550,9 +589,9 @@ try {
     for (var k = 0; k < 600; k++) far[0x300 + k] ^= 0xff;
     fs.writeFileSync(tgt, far);
     r = run(['status', '--target', tgt]);
-    ok('no build-id: a binary hundreds of bytes away is another build', /^restorable: no \(another build: no build-id, and more than 474 bytes differ\)$/m.test(r.out), r.out);
+    ok('no build-id: a binary hundreds of bytes away is another build', /^restorable: no \(another build: no build-id, and more than 488 bytes differ\)$/m.test(r.out), r.out);
     r = run(['revert', '--target', tgt, '--yes']);
-    ok('no build-id: revert refuses it without --force, saying why', r.code !== 0 && /another build than the backup \(no build-id, and more than 474 bytes differ\)/.test(r.out) &&
+    ok('no build-id: revert refuses it without --force, saying why', r.code !== 0 && /another build than the backup \(no build-id, and more than 488 bytes differ\)/.test(r.out) &&
         fs.readFileSync(tgt).equals(far), r.out);
 
     /* A backup an older release left without its record, cut short: never

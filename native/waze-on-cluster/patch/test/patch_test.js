@@ -11,7 +11,8 @@
  * the bytes of each release before it: the variant and sink alone, no
  * resolution, no URL edits, the URL with ETA, 0.10.6's safe area), one cut
  * short, bytes another tool left there kept; region-bounded diffs, a
- * read-only probe, and the record a revert writes. Without CARPLAY_BIN it
+ * read-only probe, and the record a revert writes; the plan's max FPS edit
+ * at its documented site. Without CARPLAY_BIN it
  * skips.
  *
  *   node patch_test.js
@@ -76,6 +77,11 @@ var SHOWUI = [
         Buffer.from('mCinemoCarPlay->ShowUI(\0maps:/car/instrumentcluster/map\0\0\0\0\0\0\0\0\0', 'latin1').toString('hex')],
     [0x18188a, 'e851cd07004c89e7488b30', '4c89e7488d3524f0100090', '4c89e7488d3524f0100090'],
 ];
+/* Edit 7 (max FPS): the cluster display builder's 7 bytes at 0x207a24 read
+ * the displays' max FPS constant (call 0x1fe5a0 ; mov eax,[rax]: 60, at
+ * 0x2a2c50), patched they load 30 (mov eax,30 ; xchg ax,ax). Index 1 stock,
+ * 2 patched. */
+var FPS = [[0x207a24, 'e8776bffff8b00', 'b81e0000006690']];
 function rangeBytes(R, buf) { return R.map(function (m) { return buf.toString('hex', m[0], m[0] + m[1].length / 2); }); }
 function rangesAre(R, buf, i) { return JSON.stringify(rangeBytes(R, buf)) === JSON.stringify(R.map(function (m) { return m[i]; })); }
 function inRanges(R, x) { return R.some(function (m) { return x >= m[0] && x < m[0] + m[1].length / 2; }); }
@@ -155,7 +161,9 @@ try {
     ok('status: pristine, variant ORIGINAL, sink ORIGINAL, selfstart ORIGINAL, res ORIGINAL, mapurl ORIGINAL',
         /variant:\s+ORIGINAL/.test(r.out) && /sink:\s+ORIGINAL/.test(r.out) && /selfstart:\s+ORIGINAL/.test(r.out) && /res:\s+ORIGINAL \(IC_HIGH advertises 1920x900\)/.test(r.out) &&
         /^mapurl:\s+ORIGINAL \(the phone streams the cluster map once a route starts\)$/m.test(r.out) &&
-        /^showui:\s+ORIGINAL \(ShowUI asks the phone for maps:\/car\/instrumentcluster\)$/m.test(r.out) && /pristine/.test(r.out), r.out);
+        /^showui:\s+ORIGINAL \(ShowUI asks the phone for maps:\/car\/instrumentcluster\)$/m.test(r.out) &&
+        /^fps:\s+ORIGINAL \(the phone may send the cluster map 60 frames a second\)$/m.test(r.out) && /pristine/.test(r.out), r.out);
+    ok('stock max FPS bytes are the proven ones, the constant 60', rangesAre(FPS, SRCBUF, 1) && SRCBUF.readUInt32LE(0x2a2c50) === 60, JSON.stringify(rangeBytes(FPS, SRCBUF)));
     ok('stock map URL bytes are the proven ones', mapUrlIs(SRCBUF, 1), JSON.stringify(mapUrlBytes(SRCBUF)));
     ok('stock ShowUI URL bytes are the proven ones', showUiIs(SRCBUF, 1), JSON.stringify(rangeBytes(SHOWUI, SRCBUF)));
     ok('status: version 22.28.3, no list of builds named', !/proven:/.test(r.out) && /version:\s+22\.28\.3/.test(r.out), r.out);
@@ -163,7 +171,7 @@ try {
 
     r = run(['verify', '--target', tgt]);
     ok('verify: original exits 0, self-start off, res stock, map URL off, ShowUI URL stock', r.code === 0 &&
-        /variant original, sink original \(AVB 15\), self-start off, res stock, map URL off, ShowUI URL stock$/m.test(r.out), r.out);
+        /variant original, sink original \(AVB 15\), self-start off, res stock, map URL off, ShowUI URL stock, max FPS stock$/m.test(r.out), r.out);
 
     /* The app's patch (high, stock AVB sink, default geometry): the patch
      * 0.10.4-0.10.5 wrote, as run on the car; that without the ShowUI URL
@@ -176,12 +184,17 @@ try {
     r = plan(tgt, ['--panel', 'high']);
     var appPatch = r.plan ? require('../carplay_patch.js').overlay(SRCBUF, fs.readFileSync(r.plan, 'utf8')) : { err: 'no plan' };
     ok('the app\'s plan: made, the file untouched', r.code === 0 && !appPatch.err && sha256(tgt) === ORIG_SHA, r.out + (appPatch.err || ''));
+    ok('the app\'s plan: the max FPS edit at 0x207a24, 30 frames a second', r.plan && fs.readFileSync(r.plan, 'utf8').split('\n').indexOf('edit fps-1 207a24 e8776bffff8b00 b81e0000006690') >= 0 &&
+        /"writes":\{[^}]*"fps":true/.test(r.out), r.out);
+    var ov = r.plan ? run(['overlay', '--target', tgt, '--plan', r.plan]) : { out: '' };
+    ok('the app\'s plan laid over stock reads the max FPS patched', /^fps:\s+PATCHED \(the phone may send the cluster map 30 frames a second\)$/m.test(ov.out) &&
+        /^overlay:\s+ok$/m.test(ov.out), ov.out);
 
     /* An earlier release's patch of the file. */
     r = run(['apply', '--target', tgt, '--panel', 'high', '--yes']);
     ok('an earlier release\'s app patch: the patch 0.10.4-0.10.5 wrote', r.code === 0 && sha256(tgt) === 'a241b0e9af9ac1eada5c5ebcf9fab06669a155376b0a5c70cd85f3c1459a88b5', sha256(tgt));
     ok('the app\'s plan laid over stock: that patch with this version\'s safe area and the ShowUI URL the map alone', !appPatch.err &&
-        appPatch.buf.equals(withShowUi(withRes(fs.readFileSync(tgt), RES_DEFAULT), 3)) && showUiIs(appPatch.buf, 3) &&
+        appPatch.buf.equals(withRanges(FPS, withShowUi(withRes(fs.readFileSync(tgt), RES_DEFAULT), 3), 2)) && showUiIs(appPatch.buf, 3) && rangesAre(FPS, appPatch.buf, 2) &&
         JSON.stringify(resImmediates(appPatch.buf)) === JSON.stringify(RES_DEFAULT), JSON.stringify(resImmediates(appPatch.buf || SRCBUF)));
     ok('the app\'s patch without the ShowUI URL edit: the patch 0.9.11-0.10.1 wrote', shaOf(asRelease(fs.readFileSync(tgt), 'map')) ===
         '035c35a40fae0af00ef4bd5ff69d3ce7ff00202d6ad99d770d8b6f1fdc8bed05');
@@ -206,7 +219,7 @@ try {
         /^showui:\s+PATCHED WITH ETA \(ShowUI asks the phone for maps:\/car\/instrumentcluster\?showETA=yes; the patch writes maps:\/car\/instrumentcluster\/map\)$/m.test(r.out), r.out);
     ok('status: our patch alone is not foreign', /^foreign:\s+no$/m.test(r.out), r.out);
     r = run(['verify', '--target', tgt]);
-    ok('verify: high avb exits 0 with res 1088x480, the map URL on and the ShowUI URL with ETA', r.code === 0 && /res 1088x480, map URL on, ShowUI URL with ETA$/m.test(r.out), r.out);
+    ok('verify: high avb exits 0 with res 1088x480, the map URL on and the ShowUI URL with ETA', r.code === 0 && /res 1088x480, map URL on, ShowUI URL with ETA, max FPS stock$/m.test(r.out), r.out);
     r = plan(tgt, ['--panel', 'high']);
     ok('plan refuses a patched file: it needs the pristine build on disk, no plan written', r.code !== 0 && /in memory needs the pristine build on disk/.test(r.out) && !r.plan, r.out);
 
@@ -429,10 +442,10 @@ try {
     fs.writeFileSync(e1234, SRCBUF);
     run(['apply', '--target', e1234, '--panel', 'high', '--yes']);
     var full = fs.readFileSync(e1234);
-    [['pre-map-URL patch', 'none', /^mapurl:\s+ORIGINAL /m, /map URL off, ShowUI URL stock$/m],
-     ['0.9.11-0.10.1 patch', 'map', /^mapurl:\s+PATCHED \(the phone streams the cluster map from connect: maps:\/car\/instrumentcluster\/map\)$/m, /map URL on, ShowUI URL stock$/m],
+    [['pre-map-URL patch', 'none', /^mapurl:\s+ORIGINAL /m, /map URL off, ShowUI URL stock, max FPS stock$/m],
+     ['0.9.11-0.10.1 patch', 'map', /^mapurl:\s+PATCHED \(the phone streams the cluster map from connect: maps:\/car\/instrumentcluster\/map\)$/m, /map URL on, ShowUI URL stock, max FPS stock$/m],
      ['0.10.2-0.10.3 patch', 'eta', /^mapurl:\s+PATCHED WITH ETA \(the phone streams the cluster map from connect: maps:\/car\/instrumentcluster\/map\?showETA=yes; the patch writes maps:\/car\/instrumentcluster\/map\)$/m,
-        /map URL on with ETA, ShowUI URL stock$/m]].forEach(function (t) {
+        /map URL on with ETA, ShowUI URL stock, max FPS stock$/m]].forEach(function (t) {
         var rel = asRelease(full, t[1]);
         fs.writeFileSync(e1234, rel);
         r = run(['status', '--target', e1234]);
@@ -671,7 +684,7 @@ try {
     ok('another build: the diff stays in the edit regions', od.length > 0 && od.every(function (x) {
         return (x >= SLOT && x < SLOT + 4) || (x >= SINK && x < SINK + SINK_LEN) || (x >= CALL && x < CALL + CALL_LEN) || inResRegion(x) || inUrls(x); }));
     r = run(['verify', '--target', ot]);
-    ok('another build: verify passes, map URL on, ShowUI URL with ETA', r.code === 0 && /IC_HIGH, sink udp:\/\/127\.0\.0\.1:20557/.test(r.out) && /map URL on, ShowUI URL with ETA$/m.test(r.out), r.out);
+    ok('another build: verify passes, map URL on, ShowUI URL with ETA', r.code === 0 && /IC_HIGH, sink udp:\/\/127\.0\.0\.1:20557/.test(r.out) && /map URL on, ShowUI URL with ETA, max FPS stock$/m.test(r.out), r.out);
     r = run(['revert', '--target', ot, '--yes']);
     ok('another build: revert restores it byte-exact', r.code === 0 && fs.readFileSync(ot).equals(other), r.out);
 

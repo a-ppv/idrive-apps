@@ -1,8 +1,8 @@
 # The carplay patch, byte for byte
 
-Six edits to carplay let waze-on-cluster receive the CarPlay
-instrument-cluster map, at the size it displays and from the phone's
-connection, on a head unit coded `KI_KOMBI_VARIANT` 7. This tool applies
+Seven edits to carplay let waze-on-cluster receive the CarPlay
+instrument-cluster map, at the size and frame rate it displays and from the
+phone's connection, on a head unit coded `KI_KOMBI_VARIANT` 7. This tool applies
 them in carplay's memory at each start it arms, and `/usr/bin/carplay` stays
 as it ships ("In memory"). `carplay_patch.js` locates and checks them and
 makes the plan the preloaded `libwocpatch.so` applies; it also applies,
@@ -56,7 +56,7 @@ On a refused head unit:
 `carplay_locate.js` finds the edit sites in each build by its code and
 data, as each edit's "Found by" says, so the patch applies to any build in
 which every site of Edits 1–4 is found exactly once and passes its checks,
-and Edits 5 and 6 where their sites are too. A build where a site of Edits 1–4 is
+and Edits 5, 6 and 7 where their sites are too. A build where a site of Edits 1–4 is
 missing, found more than once or fails a check is not patchable; the
 reason names what was not found, and `patchd` reports it as a conflict
 (`not patchable: <reason>`). File offsets and virtual addresses are converted
@@ -142,8 +142,9 @@ running service still holds the patch.
 **At CarPlay start**, with or without a phone, `ApplicationPrivate::start()`
 builds the CarPlay info: it converts the variant (Edit 1), constructs
 `ICSafeAreaProvider` from it, reads the IC_HIGH geometry through its getters
-(Edit 4) and hands it to `mCarPlay->SetInitialInfoResponse(…)`, whose result
-check throws on an error. A build whose Cinemo rejects the geometry, or whose
+(Edit 4) and the displays' maximum frame rate (Edit 7) and hands it to
+`mCarPlay->SetInitialInfoResponse(…)`, whose result check throws on an
+error. A build whose Cinemo rejects the geometry, or whose
 IC_HIGH start path needs more than a variant-7 car has, fails there at every
 start. Edit 3 runs only on the phone's `onSuggestUi` event, Edit 2 only when
 the second stream starts. Edit 5's URL is the cluster display's initial URL,
@@ -589,6 +590,75 @@ do Edits 2–4, whose sites it lacks). On carplay 21.27.4 `probe` says
 whether Edit 6 is found; neither of its sites is on that build's `stock`
 list.
 
+## Edit 7 — maximum frame rate
+
+CarPlay describes each display to the phone with the most frames a second
+the phone may send it: Cinemo's `libNmeCarPlay.so` puts it in the display's
+`maxFPS` key, next to `uuid`, `widthPixels` and the rest, and leaves the key
+out when it is 0. carplay 22.28.3 gives the main display and the cluster
+display the same constant, 60, so the phone may send the cluster map 60
+frames a second. waze-on-cluster updates the cluster map at most 30 times a
+second (`target_fps`), fewer while another app hosts the map
+(cluster-render's `others_fps`, 15 to 60) or the upload is short, and every
+frame the phone sends goes over the Wi-Fi it shares with CarPlay's audio:
+owners' logs show 1 800 to 2 400 frames a minute decoded while the
+cluster showed at most 1 733 a minute (about 29 a second), and about 600 at
+a 2000 KB/s upload cap. Edit 7 asks for 30, the rate the cluster map is updated at most
+and one iOS takes for a display (carplay builds with `MAX_FPS` in
+`/etc/carplay.conf` give the main display 30 on 2.4 GHz), so the phone sends
+no frame the cluster never shows. A phone that sends fewer than 30 already
+sends what it did.
+
+The cluster display builder (`0x2078b0`, Edit 5's) reads the constant
+through its getter and spills it, and hands it to the display
+configuration's constructor (`0x20b940`) as its fourth argument, which
+Cinemo turns into `maxFPS`:
+
+| | offset | bytes |
+|---|---|---|
+| stock | `0x207a24` | `e8 77 6b ff ff 8b 00` → `call 0x1fe5a0 ; mov eax,[rax]` (60, at `0x2a2c50`) |
+| patched | `0x207a24` | `b8 1e 00 00 00 66 90` → `mov eax,30 ; xchg ax,ax` |
+
+The getter only returns the constant's address; besides that it runs its
+own stack-protector check, on its own frame. Leaving its call out changes
+nothing but `eax`, which then holds 30, zero-extended as the load leaves it.
+On carplay 22.28.3 the spill is followed straight by a call to another
+getter, so no register the left-out call would have changed, and no flag,
+is read before a call changes it anyway. The main display builder (`0x2074f0`) keeps the constant. The phone
+learns the rate at connection, so it applies from the next CarPlay session
+after CarPlay restarts. Like every edit since 0.13.0 it is applied in
+memory only: no release writes it to `/usr/bin/carplay`.
+
+**Exception risk.** The edit adds no call and no throw. The value reaches
+`SetInitialInfoResponse` as the other displays' does; Cinemo only tests
+it for 0, which the edit never writes. A phone that refused the value would
+refuse the session, not crash carplay.
+
+**Found by** the cluster display builder (Edit 5's: the one function
+constructing `ICSafeAreaProvider` and reading its geometry), which must
+decode instruction by instruction. In it, the one place holding `call
+getter ; mov eax,[rax]` (stock) or `mov eax,30 ; xchg ax,ax` (patched)
+whose value is spilled (`mov [rbp|rsp+disp],eax`) and, with no branch and no
+other store to that slot between, loaded into `ecx` for the next call, with
+no branch or write of `ecx` before it: the display configuration's
+constructor. The getter is a function of at most 0x40 bytes whose one
+rip-relative `lea` before its `ret` is `lea rax,[rip+C]`, with no call
+before the `ret`, and `C` a 32-bit value in a loaded segment that is not
+writable. Every other function calling that constructor this way (the main
+display builder, at least one) reads one and the same getter, whose constant
+is a frame rate (1 to 240); the stock site calls that getter. No branch lands
+inside the 7 bytes, and a dynamic relocation over them refuses the edit. The
+stock bytes are the call to that getter, computed from its address.
+
+**A build where it is not found** gets the other edits without it, as for
+Edits 5 and 6: `status` and `probe` show `fps: NOT APPLIED (max FPS:
+<reason>)`. A build whose cluster display reads another constant than the
+other displays, or whose site loads another rate, is one such build.
+`status` shows `fps: ORIGINAL (the phone may send the cluster map 60 frames
+a second)` or `PATCHED (… 30 frames a second)`, and `verify` `max FPS stock`
+or `30`. carplay 23.12.3 lacks Edit 4's sites, and so this one's; it reads
+each display's `MAX_FPS` from `/etc/carplay.conf` (`KOMBI_DISPLAY` has none).
+
 ## Activation
 
 The running CarPlay keeps its old binary until it next starts. A `systemctl
@@ -769,7 +839,7 @@ capture restores the DLT tracing mode and default log level as it stops.
 
 ## In memory
 
-This tool applies the six edits to carplay's memory, never to
+This tool applies the seven edits to carplay's memory, never to
 `/usr/bin/carplay`: the file stays as it ships, and `/` is not remounted
 to patch, unpatch or recover CarPlay. The edits, their sites and their
 checks are the ones above, from the same locator. Android Auto's patch is
@@ -1538,7 +1608,16 @@ original is unknown. The edit:
   turn card stays there;
 - the density chosen (150–400 dpi in steps of 10, 180 by default; kept in
   `/var/opt/waze-on-cluster/aa-density`). A lower one makes the phone take
-  the screen for a larger one: more map, smaller text.
+  the screen for a larger one: more map, smaller text;
+- `FRAME_RATE` 30, the most the cluster map is updated a second (60 as it
+  ships). Android Auto's video configuration carries the frame rate as one
+  of two values, `VIDEO_FPS_60` and `VIDEO_FPS_30`: Cinemo's Android Auto
+  library sends 60 for a `FRAME_RATE` of 60 and 30 for any other. So the
+  phone sends the cluster map at most 30 frames a second, not 60, over the
+  Wi-Fi it shares with its audio. A codec definition without `FRAME_RATE`
+  keeps the phone's default. Copies an earlier release made, which left
+  `FRAME_RATE` as it was, read as ours, and status shows the rate (`30 fps`
+  or `frame rate as shipped`) after the crop.
 
 The decoder crops the picture to the UI (`src_crop = 1280x720:0,0,1280,564`
 in `waze-on-cluster.conf`, which applies to a 1280x720 sequence only; CarPlay's

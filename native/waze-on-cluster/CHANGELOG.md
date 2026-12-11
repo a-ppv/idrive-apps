@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+CarPlay and Android Auto send the cluster map at most 30 frames a second,
+the most the cluster shows, instead of up to 60, so the map's stream takes
+less of the Wi-Fi the phone's audio goes over. Like any change of the patch,
+it takes effect when CarPlay or Android Auto next starts. A CarPlay build
+where its site is not found gets the rest of the patch without it.
+
 ## 0.16.1
 
 Reading CarPlay's guidance for the turn card cannot crash CarPlay. On a
