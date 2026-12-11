@@ -988,12 +988,14 @@ function constGetter(im, to) {
  * branch; calls allowed, and for an rsp slot nothing moving rsp) and names
  * the slot in no instruction up to the first load of the slot into ecx;
  * and the first call after that load, with no branch or write of ecx
- * between them, is the constructor it is handed to. { ctor } or null. */
+ * between them, is the constructor it is handed to. { ctor }, or
+ * { reason } naming the first of these that fails. */
 function fpsUse(im, ins, k) {
     var buf = im.buf, s = ins[k + 1];
-    if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0) return null;
+    var unspilled = { reason: 'not spilled to an rbp or rsp slot' };
+    if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0) return unspilled;
     var m = buf[s.at + 1], mod = m >> 6, rm = m & 7, n = mod === 1 ? 1 : mod === 2 ? 4 : 0;
-    if (!n || (rm !== 5 && !(rm === 4 && buf[s.at + 2] === 0x24))) return null;
+    if (!n || (rm !== 5 && !(rm === 4 && buf[s.at + 2] === 0x24))) return unspilled;
     var mem = buf.slice(s.at + 1, s.at + 2 + n + (rm === 4 ? 1 : 0)), PREFIXES = [0x66, 0xf2, 0xf3, 0xf0, 0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65];
     /* 'load' when x is `mov ecx,[slot]`, 'other' when any other x may
      * name the slot (its ModRM and displacement appear after the opcode
@@ -1012,38 +1014,42 @@ function fpsUse(im, ins, k) {
     for (var j = k + 2; j < ins.length; j++) {
         var x = ins[j], o = onSlot(x);
         if (o === 'load') break;
-        if (o) return null;
-        if (x.i.kind !== 'op' && x.i.kind !== 'call') return null;
-        if (rm === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return null;
+        if (o) return { reason: 'its slot named again before it is loaded into ecx' };
+        if (x.i.kind !== 'op' && x.i.kind !== 'call') return { reason: 'a branch before its slot is loaded into ecx' };
+        if (rm === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return { reason: 'rsp moved before its rsp slot is loaded into ecx' };
     }
+    if (j === ins.length) return { reason: 'its slot never loaded into ecx' };
     for (j++; j < ins.length; j++) {
         x = ins[j];
         if (x.i.kind === 'call') return { ctor: x.i.to };
-        if (x.i.kind !== 'op' || x.i.w.indexOf(1) >= 0) return null;
+        if (x.i.kind !== 'op' || x.i.w.indexOf(1) >= 0) return { reason: 'ecx written or a branch between its load and the next call' };
     }
-    return null;
+    return { reason: 'no call after its load into ecx' };
 }
 
 /* The max-FPS sites of the function `fn` handing its value to a
- * constructor: [{ at, ctor, getter (stock: the constant getter, or
- * null), imm (patched: the value loaded, or null), ins (`fn` decoded) }];
- * null when `fn` does not decode in a row. */
+ * constructor: { sites: [{ at, ctor, getter (stock: the constant getter,
+ * or null), imm (patched: the value loaded, or null), ins (`fn` decoded) }],
+ * missed: why each other candidate (a call read through `mov eax,[rax]`,
+ * or the patched load) is not one }; null when `fn` does not decode in a
+ * row. */
 function fpsSites(im, fn) {
-    var buf = im.buf, ins = linear(buf, fn.off, fn.end), out = [];
+    var buf = im.buf, ins = linear(buf, fn.off, fn.end), out = [], missed = [];
     if (!ins) return null;
     for (var k = 0; k + 1 < ins.length; k++) {
         var x = ins[k], y = ins[k + 1], getter = null, imm = null;
         if (y.i.len !== 2) continue;
         if (x.i.kind === 'call' && buf[x.at] === 0xe8 && x.i.len === 5 && buf[y.at] === MOV_EAX_RAX[0] && buf[y.at + 1] === MOV_EAX_RAX[1]) {
             getter = constGetter(im, x.i.to);
-            if (!getter) continue;
+            if (!getter) { missed.push('read through a function that is not a constant getter'); continue; }
         } else if (buf[x.at] === 0xb8 && x.i.len === 5 && buf[y.at] === XCHG_AX[0] && buf[y.at + 1] === XCHG_AX[1]) {
             imm = buf.readUInt32LE(x.at + 1);
         } else continue;
         var use = fpsUse(im, ins, k + 1);
-        if (use) out.push({ at: x.at, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
+        if (use.reason) missed.push(use.reason);
+        else out.push({ at: x.at, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
     }
-    return out;
+    return { sites: out, missed: missed };
 }
 
 /* The site (res: Edit 4's locate, whose one reader is the cluster display
@@ -1059,14 +1065,16 @@ function fpsSites(im, fn) {
 function locateFps(im, res) {
     if (!res.ok) return { ok: false, reason: 'max FPS: no cluster display builder (' + res.reason + ')' };
     if (res.readers.length !== 1) return { ok: false, reason: 'max FPS: ' + res.readers.length + ' cluster display builders' };
-    var fn = res.readers[0], sites = fpsSites(im, fn);
-    if (!sites) return { ok: false, reason: 'max FPS: the cluster display builder not decoded' };
-    if (sites.length !== 1) return { ok: false, reason: 'max FPS: the cluster display builder\'s max FPS ' + (sites.length ? 'read ' + sites.length + ' times' : 'not found') };
+    var fn = res.readers[0], found = fpsSites(im, fn);
+    if (!found) return { ok: false, reason: 'max FPS: the cluster display builder not decoded' };
+    var sites = found.sites;
+    if (sites.length > 1) return { ok: false, reason: 'max FPS: the cluster display builder\'s max FPS read ' + sites.length + ' times' };
+    if (!sites.length) return { ok: false, reason: 'max FPS: the cluster display builder\'s max FPS not found' + (found.missed.length ? ': ' + found.missed.join('; ') : '') };
     var site = sites[0], getters = [];
     im.callers(site.ctor).forEach(function (at) {
         var g = im.func(at);
         if (!g || g.off === fn.off || getters.some(function (x) { return x.fn === g.off; })) return;
-        (fpsSites(im, g) || []).forEach(function (s) { if (s.ctor === site.ctor && s.getter) getters.push({ fn: g.off, getter: s.getter }); });
+        ((fpsSites(im, g) || {}).sites || []).forEach(function (s) { if (s.ctor === site.ctor && s.getter) getters.push({ fn: g.off, getter: s.getter }); });
     });
     if (!getters.length) return { ok: false, reason: 'max FPS: no other display given its max FPS' };
     var getter = getters[0].getter;
