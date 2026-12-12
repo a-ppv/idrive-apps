@@ -38,13 +38,14 @@ function status(script, args) {
     return { out: r.stdout || '', report: report.parse(r.stdout) };
 }
 function write(name, buf) { var f = path.join(dir, name); fs.writeFileSync(f, buf); return f; }
+/* the edits every build is classified for, first; any edit added later follows */
 var EDITS = ['variant', 'sink', 'selfstart', 'res', 'mapurl', 'showui'];
 
 /* carplay */
 var s = synthetic.build({}), r = status(CP, ['--target', write('carplay', s.buf)]), e = r.report;
 ok('carplay: every edit found, all applied, patchable, no reasons', !!e && e.target === 'carplay' && e.patchable === true &&
-    JSON.stringify(Object.keys(e.edits)) === JSON.stringify(EDITS) && EDITS.every(function (k) { return e.edits[k] === 'applied'; }) &&
-    JSON.stringify(e.reasons) === '{}', r.out);
+    JSON.stringify(Object.keys(e.edits).slice(0, EDITS.length)) === JSON.stringify(EDITS) &&
+    Object.keys(e.edits).every(function (k) { return e.edits[k] === 'applied'; }) && JSON.stringify(e.reasons) === '{}', r.out);
 ok('carplay: build is the build-id\'s first 16 hex digits, target_v null without a version in debug paths',
     !!e && e.build === s.at.buildId.slice(0, 16) && e.target_v === null, r.out);
 
