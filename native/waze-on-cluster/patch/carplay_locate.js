@@ -89,6 +89,7 @@ function Image(buf, elf) {
     this.dynBad = elf.dynBad;
     this.relro = elf.relro;
     this.callIndex = null;
+    this.flows = {};
 }
 Image.prototype.va = function (off) {
     for (var i = 0; i < this.load.length; i++) {
@@ -143,9 +144,19 @@ Image.prototype.callers = function (to) {
     return this.callIndex[to] || [];
 };
 
-/* The rel32 jmp (e9), jcc (0f 8x) and, with `calls`, call (e8) encodings
- * anywhere in the code segment landing in [lo, hi]: [{ at, to }], every
- * byte read as a possible start. */
+/* The flow of function `fn` (x86_flow), once per function. */
+Image.prototype.flow = function (fn) {
+    if (!(fn.off in this.flows)) this.flows[fn.off] = X86.flow(this.buf, fn.off, fn.end, this.exec.off, this.exec.end);
+    return this.flows[fn.off];
+};
+
+/* The branches landing in [lo, hi]: [{ at, to }]. The rel32 jmp (e9), jcc
+ * (0f 8x) and, with `calls`, call (e8) encodings anywhere in the code
+ * segment, every byte read as a possible start; and the rel8 jmp (eb), jcc
+ * (7x), loop and jrcxz (e0-e3) within reach of [lo, hi], decoded from the
+ * start of each function there, or, in a function that does not decode in
+ * a row (or code outside the function table), every byte read as a
+ * possible start. */
 Image.prototype.branchesInto = function (lo, hi, calls) {
     var buf = this.buf, end = this.exec.end, out = [];
     for (var p = this.exec.off; p + 5 <= end; p++) {
@@ -154,6 +165,22 @@ Image.prototype.branchesInto = function (lo, hi, calls) {
         else if (c === 0x0f && buf[p + 1] >= 0x80 && buf[p + 1] <= 0x8f && p + 6 <= end) t = p + 6 + buf.readInt32LE(p + 2);
         else continue;
         if (t >= lo && t <= hi) out.push({ at: p, to: t });
+    }
+    var from = Math.max(this.exec.off, lo - 129), to = Math.min(end, hi + 127);
+    function short(q) {
+        var b = buf[q];
+        if (q + 2 > end || !(b === 0xeb || (b >= 0x70 && b <= 0x7f) || (b >= 0xe0 && b <= 0xe3))) return;
+        var t2 = q + 2 + buf.readInt8(q + 1);
+        if (t2 >= lo && t2 <= hi) out.push({ at: q, to: t2 });
+    }
+    for (p = from; p < to;) {
+        var fn = this.func(p), stop = fn ? Math.min(fn.end, to) : to;
+        var ins = fn && linear(buf, fn.off, fn.end);
+        if (ins) ins.forEach(function (x) {
+            if (x.at >= from && x.at < stop && (x.i.kind === 'jmp' || x.i.kind === 'jcc') && x.i.to >= lo && x.i.to <= hi) out.push({ at: x.at, to: x.i.to });
+        });
+        else for (var q = p; q < stop; q++) short(q);
+        p = stop;
     }
     return out;
 };
@@ -599,7 +626,7 @@ function falseBranch(buf, ins, k) {
  * from running. Its function decodes in a row; one call there to the gate
  * (a small function doing `variant <= 1`) is followed by `test ; je` to the
  * block; the block runs straight (no branch) to the lea; no other branch in
- * the function, and no rel32 branch anywhere, lands in it; and the code
+ * the function, and none branchesInto finds, lands in it; and the code
  * before it does not fall into it. Why not, or null. */
 function logPathWhyNot(im, at) {
     var buf = im.buf, fn = im.func(at);
@@ -847,8 +874,8 @@ function showUiCallWhyNot(im, p, end, s) {
 
 /* Why a branch may land inside (a, b), the call site at a in requestStream
  * (rs), or null: requestStream outside the site not decoded in a row, one of
- * its branches landing there, or a rel32 jmp, jcc or call anywhere in the
- * code landing there. */
+ * its branches landing there, or one branchesInto finds (calls included)
+ * landing there. */
 function branchIntoWhyNot(im, rs, a, b) {
     var buf = im.buf, ins = linear(buf, rs.off, a), after = linear(buf, b, rs.end);
     if (!ins || !after) return 'requestStream not decoded';
@@ -954,69 +981,106 @@ var MOV_EAX_RAX = [0x8b, 0x00], XCHG_AX = [0x66, 0x90];
 /* The constant getter at `to`: a function of at most 0x40 bytes whose one
  * rip-relative lea before its ret is `lea rax,[rip+C]`, with no call
  * before the ret and nothing writing rax after the lea, whose only branches
- * before the ret go past it to a call (its stack-protector failure), and C
- * a 32-bit value inside a loaded segment that is not writable. { off, c
- * (C's file offset), value } or null. */
+ * before the ret go past it to a call of __stack_chk_fail (its
+ * stack-protector failure, named by the call's PLT or GOT slot), and C a
+ * 32-bit value inside a loaded segment that is not writable. { off, c (C's
+ * file offset), value } or { err } naming the first of these that fails. */
 function constGetter(im, to) {
     var fn = im.func(to), buf = im.buf;
-    if (!fn || fn.off !== to || fn.end - fn.off > 0x40) return null;
+    if (!fn || fn.off !== to) return { err: 'not a function start' };
+    if (fn.end - fn.off > 0x40) return { err: 'longer than 0x40 bytes' };
     var ins = linear(buf, fn.off, fn.end), c = null, leas = 0, jumps = [];
-    if (!ins) return null;
+    if (!ins) return { err: 'not decoded' };
     for (var k = 0; k < ins.length; k++) {
         var x = ins[k];
         if (x.i.kind === 'exit') break;
         if (x.i.kind === 'jcc') { jumps.push(x.i.to); continue; }
-        if (x.i.kind !== 'op') return null;
+        if (x.i.kind !== 'op') return { err: 'a ' + x.i.kind + ' before its ret' };
         if (buf[x.at + 1] === 0x8d && (buf[x.at] & 0xfb) === 0x48 && (buf[x.at + 2] & 0xc7) === 0x05) {
             leas++;
             if (buf[x.at] === 0x48 && buf[x.at + 2] === 0x05) c = leaVa(im, x.at + 3, x.at + 7);
-        } else if (leas && x.i.w.indexOf(0) >= 0) return null;
+        } else if (leas && x.i.w.indexOf(0) >= 0) return { err: 'rax written after its lea' };
     }
-    if (k === ins.length || !ins[k].i.ret || leas !== 1 || c === null) return null;
+    if (k === ins.length || !ins[k].i.ret) return { err: 'no ret' };
+    if (leas !== 1 || c === null) return { err: 'not one lea rax,[rip+C] before its ret' };
     var ret = ins[k];
-    if (jumps.some(function (to) {
-        return to <= ret.at || !ins.some(function (y) { return y.at === to && y.i.kind === 'call'; });
-    })) return null;
+    for (var j = 0; j < jumps.length; j++) {
+        var t = jumps[j], call = ins.filter(function (y) { return y.at === t && y.i.kind === 'call'; })[0];
+        if (t <= ret.at || !call) return { err: 'a branch before its ret not to a call past it' };
+        if (callImport(im, call.at) !== '__stack_chk_fail') return { err: 'a branch before its ret to a call of another function than __stack_chk_fail' };
+    }
     var seg = im.load.filter(function (s) { return c >= s.va && c + 4 <= s.va + s.size; })[0];
-    if (!seg || (seg.flags & 2)) return null;
+    if (!seg) return { err: 'its constant outside the loaded segments' };
+    if (seg.flags & 2) return { err: 'its constant writable' };
     var off = im.off(c);
     return { off: to, c: off, value: buf.readUInt32LE(off) };
 }
 
-/* Where the value eax holds after ins[k] goes: ins[k + 1] spills it to the
- * stack (`mov [rbp|rsp+disp],eax`); the code after it runs straight (no
- * branch; calls allowed, and for an rsp slot nothing moving rsp) and names
- * the slot in no instruction up to the first load of the slot into ecx;
- * and the first call after that load, with no branch or write of ecx
- * between them, is the constructor it is handed to. { ctor }, or
- * { reason } naming the first of these that fails. */
-function fpsUse(im, ins, k) {
-    var buf = im.buf, s = ins[k + 1];
-    var unspilled = { reason: 'not spilled to an rbp or rsp slot' };
-    if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0) return unspilled;
-    var m = buf[s.at + 1], mod = m >> 6, rm = m & 7, n = mod === 1 ? 1 : mod === 2 ? 4 : 0;
-    if (!n || (rm !== 5 && !(rm === 4 && buf[s.at + 2] === 0x24))) return unspilled;
-    var mem = buf.slice(s.at + 1, s.at + 2 + n + (rm === 4 ? 1 : 0)), PREFIXES = [0x66, 0xf2, 0xf3, 0xf0, 0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65];
-    /* 'load' when x is `mov ecx,[slot]`, 'other' when any other x may
-     * name the slot (its ModRM and displacement appear after the opcode
-     * byte, with no REX picking another base or index), else null */
-    function onSlot(x) {
-        var p = x.at, end = x.at + x.i.len;
-        while (PREFIXES.indexOf(buf[p]) >= 0) p++;
-        var rex = (buf[p] & 0xf0) === 0x40 ? buf[p++] : 0;
-        if (rex & 3) return null;
-        for (var q = p + 1; q + mem.length <= end; q++) {
-            if ((buf[q] & 0xc7) !== (mem[0] & 0xc7) || !buf.slice(q + 1, q + mem.length).equals(mem.slice(1))) continue;
-            return p === x.at && buf[p] === 0x8b && q === p + 1 && ((buf[q] >> 3) & 7) === 1 && q + mem.length === end ? 'load' : 'other';
+/* Where the value eax holds after ins[k] goes, in function `fn`: ins[k + 1]
+ * spills it, `mov [rbp|rsp+disp],eax`, to a 4-byte slot; the code after it
+ * runs straight (no branch; calls allowed) up to the first `mov
+ * ecx,[slot]`, the same base and displacement, and on the way nothing
+ * writes the slot's base register (for an rsp slot, nothing moves rsp),
+ * stores into memory overlapping the slot, takes its address, or runs a
+ * string store; and the first call after that load, with no branch or
+ * write of ecx between them, is the constructor it is handed to. A store
+ * through another register than the slot's base is placed by the
+ * function's stack flow (x86_flow): through a register holding a stack
+ * address at its rsp offset, else not into the frame; with an index
+ * register holding one, or one of unbounded size, it may reach the slot.
+ * For an rbp slot, the flow also places the slot, which a push or call
+ * would write when it lies below rsp. { ctor }, or { reason } naming the
+ * first of these that fails. */
+function fpsUse(im, fn, ins, k) {
+    var buf = im.buf, s = ins[k + 1], m = s && s.i.mem;
+    if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0 || !m || (m.base !== 5 && m.base !== 4) || m.index >= 0)
+        return { reason: 'not spilled to an rbp or rsp slot' };
+    var base = m.base, disp = m.disp, flow = null;
+    function stack() {
+        if (flow === null) flow = im.flow(fn) || false;
+        return flow;
+    }
+    /* the slot's offset from rsp before x, or null when not known */
+    function slotAt(x) {
+        if (base === 4) return disp;
+        var st = stack() && flow.at(x.at);
+        return st && st[5] !== null && st[5] !== undefined ? st[5] + disp : null;
+    }
+    function overlaps(a, n) { return n === null || (a < disp + 4 && a + n > disp); }
+    /* why x may write the slot, or null */
+    function writes(x) {
+        var xm = x.i.mem;
+        if (x.i.strStore) return 'a string store';
+        if (!xm || !(x.i.store || x.i.lea)) return null;
+        var what = x.i.lea ? 'its slot\'s address taken' : 'its slot written';
+        if (xm.base === base && xm.index < 0) {
+            if (x.i.lea ? xm.disp === disp : overlaps(xm.disp, xm.size)) return what;
+            return null;
         }
-        return null;
+        if (xm.base === -2) return null;
+        var st = stack() && flow.at(x.at);
+        if (!st) return 'a store through another register than ' + (base === 5 ? 'rbp' : 'rsp') + ' where the stack is not followed';
+        var b = xm.base >= 0 ? st[xm.base] : null, ix = xm.index >= 0 ? st[xm.index] : null;
+        if (ix !== null) return 'a store indexed by a stack address';
+        if (b === null) return null;
+        var slot = slotAt(x);
+        if (slot === null) return 'a store into the frame where the slot is not placed';
+        if (x.i.lea) return b + xm.disp === slot ? what : null;
+        return overlaps(b + xm.disp - slot + disp, xm.size) ? what : null;
     }
     for (var j = k + 2; j < ins.length; j++) {
-        var x = ins[j], o = onSlot(x);
-        if (o === 'load') break;
-        if (o) return { reason: 'its slot named again before it is loaded into ecx' };
+        var x = ins[j], xm = x.i.mem;
+        if (buf[x.at] === 0x8b && xm && xm.base === base && xm.index < 0 && xm.disp === disp && ((buf[x.at + 1] >> 3) & 7) === 1) break;
         if (x.i.kind !== 'op' && x.i.kind !== 'call') return { reason: 'a branch before its slot is loaded into ecx' };
-        if (rm === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return { reason: 'rsp moved before its rsp slot is loaded into ecx' };
+        if (base === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return { reason: 'rsp moved before its rsp slot is loaded into ecx' };
+        if (base === 5 && x.i.w.indexOf(5) >= 0) return { reason: 'rbp written before its slot is loaded into ecx' };
+        var why = writes(x);
+        if (why) return { reason: why + ' before it is loaded into ecx' };
+        if (base === 5 && (x.i.push || x.i.kind === 'call')) {
+            var at = slotAt(x);
+            if (at === null) return { reason: 'its slot not placed against rsp before a ' + (x.i.push ? 'push' : 'call') };
+            if (at < 0) return { reason: 'its slot below rsp at a ' + (x.i.push ? 'push' : 'call') };
+        }
     }
     if (j === ins.length) return { reason: 'its slot never loaded into ecx' };
     for (j++; j < ins.length; j++) {
@@ -1041,11 +1105,11 @@ function fpsSites(im, fn) {
         if (y.i.len !== 2) continue;
         if (x.i.kind === 'call' && buf[x.at] === 0xe8 && x.i.len === 5 && buf[y.at] === MOV_EAX_RAX[0] && buf[y.at + 1] === MOV_EAX_RAX[1]) {
             getter = constGetter(im, x.i.to);
-            if (!getter) { missed.push('read through a function that is not a constant getter'); continue; }
+            if (getter.err) { missed.push('read through a function that is not a constant getter (' + getter.err + ')'); continue; }
         } else if (buf[x.at] === 0xb8 && x.i.len === 5 && buf[y.at] === XCHG_AX[0] && buf[y.at + 1] === XCHG_AX[1]) {
             imm = buf.readUInt32LE(x.at + 1);
         } else continue;
-        var use = fpsUse(im, ins, k + 1);
+        var use = fpsUse(im, fn, ins, k + 1);
         if (use.reason) missed.push(use.reason);
         else out.push({ at: x.at, ctor: use.ctor, getter: getter, imm: imm, ins: ins });
     }
@@ -1098,7 +1162,7 @@ function locateFps(im, res) {
 
 function parseRelocs(im) {
     if (im._relocs) return im._relocs;
-    var parsed = { all: null, rel: [], addends: [] };
+    var parsed = { all: null, rel: [], addends: [], sym: {}, dyn: {} };
     if (im.dynBad) { parsed.all = 'relocations not readable'; return (im._relocs = parsed); }
     if (!im.dyn) return (im._relocs = parsed);
     var buf = im.buf, d = {};
@@ -1107,6 +1171,7 @@ function parseRelocs(im) {
         if (tag === 0) break;
         if (tag !== null) d[tag] = u64(buf, o + 8);
     }
+    parsed.dyn = d;
     if (d[22] !== undefined || (d[30] & 4)) { parsed.all = 'text relocations'; return (im._relocs = parsed); }      /* DT_TEXTREL, DF_TEXTREL */
     if (d[17] !== undefined || d[36] !== undefined) { parsed.all = 'relocations not readable'; return (im._relocs = parsed); }   /* DT_REL, DT_RELR */
     [[7, 8], [23, 2]].forEach(function (t) {                                  /* DT_RELA/RELASZ, DT_JMPREL/PLTRELSZ */
@@ -1115,11 +1180,38 @@ function parseRelocs(im) {
         if (at === null || at + n > buf.length) { parsed.all = 'relocations not readable'; return; }
         for (var r = at; r + 24 <= at + n; r += 24) {
             var v = u64(buf, r), a = u64(buf, r + 16);
-            if (v !== null) parsed.rel.push(v);
+            if (v !== null) { parsed.rel.push(v); parsed.sym[v] = buf.readUInt32LE(r + 12); }
             if (a !== null) parsed.addends.push(a);
         }
     });
     return (im._relocs = parsed);
+}
+
+/* The name of the dynamic symbol the loader puts at address `va` (a GOT
+ * slot), through its JMPREL or RELA entry and DT_SYMTAB/DT_STRTAB, or null. */
+function gotSymbol(im, va) {
+    var r = parseRelocs(im), d = r.dyn, idx = r.sym[va];
+    if (r.all || !idx || d[6] === undefined || d[5] === undefined || d[6] === null || d[5] === null) return null;
+    var symtab = im.off(d[6]), strtab = im.off(d[5]), ent = d[11] || 24, buf = im.buf;
+    if (symtab === null || strtab === null || symtab + (idx + 1) * ent > buf.length) return null;
+    var name = strtab + buf.readUInt32LE(symtab + idx * ent);
+    if (name >= buf.length || (d[10] && name >= strtab + d[10])) return null;
+    return stringAt(buf, name);
+}
+/* The import the call at `at` reaches: `call rel32` to a PLT stub (an
+ * optional endbr64, an optional bnd prefix, `jmp [rip+slot]`) or `call
+ * [rip+slot]`, named by its GOT slot (gotSymbol); null for any other call. */
+function callImport(im, at) {
+    var buf = im.buf, slot = null;
+    if (buf[at] === 0xff && buf[at + 1] === 0x15) slot = leaVa(im, at + 2, at + 6);
+    else if (buf[at] === 0xe8) {
+        var p = im.rel(at + 1, at + 5);
+        if (p === null) return null;
+        if (buf.readUInt32BE(p) === 0xf30f1efa) p += 4;
+        if (buf[p] === 0xf2) p++;
+        if (buf[p] === 0xff && buf[p + 1] === 0x25) slot = leaVa(im, p + 2, p + 6);
+    }
+    return slot === null ? null : gotSymbol(im, slot);
 }
 
 /* The edits the loader would rewrite: all of them with text relocations or

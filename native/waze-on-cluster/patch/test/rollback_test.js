@@ -136,6 +136,9 @@ var READS_V2 = '0.14.19';
 /* The first release whose plan lays the app's patch with this version's
  * safe area and the ShowUI URL asking for the map alone (PLAN_MAP_ALONE). */
 var PLANS_MAP_ALONE = '0.15.0';
+/* The first release whose plan also gives the cluster display a max FPS of
+ * 30 (Edit 7, PLAN_PATCH). */
+var PLANS_MAX_FPS = '0.16.2';
 /* The first release that reads a v 3 record (inmem.js readRecord), whose
  * preload library applies the plan's redirect (preload/wocpatch.c). */
 var READS_V3 = '0.14.20';
@@ -338,9 +341,9 @@ var CAR_PATCH_SHA = 'a241b0e9af9ac1eada5c5ebcf9fab06669a155376b0a5c70cd85f3c1459
 if (BIN) ok('that patch is byte for byte the one 0.10.4-0.10.5 wrote', require('crypto').createHash('sha256').update(APP_PATCH['']).digest('hex') === CAR_PATCH_SHA);
 /* The plan of the app's patch laid over stock of the releases from
  * PLANS_MAP_ALONE: that patch with the safe area 8x368 at (534,72) and the
- * ShowUI URL asking for the map alone (PATCH.md, Edits 4 and 6); this
- * version's, also with the cluster display's max FPS 30 (Edit 7), where
- * the build has its site. */
+ * ShowUI URL asking for the map alone (PATCH.md, Edits 4 and 6); that of
+ * the releases from PLANS_MAX_FPS, also with the cluster display's max FPS
+ * 30 (Edit 7), where the build has its site. */
 var PLAN_MAP_ALONE = (function () {
     var b = Buffer.from(APP_PATCH['']);
     Buffer.from('0000000008000000', 'hex').copy(b, LOC.res.safe1);
@@ -454,7 +457,7 @@ function inMemRelease(v, d) {
     live = plannedBy(d) === 'planned' && live; r = uninstall(d); var unH = r.code ? 'refused-' + holds() : holds(), unKind = inmemKind(d);
     var laid = null;
     try { laid = require(path.join(d, 'carplay_patch.js')).overlay(STOCK, relPlan); } catch (e) { laid = { err: e.message }; }
-    var isApp = !!laid && !laid.err && laid.buf.equals(v === NEXT ? PLAN_PATCH : cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH['']);
+    var isApp = !!laid && !laid.err && laid.buf.equals(cmp(v, PLANS_MAX_FPS) >= 0 ? PLAN_PATCH : cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH['']);
     ok(v + ' (I) after this version\'s deactivate: its activate plans the app\'s patch in memory over stock carplay; its file restore, revert and removal leave carplay stock and the plan in place',
         up === 'planned' && isApp && live && relKind !== 'null' && recH === 'stock' && recKind !== 'null' && /stock$/.test(rmH) && rmKind !== 'null' && /stock$/.test(unH) && unKind !== 'null',
         [up, laid && laid.err || isApp, live, relKind, rec, recH, recKind, rmH, rmKind, unH, unKind].join(' '));

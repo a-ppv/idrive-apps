@@ -26,9 +26,9 @@
  * its turn card there. With the turn card hidden the
  * UI is the whole picture and the safe area starts at its top, where Maps
  * pins the card, and the crop cuts the card's rows off (cardCut). The
- * edit also asks for CLUSTER_FPS frames a second, the most the cluster
- * map is updated, so the phone sends no frames the cluster never shows
- * over the Wi-Fi it shares with the phone's audio; a file whose codec
+ * edit also asks the phone for at most CLUSTER_FPS frames a second, the
+ * most the cluster map is updated, to save the Wi-Fi it shares with the
+ * phone's audio; a file whose codec
  * definition has no FRAME_RATE keeps the phone's default. The
  * numbers are replaced in place; the rest of the file stays byte for
  * byte. A file without those entries and numbers, with a key twice, or

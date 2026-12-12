@@ -384,6 +384,15 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     var nr = conf.check(noRate) === null && JSON.parse(noRate).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined ? conf.transform(noRate, 180, 'shown') : null;
     ok('a codec definition without FRAME_RATE: patched without one, recognised', nr !== null && JSON.parse(nr).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined &&
         JSON.stringify(conf.edited(noRate, nr)) === JSON.stringify({ dpi: 180, card: 'shown', fps: null }), nr);
+    /* The frame rate is optional: an aapd.conf whose cluster codec has no
+     * FRAME_RATE plans every edit and the geometry, and leaves the rate out. */
+    var nu = unit();
+    fs.writeFileSync(nu.conf, noRate);
+    var np = plan(nu), no = np.code === 0 ? patcher(nu, ['overlay', '--plan', np.plan, '--conf-copy', np.copy]).out : np.out;
+    ok('a codec definition without FRAME_RATE: every edit planned, the copy without a frame rate, the overlay ok', np.code === 0 && !!np.sum &&
+        np.sum.edits.join() === 'gate,selfstart-call,selfstart-guard,screen,readystart' &&
+        JSON.parse(fs.readFileSync(np.copy, 'utf8')).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined &&
+        /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564, frame rate as shipped\)$/m.test(no) && /^overlay:\s+ok$/m.test(no), np.out + no);
     ok('the shipped aapd.conf rebuilt from a copy earlier releases wrote and from this version\'s', conf.stockOriginal(conf.transform(origText, 200, 'hidden', true)) === origText &&
         conf.stockOriginal(conf.transform(origText, 200, 'hidden')) === origText);
 

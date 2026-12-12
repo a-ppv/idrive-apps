@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* x86_flow.js on hand-written machine code (no firmware): the writes of
- * the byte and string forms that alias other registers, the encodings it
- * refuses, and the flow's register and stack tracking along every path,
+/* x86_flow.js on hand-written machine code (no firmware): the memory
+ * operands and stores it reports, the writes of the byte and string forms
+ * that alias other registers, the encodings it refuses, and the flow's
+ * register and stack tracking along every path,
  * also through code outside the function, with each case it cannot follow
  * refusing.
  *
@@ -33,6 +34,25 @@ ok('repne scasb writes rdi and rcx', /(^|,)1(,|$)/.test(writes('f2ae')) && /(^|,
  ['66 pop r/m', '668fc0'], ['66 push r/m', '66ff30'], ['66 call r/m', '66ffd0'], ['pop rsp', '5c'], ['pop rsp through 8f /0', '8fc4'], ['an x87 instruction', 'dd0424'], ['a byte invalid in 64-bit code', '06']]
     .forEach(function (t) { ok('refused: ' + t[0], dec(t[1]) === null, JSON.stringify(dec(t[1]))); });
 ok('pop r12 is decoded', writes('415c') === '12', writes('415c'));
+
+/* memory operands: base, index, displacement, and a store's size */
+function memOf(hex) { var d = dec(hex); return d ? JSON.stringify([d.mem || null, !!d.store, !!d.lea, !!d.strStore]) : 'not decoded'; }
+[['mov [rbp-0x10],eax (disp8)', '8945f0', [{ base: 5, index: -1, disp: -16, size: 4 }, true, false, false]],
+ ['mov [rbp-0x10],ebx (disp32)', '899df0ffffff', [{ base: 5, index: -1, disp: -16, size: 4 }, true, false, false]],
+ ['mov [rbp-0x12],rbx: 8 bytes', '48895dee', [{ base: 5, index: -1, disp: -18, size: 8 }, true, false, false]],
+ ['mov dword [rbp-0x10],0', 'c745f000000000', [{ base: 5, index: -1, disp: -16, size: 4 }, true, false, false]],
+ ['mov byte [rsp+0x10],1', 'c644241001', [{ base: 4, index: -1, disp: 16, size: 1 }, true, false, false]],
+ ['mov [rax+rbx*4+8],cx: 2 bytes', '66894c9808', [{ base: 0, index: 3, disp: 8, size: 2 }, true, false, false]],
+ ['movups [rbp-0x20],xmm0', '0f1145e0', [{ base: 5, index: -1, disp: -32, size: 16 }, true, false, false]],
+ ['bts [rax],ebx: not bounded by its operand', '0fab18', [{ base: 0, index: -1, disp: 0, size: null }, true, false, false]],
+ ['mov ecx,[rbp-0x10]: a load', '8b4df0', [{ base: 5, index: -1, disp: -16, size: null }, false, false, false]],
+ ['lea rax,[rbp-0x20]: an address', '488d45e0', [{ base: 5, index: -1, disp: -32, size: null }, false, true, false]],
+ ['mov rax,[rip+0x10]', '488b0510000000', [{ base: -2, index: -1, disp: 16, size: null }, false, false, false]],
+ ['mov edx,0xf045: no memory operand', 'ba45f00000', [null, false, false, false]],
+ ['stosb: a string store', 'aa', [null, false, false, true]],
+ ['cmp [rbp-0x10],eax: no store', '3945f0', [{ base: 5, index: -1, disp: -16, size: null }, false, false, false]]].forEach(function (t) {
+    ok('memory operand of ' + t[0], memOf(t[1]) === JSON.stringify(t[2]), memOf(t[1]));
+});
 
 /* ---- flow ---- */
 var CODE = 0x1000;

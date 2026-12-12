@@ -26,9 +26,13 @@ var CALLER_SAVED = [0, 1, 2, 6, 7, 8, 9, 10, 11];
 
 /* The instruction at `p`: { len, kind ('op' | 'jmp' | 'jcc' | 'call' |
  * 'icall' | 'ijmp' | 'exit'), to (branch target), w (registers written),
- * set ([reg, rule]) } or null when it is not decoded. A rule is how the
- * written value follows: { rsp: d } (rsp+d), { reg: r, d } (r's value + d),
- * or none (not a stack address). */
+ * set ([reg, rule]), mem (its memory operand: { base, index (register
+ * numbers; base -2 for rip, -1 and index -1 for none), disp (the
+ * displacement's value), size (the bytes a store writes, null when not
+ * bounded by the operand) }), store (it writes mem), lea (mem is only an
+ * address), strStore (a string store, writing at rdi) } or null when it is
+ * not decoded. A rule is how the written value follows: { rsp: d } (rsp+d),
+ * { reg: r, d } (r's value + d), or none (not a stack address). */
 function decode(buf, p, end) {
     var s = p, rex = 0, op66 = false, rep = 0;
     for (; p < end; p++) {
@@ -65,6 +69,7 @@ function decode(buf, p, end) {
         var dv = disp === 1 ? buf.readInt8(p) : disp === 4 ? buf.readInt32LE(p) : 0;
         p += disp;
         m = { mod: mod, reg: ((v >> 3) & 7) | R, rm: rm | B, base: base, index: index, disp: dv };
+        if (mod !== 3) out.mem = { base: base, index: index, disp: dv, size: null };
         return true;
     }
     function imm(n) { if (p + n > end) return false; p += n; return true; }
@@ -73,6 +78,10 @@ function decode(buf, p, end) {
     var out = { kind: 'op', w: [], set: [] };
     function done() { out.len = p - s; return out; }
     function wr(r, rule) { out.w.push(r); out.set.push([r, rule || null]); }
+    /* the operand size of a full-width form, and a store of n bytes (null:
+     * not bounded by the operand) to the memory operand, if it has one */
+    var osz = W ? 8 : op66 ? 2 : 4;
+    function store(n) { if (m && m.mod !== 3) { out.store = true; out.mem.size = n; } }
 
     if (!two) {
         if (opc < 0x40 && (opc & 7) < 6) {                     /* the ALU block */
@@ -80,7 +89,7 @@ function decode(buf, p, end) {
             if (k < 4) { if (!modrm()) return null; }
             else if (!imm(k === 4 ? 1 : op66 ? 2 : 4)) return null;
             if (!cmp) {
-                if (k === 0 || k === 1) { if (m.mod === 3) wr(k === 0 ? r8(m.rm) : m.rm); }
+                if (k === 0 || k === 1) { store(k === 0 ? 1 : osz); if (m.mod === 3) wr(k === 0 ? r8(m.rm) : m.rm); }
                 else if (k === 2 || k === 3) wr(k === 2 ? r8(m.reg) : m.reg);
                 else wr(0);
             }
@@ -96,6 +105,7 @@ function decode(buf, p, end) {
         if (opc >= 0x80 && opc <= 0x83) {
             if (!modrm() || !imm(opc === 0x81 ? (op66 ? 2 : 4) : 1)) return null;
             var g = m.reg & 7, iv = opc === 0x81 ? buf.readInt32LE(p - 4) : buf.readInt8(p - 1);
+            if (g !== 7) store(opc === 0x80 || opc === 0x82 ? 1 : osz);
             if (g === 7 || m.mod !== 3) return done();
             var dst = opc === 0x80 ? r8(m.rm) : m.rm;
             if (dst === RSP && W && opc !== 0x80 && (g === 0 || g === 5)) { out.push = g === 0 ? -iv : iv; return done(); }
@@ -105,6 +115,7 @@ function decode(buf, p, end) {
         if (opc === 0x84 || opc === 0x85) { if (!modrm()) return null; return done(); }
         if (opc === 0x86 || opc === 0x87) {
             if (!modrm()) return null;
+            store(opc === 0x86 ? 1 : osz);
             wr(opc === 0x86 ? r8(m.reg) : m.reg);
             if (m.mod === 3) wr(opc === 0x86 ? r8(m.rm) : m.rm);
             return done();
@@ -112,16 +123,18 @@ function decode(buf, p, end) {
         if (opc >= 0x88 && opc <= 0x8b) {
             if (!modrm()) return null;
             var load = opc >= 0x8a, d8 = !(opc & 1);
+            if (!load) store(d8 ? 1 : osz);
             if (load) wr(d8 ? r8(m.reg) : m.reg, m.mod === 3 && W && !d8 ? { reg: m.rm, d: 0 } : null);
             else if (m.mod === 3) wr(d8 ? r8(m.rm) : m.rm, W && !d8 ? { reg: m.reg, d: 0 } : null);
             return done();
         }
         if (opc === 0x8d) {
             if (!modrm() || m.mod === 3) return null;
+            out.lea = true;
             wr(m.reg, W && m.base >= 0 && m.index < 0 ? { reg: m.base, d: m.disp } : null);
             return done();
         }
-        if (opc === 0x8f) { if (!modrm() || (m.reg & 7) || (m.mod === 3 && m.rm === RSP)) return null; out.push = -8; if (m.mod === 3) wr(m.rm); return done(); }
+        if (opc === 0x8f) { if (!modrm() || (m.reg & 7) || (m.mod === 3 && m.rm === RSP)) return null; out.push = -8; store(8); if (m.mod === 3) wr(m.rm); return done(); }
         if (opc === 0x90 && !B) return done();
         if (opc >= 0x90 && opc <= 0x97) { wr(0); wr((opc & 7) | B); return done(); }
         if (opc === 0x98) { wr(0); return done(); }
@@ -132,6 +145,7 @@ function decode(buf, p, end) {
             else if (opc >= 0xae) wr(7);
             else wr(6);
             if (rep) wr(1);
+            if (opc === 0xa4 || opc === 0xa5 || opc === 0xaa || opc === 0xab) out.strStore = true;
             return done();
         }
         if (opc === 0xa8 || opc === 0xa9) { if (!imm(opc === 0xa8 ? 1 : op66 ? 2 : 4)) return null; return done(); }
@@ -139,12 +153,14 @@ function decode(buf, p, end) {
         if (opc >= 0xb8 && opc <= 0xbf) { if (!imm(W ? 8 : op66 ? 2 : 4)) return null; wr((opc & 7) | B); return done(); }
         if (opc === 0xc0 || opc === 0xc1 || (opc >= 0xd0 && opc <= 0xd3)) {
             if (!modrm() || (opc < 0xd0 && !imm(1))) return null;
+            store(opc & 1 ? osz : 1);
             if (m.mod === 3) wr(opc & 1 ? m.rm : r8(m.rm));
             return done();
         }
         if (opc === 0xc2 || opc === 0xc3) { if (opc === 0xc2 && !imm(2)) return null; out.kind = 'exit'; out.ret = true; return done(); }
         if (opc === 0xc6 || opc === 0xc7) {
             if (!modrm() || (m.reg & 7) || !imm(opc === 0xc6 ? 1 : op66 ? 2 : 4)) return null;
+            store(opc === 0xc6 ? 1 : osz);
             if (m.mod === 3) wr(opc === 0xc6 ? r8(m.rm) : m.rm);
             return done();
         }
@@ -160,14 +176,14 @@ function decode(buf, p, end) {
             if (!modrm()) return null;
             var g3 = m.reg & 7;
             if (g3 < 2) { if (!imm(opc === 0xf6 ? 1 : op66 ? 2 : 4)) return null; return done(); }
-            if (g3 < 4) { if (m.mod === 3) wr(opc === 0xf6 ? r8(m.rm) : m.rm); return done(); }
+            if (g3 < 4) { store(opc === 0xf6 ? 1 : osz); if (m.mod === 3) wr(opc === 0xf6 ? r8(m.rm) : m.rm); return done(); }
             wr(0); wr(2);
             return done();
         }
         if (opc === 0xfe || opc === 0xff) {
             if (!modrm()) return null;
             var g5 = m.reg & 7;
-            if (g5 < 2) { if (m.mod === 3) wr(opc === 0xfe ? r8(m.rm) : m.rm); return done(); }
+            if (g5 < 2) { store(opc === 0xfe ? 1 : osz); if (m.mod === 3) wr(opc === 0xfe ? r8(m.rm) : m.rm); return done(); }
             if (opc === 0xff && op66 && g5 >= 2 && g5 <= 6) return null;   /* 16-bit calls, jumps and pushes */
             if (opc === 0xff && (g5 === 2 || g5 === 3)) { out.kind = 'icall'; return done(); }
             if (opc === 0xff && (g5 === 4 || g5 === 5)) { out.kind = 'ijmp'; return done(); }
@@ -179,22 +195,23 @@ function decode(buf, p, end) {
     if (three === 0x38) { if (opc >= 0xf0 || !modrm()) return null; return done(); }
     if (three === 0x3a) {
         if (!modrm() || !imm(1)) return null;
-        if (opc >= 0x14 && opc <= 0x17 && m.mod === 3) wr(m.rm);
+        if (opc >= 0x14 && opc <= 0x17) { store(16); if (m.mod === 3) wr(m.rm); }
         if (opc >= 0x60 && opc <= 0x63) wr(1);                    /* pcmp*str*: the index in ecx */
         return done();
     }
     if (opc === 0x0b) { out.kind = 'exit'; return done(); }
-    if (opc === 0xae) { if (!modrm()) return null; if (m.mod === 3 && rep === 0xf3) wr(m.rm); return done(); }
+    if (opc === 0xae) { if (!modrm()) return null; if ((m.reg & 7) !== 2 && (m.reg & 7) !== 5) store(null); if (m.mod === 3 && rep === 0xf3) wr(m.rm); return done(); }
     if (opc === 0x1f || opc === 0x18 || opc === 0x0d) { if (!modrm()) return null; return done(); }
     if ((opc >= 0x10 && opc <= 0x17) || opc === 0x28 || opc === 0x29 || opc === 0x2a || opc === 0x2b || opc === 0x2e || opc === 0x2f ||
         (opc >= 0x50 && opc <= 0x6f && opc !== 0x50) || (opc >= 0x74 && opc <= 0x76) || opc === 0x7f || (opc >= 0xd1 && opc <= 0xfe && opc !== 0xd7 && opc !== 0xf7)) {
         if (!modrm()) return null;
+        if (opc === 0x11 || opc === 0x13 || opc === 0x17 || opc === 0x29 || opc === 0x2b || opc === 0x7f || opc === 0xd6 || opc === 0xe7) store(16);
         return done();
     }
     if (opc === 0x2c || opc === 0x2d || opc === 0x50 || opc === 0xd7) { if (!modrm()) return null; wr(m.reg); return done(); }
     if (opc === 0x7e) {
         if (!modrm()) return null;
-        if (rep !== 0xf3 && m.mod === 3) wr(m.rm);
+        if (rep !== 0xf3) { store(8); if (m.mod === 3) wr(m.rm); }
         return done();
     }
     if (opc === 0x70 || (opc >= 0x71 && opc <= 0x73) || opc === 0xc2 || opc === 0xc6 || opc === 0xc4 || opc === 0xc5) {
@@ -204,26 +221,28 @@ function decode(buf, p, end) {
     }
     if (opc >= 0x40 && opc <= 0x4f) { if (!modrm()) return null; wr(m.reg); return done(); }
     if (opc >= 0x80 && opc <= 0x8f) { if (!imm(4)) return null; out.kind = 'jcc'; out.to = p + buf.readInt32LE(p - 4); return done(); }
-    if (opc >= 0x90 && opc <= 0x9f) { if (!modrm()) return null; if (m.mod === 3) wr(r8(m.rm)); return done(); }
+    if (opc >= 0x90 && opc <= 0x9f) { if (!modrm()) return null; store(1); if (m.mod === 3) wr(r8(m.rm)); return done(); }
     if (opc === 0xa3) { if (!modrm()) return null; return done(); }
     if (opc === 0xab || opc === 0xb3 || opc === 0xbb || opc === 0xa5 || opc === 0xad || opc === 0xa4 || opc === 0xac) {
         if (!modrm() || ((opc === 0xa4 || opc === 0xac) && !imm(1))) return null;
+        store(opc === 0xab || opc === 0xb3 || opc === 0xbb ? null : osz);   /* a bit string reaches past its operand */
         if (m.mod === 3) wr(m.rm);
         return done();
     }
     if (opc === 0xaf || opc === 0xb6 || opc === 0xb7 || opc === 0xbe || opc === 0xbf || opc === 0xbc || opc === 0xbd || opc === 0xb8) {
         if (!modrm()) return null; wr(m.reg); return done();
     }
-    if (opc === 0xb0 || opc === 0xb1) { if (!modrm()) return null; wr(0); if (m.mod === 3) wr(opc === 0xb0 ? r8(m.rm) : m.rm); return done(); }
+    if (opc === 0xb0 || opc === 0xb1) { if (!modrm()) return null; store(opc === 0xb0 ? 1 : osz); wr(0); if (m.mod === 3) wr(opc === 0xb0 ? r8(m.rm) : m.rm); return done(); }
     if (opc === 0xc0 || opc === 0xc1) {
         if (!modrm()) return null;
+        store(opc === 0xc0 ? 1 : osz);
         wr(opc === 0xc0 ? r8(m.reg) : m.reg);
         if (m.mod === 3) wr(opc === 0xc0 ? r8(m.rm) : m.rm);
         return done();
     }
     if (opc === 0xba) {
         if (!modrm() || !imm(1)) return null;
-        if ((m.reg & 7) > 4 && m.mod === 3) wr(m.rm);
+        if ((m.reg & 7) > 4) { store(osz); if (m.mod === 3) wr(m.rm); }
         return done();
     }
     if (opc >= 0xc8 && opc <= 0xcf) { wr((opc & 7) | B); return done(); }

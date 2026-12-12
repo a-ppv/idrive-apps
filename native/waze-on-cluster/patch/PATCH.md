@@ -603,11 +603,12 @@ second (`target_fps`), fewer while another app hosts the map
 frame the phone sends goes over the Wi-Fi it shares with CarPlay's audio:
 owners' logs show 1 800 to 2 400 frames a minute decoded while the
 cluster showed at most 1 733 a minute (about 29 a second), and about 600 at
-a 2000 KB/s upload cap. Edit 7 asks for 30, the rate the cluster map is updated at most
-and one iOS takes for a display (carplay builds with `MAX_FPS` in
-`/etc/carplay.conf` give the main display 30 on 2.4 GHz), so the phone sends
-no frame the cluster never shows. A phone that sends fewer than 30 already
-sends what it did.
+a 2000 KB/s upload cap. Edit 7 asks the phone for at most 30, the rate the
+cluster map is updated at most and one iOS takes for a display (carplay
+builds with `MAX_FPS` in `/etc/carplay.conf` give the main display 30 on
+2.4 GHz). It is meant to save the Wi-Fi the frames above 30 a second take,
+which the cluster cannot show. Whether a phone keeps to the limit is up to
+the phone. A phone that sends 30 or fewer sends what it did.
 
 The cluster display builder (`0x2078b0`, Edit 5's) reads the constant
 through its getter and spills it, and hands it to the display
@@ -638,19 +639,36 @@ refuse the session, not crash carplay.
 constructing `ICSafeAreaProvider` and reading its geometry), which must
 decode instruction by instruction. In it, the one place holding `call
 getter ; mov eax,[rax]` (stock) or `mov eax,30 ; xchg ax,ax` (patched)
-whose value is spilled (`mov [rbp|rsp+disp],eax`) and, with no branch and no
-other instruction naming that slot between (and for an `rsp` slot nothing
-moving `rsp`), loaded into `ecx` for the next call, with
-no branch or write of `ecx` before it: the display configuration's
-constructor. The getter is a function of at most 0x40 bytes whose one
-rip-relative `lea` before its `ret` is `lea rax,[rip+C]`, with no call
-before the `ret`, nothing writing `rax` after the `lea`, its only branches
-going past the `ret` to a call (its stack-protector failure), and `C` a
-32-bit value in a loaded segment that is not writable. Every other function
+whose value is spilled to a 4-byte slot (`mov [rbp|rsp+disp],eax`) and
+loaded into `ecx` for the next call (`mov ecx,[slot]`, the same base and
+displacement), with no branch or write of `ecx` between the load and that
+call: the display configuration's constructor. Between the spill and the
+load the code runs straight (calls allowed), and the decoded memory
+operands show that nothing writes the slot's base register (for an `rsp`
+slot, nothing moves `rsp`), stores to memory overlapping the slot's 4
+bytes, takes the slot's address or runs a string store. A store through
+another register is placed by the builder's stack data-flow: through a
+register holding a stack address, at its offset from `rsp`; with an index
+register holding one, or of a size its operand does not bound, it counts as
+reaching the slot; through any other register, it is not into the frame.
+For an `rbp` slot the flow also places the slot against `rsp`, and a push
+or call while it lies below `rsp` refuses the site. The getter is a function
+of at most 0x40 bytes whose one rip-relative `lea` before its `ret` is `lea
+rax,[rip+C]`, with no call before the `ret`, nothing writing `rax` after the
+`lea`, its only branches going past the `ret` to a call of
+`__stack_chk_fail` (its stack-protector failure: the call reaches a PLT stub
+`jmp [rip+slot]`, or is `call [rip+slot]`, and the slot's JMPREL or RELA
+entry names that dynamic symbol), and `C` a 32-bit value in a loaded segment
+that is not writable. Every other function
 calling that constructor this way (the main display builder, at least one)
 reads one and the same getter, whose constant is a frame rate above 30 (up
-to 240); the stock site calls that getter. No branch lands
-inside the 7 bytes, and a dynamic relocation over them refuses the edit. The
+to 240); the stock site calls that getter. No branch lands inside the 7
+bytes: no rel32 jump, conditional jump or call from anywhere in the code,
+and no rel8 one (`jmp`, `jcc`, `loop`, `jrcxz`) from the functions within
+reach, read from each function's start (from every byte where a function
+does not decode); the same check guards the ShowUI URL call site and the
+log path of the map URL edit. A dynamic relocation over the 7 bytes refuses
+the edit. The
 stock bytes are the call to that getter, computed from its address.
 
 **A build where it is not found** gets the other edits without it, as for
@@ -660,8 +678,23 @@ other displays, whose displays already ask for 30 or fewer, or whose site
 loads another rate, is one such build.
 `status` shows `fps: ORIGINAL (the phone may send the cluster map 60 frames
 a second)` or `PATCHED (… 30 frames a second)`, and `verify` `max FPS stock`
-or `30`. carplay 23.12.3 lacks Edit 4's sites, and so this one's; it reads
-each display's `MAX_FPS` from `/etc/carplay.conf` (`KOMBI_DISPLAY` has none).
+or `30`.
+
+On every carplay build at hand, Edit 7 is found wherever Edits 1–4 are:
+
+| carplay | build-id | Edits 1–4 | Edit 7 |
+|---|---|---|---|
+| 22.28.3 | `5de62156…` | found | stock at `0x207a24` (constant 60) |
+| 21.44.4 | `f14b9b02…` | found | stock at `0x206f14` (constant 60) |
+| 23.12.3 | `b5e23a5a…` | not found (sink, self-start, resolution) | no cluster display builder |
+| 1.0.0 | `6ede66be…` | not found | no cluster display builder |
+| 2019 builds without a version in their paths | `afd92958…`, `db37da27…` | not found | no cluster display builder |
+
+carplay 23.12.3 gives its cluster display its maximum frame rate through a
+getter returning an immediate (`mov eax,60` before its `ret`), and reads each display's
+`MAX_FPS` from `/etc/carplay.conf` (`KOMBI_DISPLAY` has none); since the
+rest of the patch does not apply to it, the locator does not take that
+form.
 
 ## Activation
 
@@ -1203,7 +1236,7 @@ same build as the target (size, build-id and every site). The stock geometry
 `revert` needs no locator to trust the backup: its SHA-256 and GNU build-id
 must be the recorded ones (each when recorded). The target is the backup's
 build when both have the same build-id and size, or, when either has no
-build-id, the same size and at most 474 bytes apart (twice the edits'
+build-id, the same size and at most 488 bytes apart (twice the edits'
 bytes). When the locator recognises the target and the backup as the same
 build, `revert` restores only the edits' regions, so another tool's change
 elsewhere stays, and confirms every edit reads original. Otherwise, over

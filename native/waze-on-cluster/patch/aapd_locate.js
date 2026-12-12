@@ -364,26 +364,19 @@ function argStores(buf, from, to, x) {
     return E.scan(buf, from, to, [0x48, 0x89, 0x44, 0x24, null]).map(function (q) { return { q: q, d: buf[q + 4] + x }; })
         .concat(E.scan(buf, from, to, [0x48, 0x89, 0x04, 0x24]).map(function (q) { return { q: q, d: x }; }));
 }
-/* The flow of function `fn` (x86_flow), once per function. */
-function flowOf(im, fn) {
-    im.flows = im.flows || {};
-    if (!(fn.off in im.flows)) im.flows[fn.off] = X86.flow(im.buf, fn.off, fn.end, im.exec.off, im.exec.end);
-    return im.flows[fn.off];
-}
-
 /* The call at `at` in function `fn` passes rsi = rsp+b on every path to
  * it: whatever sets rsi, or the register it is copied from, no later write,
  * push or call changes it. A function the decoder cannot follow passes
  * nothing known. */
 function argPointer(im, fn, at, b) {
-    var f = flowOf(im, fn), st = f && f.at(at);
+    var f = im.flow(fn), st = f && f.at(at);
     return !!st && st[6] === b;
 }
 
 /* The stores at `offs` and the call at `at` see one rsp: the same depth
  * below the function's entry on every path to each. */
 function sameFrame(im, fn, offs, at) {
-    var f = flowOf(im, fn), c = f && f.at(at);
+    var f = im.flow(fn), c = f && f.at(at);
     return !!c && c[X86.DEPTH] !== null && offs.every(function (q) { var st = f.at(q); return !!st && st[X86.DEPTH] === c[X86.DEPTH]; });
 }
 

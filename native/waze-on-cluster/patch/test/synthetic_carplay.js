@@ -14,14 +14,19 @@
  * requestStream's ShowUI call with the cluster display's URL read through
  * its getter (the global the static initializer builds from
  * "maps:/car/instrumentcluster") and its result checked with its log text,
- * the cluster display builder and another display builder each reading the
- * max FPS constant through its getter, spilling it and handing it to the
- * display configuration's constructor in ecx, plus program headers, a build-id note, an .eh_frame_hdr search table and,
+ * the cluster display builder and another display builder (each with an
+ * rbp frame) each reading the max FPS constant through its getter, spilling
+ * it and handing it to the display configuration's constructor in ecx,
+ * plus program headers, a build-id note, an .eh_frame_hdr search table and,
  * with relocSink, relocUrl, pointSpare, relocShow, pointShow or relocFps, a
  * dynamic relocation over the sink slot, the initial URL's lea, the ShowUI
  * call site or the max FPS site, or one storing an address inside the spare
- * string or the ShowUI log text. Code and data sit in two segments whose addresses differ from their
- * file offsets by different amounts.
+ * string or the ShowUI log text; with fpsGuard, the getter's stack-protector
+ * call goes through a PLT stub to the import fpsGuard names
+ * ('__stack_chk_fail' for true), with its JMPREL entry, symbol and name,
+ * or, with fpsGuard 'local', to the other constant getter. Code and data
+ * sit in two segments whose addresses differ from their file offsets by
+ * different amounts.
  *
  *   build({ pad, codeVa, dataVa, dataAt, highViaJne, midFirst, twoSinks,
  *           twoConverters, noEhFrame, relocSink, relocUrl, pointSpare,
@@ -29,10 +34,12 @@
  *           urlBuiltTwice, urlFrom, urlCtorOther, noUrlGlobal, noUrlDtor,
  *           showSwapped, showFrom, showRaxRead, showRsiSet, showUnchecked,
  *           showExpr, setShowUi, twoAltGetters, altGetterCalls, altBuiltTwice,
- *           altAlone, showJumpedInto, showReadTwice, relocShow, pointShow,
+ *           altAlone, showJumpedInto, showShortJumpedInto, showReadTwice, relocShow, pointShow,
  *           fpsPatched, fpsAlone, fpsOther, fpsValue, fpsRegister, fpsRestored,
  *           fpsStoreImm, fpsOtherBase, fpsRsp, fpsRspPush, fpsGuard,
- *           fpsGetterBranch, fpsJumpedInto, relocFps })
+ *           fpsGetterBranch, fpsJumpedInto, fpsShortJumpedInto, fpsStoreDisp32,
+ *           fpsStoreWide, fpsRbpMoved, fpsImmBytes, fpsStoreThrough,
+ *           fpsBelowRsp, relocFps })
  *     -> { buf, at: the offsets and values the locator should report }
  */
 'use strict';
@@ -110,6 +117,9 @@ function build(o) {
     fn('altGetter'); b(0x48, 0x83, 0xec, 0x18); if (o.altGetterCalls) call('ss'); lea(0x48, 0x05, 'g.alt'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     if (o.twoAltGetters) { fn('altGetter2'); lea(0x48, 0x05, 'g.alt'); b(0xc3); }
     fn('check'); b(0xc3);
+    /* the PLT stub of the stack-protector failure: jmp [rip+GOT slot] */
+    var guardImport = o.fpsGuard === true ? '__stack_chk_fail' : typeof o.fpsGuard === 'string' && o.fpsGuard !== 'local' ? o.fpsGuard : null;
+    if (guardImport) { fn('plt.guard'); b(0xff, 0x25); rel('got.guard', 4); }
     /* requestStream: its name; ShowUI(url, uuid) through r13 with the URL
      * from the getter (call ; mov rdi,r12 ; mov rsi,[rax], or the movs
      * swapped); the result checked with the log text; the keyframe check;
@@ -125,6 +135,7 @@ function build(o) {
     lea(0x48, 0x35, 's.kf'); call('ss'); b(0xc3);
     if (o.showReadTwice) { fn('reader3'); lea(0x48, 0x35, 's.show'); b(0xc3); }
     if (o.showJumpedInto) { fn('jumper2'); b(0xe9); rel('rs.showui.mid', 4); }
+    if (o.showShortJumpedInto) { fn('jumper5'); b(0xeb); rel('rs.showui.mid', 1); }
     fn('osu'); lea(0x48, 0x0d, 's.osu');
     b(0xc7, 0x44, 0x24, 0x08, 0x01, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x10, 0x48, 0x89, 0x04, 0x24);
     label('call'); call('ss'); b(0x48, 0x8b, 0x44, 0x24, 0x18, 0xc3);
@@ -155,18 +166,21 @@ function build(o) {
     fn('display'); b(0xc3);
     /* The max FPS: getters returning a read-only constant's address
      * (sub rsp ; lea rax,[rip+C] ; add rsp ; ret; with fpsGuard a
-     * stack-protector jne past the ret to a call, with fpsGetterBranch a jne
-     * to the lea), and the display configuration's constructor. */
+     * stack-protector jne past the ret to a call of its PLT stub, or of the
+     * other getter, with fpsGetterBranch a jne to the lea), and the display
+     * configuration's constructor. */
     fn('fpsGetter'); b(0x48, 0x83, 0xec, 0x18);
     if (o.fpsGuard) { b(0x75); rel('fpsGetter.fail', 1); }
     if (o.fpsGetterBranch) { b(0x75); rel('fpsGetter.lea', 1); }
     label('fpsGetter.lea'); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
-    if (o.fpsGuard) { label('fpsGetter.fail'); call('check'); }
+    if (o.fpsGuard) { label('fpsGetter.fail'); call(guardImport ? 'plt.guard' : 'fpsGetter2'); }
     fn('fpsGetter2'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps2'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     fn('dispCfg'); b(0xc3);
-    fn('info'); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
+    var FRAME = [0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x20];   /* push rbp ; mov rbp,rsp ; sub rsp,0x20 */
+    fn('info'); b.apply(null, FRAME); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
     /* call getter ; mov eax,[rax] (or the patched mov eax,30 ; xchg ax,ax) ;
-     * mov [rbp-0x10],eax ; mov ecx,[rbp-0x10] ; call dispCfg */
+     * mov [rbp-0x10],eax ; mov ecx,[rbp-0x10] ; call dispCfg, and between
+     * the spill and the load the instructions the options name */
     label('info.fps');
     if (o.fpsPatched) { b(0xb8, 30, 0, 0, 0); label('info.fps.in'); b(0x66, 0x90); } else { call('fpsGetter'); label('info.fps.in'); b(0x8b, 0x00); }
     if (o.fpsRegister) b(0x89, 0xc3, 0x90); else if (o.fpsRsp) b(0x89, 0x44, 0x24, 0x10); else b(0x89, 0x45, 0xf0);
@@ -174,14 +188,21 @@ function build(o) {
     if (o.fpsStoreImm) b(0xc7, 0x45, 0xf0, 0, 0, 0, 0);    /* mov dword [rbp-0x10],0 */
     if (o.fpsOtherBase) b(0x41, 0x89, 0x45, 0xf0);         /* mov [r13-0x10],eax */
     if (o.fpsRspPush) b(0x6a, 0x00);                        /* push 0 */
+    if (o.fpsStoreDisp32) b(0x89, 0x9d, 0xf0, 0xff, 0xff, 0xff);   /* mov [rbp-0x10],ebx, disp32 */
+    if (o.fpsStoreWide) b(0x48, 0x89, 0x5d, 0xee);         /* mov [rbp-0x12],rbx */
+    if (o.fpsRbpMoved) b(0x48, 0x8d, 0x6d, 0x08);          /* lea rbp,[rbp+8] */
+    if (o.fpsImmBytes) b(0xba, 0x45, 0xf0, 0x00, 0x00);    /* mov edx,0xf045 */
+    if (o.fpsStoreThrough) b(0x48, 0x8d, 0x45, 0xe0, 0x89, 0x58, 0x10);   /* lea rax,[rbp-0x20] ; mov [rax+0x10],ebx */
+    if (o.fpsBelowRsp) b(0x48, 0x83, 0xc4, 0x20, 0x6a, 0x00, 0x58);       /* add rsp,0x20 ; push 0 ; pop rax: the slot below rsp */
     if (o.fpsRsp) b(0x8b, 0x4c, 0x24, 0x10); else b(0x8b, 0x4d, 0xf0);
     call('dispCfg');
     if (!o.noUrlGlobal) { lea(0x48, 0x15, 'g.url'); call('display'); }
-    b(0xc3);
+    b(0xc9, 0xc3);
+    if (o.fpsShortJumpedInto) { fn('jumper4'); b(0xeb); rel('info.fps.in', 1); }
     /* the other display's builder: the same, a call between the spill and the load */
     if (!o.fpsAlone) {
-        fn('mainInfo'); call(o.fpsOther ? 'fpsGetter2' : 'fpsGetter'); b(0x8b, 0x00, 0x89, 0x45, 0xe8); call('check');
-        b(0x8b, 0x4d, 0xe8); call('dispCfg'); b(0xc3);
+        fn('mainInfo'); b.apply(null, FRAME); call(o.fpsOther ? 'fpsGetter2' : 'fpsGetter'); b(0x8b, 0x00, 0x89, 0x45, 0xe8); call('check');
+        b(0x8b, 0x4d, 0xe8); call('dispCfg'); b(0xc9, 0xc3);
     }
     if (o.fpsJumpedInto) { fn('jumper3'); b(0xe9); rel('info.fps.in', 4); }
 
@@ -253,6 +274,13 @@ function build(o) {
     pd = (pd + 3) & ~3;
     labels['c.fps'] = pd; buf.writeUInt32LE(o.fpsValue !== undefined ? o.fpsValue : 60, pd); pd += 4;
     labels['c.fps2'] = pd; buf.writeUInt32LE(50, pd); pd += 4;
+    if (guardImport) {
+        pd = (pd + 7) & ~7;
+        labels['got.guard'] = pd; pd += 8;
+        labels.dynstr = pd; pd += 1 + buf.write(guardImport, pd + 1, 'latin1') + 1;   /* "\0name\0" */
+        pd = (pd + 7) & ~7;
+        labels.dynsym = pd; buf.writeUInt32LE(1, pd + 24); pd += 48;                   /* symbol 0, symbol 1 named at 1 */
+    }
     str('s.decoy', 'mCarPlay->GetDisplaySource(videoSource, uiid)');
     for (var n = 0; n < (o.twoSinks ? 2 : 1); n++) {
         str('s.before' + n, 'checkError().');
@@ -279,6 +307,7 @@ function build(o) {
     if (o.relocShow) relas.push({ at: 'rs.showui' });
     if (o.pointShow) relas.push({ at: 'g.dso', addend: 's.show', plus: 30 });
     if (o.relocFps) relas.push({ at: 'info.fps' });
+    var dyn = [];
     if (relas.length) {
         pd = (pd + 7) & ~7;
         labels.rela = pd;
@@ -287,8 +316,18 @@ function build(o) {
             if (r.addend) fixes.push({ va: r.addend, plus: r.plus, at: pd + 16 });
             pd += 24;
         });
+        dyn.push([7, 'rela'], [8, 24 * relas.length]);
+    }
+    /* the JMPREL entry: R_X86_64_JUMP_SLOT (7) of symbol 1 at the GOT slot */
+    if (guardImport) {
+        pd = (pd + 7) & ~7;
+        labels.jmprel = pd;
+        fixes.push({ va: 'got.guard', at: pd }); buf.writeUInt32LE(7, pd + 8); buf.writeUInt32LE(1, pd + 12); pd += 24;
+        dyn.push([23, 'jmprel'], [2, 24], [6, 'dynsym'], [5, 'dynstr'], [11, 24]);
+    }
+    if (dyn.length) {
         labels.dyn = pd;
-        [[7, 'rela'], [8, 24 * relas.length], [0, 0]].forEach(function (e) {
+        dyn.concat([[0, 0]]).forEach(function (e) {
             buf.writeUInt32LE(e[0], pd);
             if (typeof e[1] === 'string') fixes.push({ va: e[1], at: pd + 8 }); else buf.writeUInt32LE(e[1], pd + 8);
             pd += 16;
@@ -308,7 +347,7 @@ function build(o) {
     buf.writeUInt32LE(64, 32); buf.writeUInt16LE(64, 52); buf.writeUInt16LE(56, 54);
     var ph = [[1, 5, 0, codeVa, DATA], [1, 4, DATA, dataVa, SIZE - DATA], [4, 4, note, va(note), 36]];
     if (!o.noEhFrame) ph.push([0x6474e550, 4, labels.eh, va(labels.eh), 12 + starts.length * 8]);
-    if (relas.length) ph.push([2, 4, labels.dyn, va(labels.dyn), 48]);
+    if (dyn.length) ph.push([2, 4, labels.dyn, va(labels.dyn), 16 * (dyn.length + 1)]);
     buf.writeUInt16LE(ph.length, 56);
     ph.forEach(function (p, i) {
         var at = 64 + i * 56;

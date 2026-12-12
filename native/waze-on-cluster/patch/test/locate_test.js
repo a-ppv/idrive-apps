@@ -120,7 +120,8 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
 [
     ['a store through another base register between the spill and the load', { fpsOtherBase: true }],
     ['an rsp slot', { fpsRsp: true }],
-    ['a getter with its stack-protector check', { fpsGuard: true }],
+    ['a getter with its stack-protector check calling __stack_chk_fail through its PLT stub', { fpsGuard: true }],
+    ['an immediate holding the slot\'s displacement bytes between the spill and the load', { fpsImmBytes: true }],
 ].forEach(function (t) {
     var s = synthetic.build(t[1]), loc = locator.locate(s.buf);
     ok('max FPS (' + t[0] + '): found where it is, stock', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'stock', json(loc.fps));
@@ -136,11 +137,19 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     ['the constant 30', { fpsValue: 30 }, 'max FPS: the displays already ask for 30, not above 30'],
     ['the constant 25', { fpsValue: 25 }, 'max FPS: the displays already ask for 25, not above 30'],
     ['the value kept in a register', { fpsRegister: true }, 'max FPS: the cluster display builder\'s max FPS not found: not spilled to an rbp or rsp slot'],
-    ['another store to its slot before it is handed over', { fpsRestored: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot named again before it is loaded into ecx'],
-    ['an immediate stored to its slot before it is handed over', { fpsStoreImm: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot named again before it is loaded into ecx'],
+    ['another store to its slot before it is handed over', { fpsRestored: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
+    ['an immediate stored to its slot before it is handed over', { fpsStoreImm: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
+    ['a store to its slot with a 32-bit displacement', { fpsStoreDisp32: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
+    ['a wider store overlapping its slot', { fpsStoreWide: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
+    ['a store into its slot through another register holding a frame address', { fpsStoreThrough: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
+    ['rbp moved between the spill and the load', { fpsRbpMoved: true }, 'max FPS: the cluster display builder\'s max FPS not found: rbp written before its slot is loaded into ecx'],
+    ['its slot below rsp at a push', { fpsBelowRsp: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot below rsp at a push'],
     ['an rsp slot with a push before it is handed over', { fpsRsp: true, fpsRspPush: true }, 'max FPS: the cluster display builder\'s max FPS not found: rsp moved before its rsp slot is loaded into ecx'],
-    ['a getter branching inside itself', { fpsGetterBranch: true }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter'],
+    ['a getter branching inside itself', { fpsGetterBranch: true }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret not to a call past it)'],
+    ['a getter whose failure path calls the other getter', { fpsGuard: 'local' }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call of another function than __stack_chk_fail)'],
+    ['a getter whose failure path calls another import', { fpsGuard: 'abort' }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call of another function than __stack_chk_fail)'],
     ['a jump into the site', { fpsJumpedInto: true }, 'max FPS: a branch into the site'],
+    ['a short jump from the next function into the site', { fpsShortJumpedInto: true }, 'max FPS: a branch into the site'],
     ['a dynamic relocation over the site', { relocFps: true }, 'max FPS: a dynamic relocation over the edit'],
 ].forEach(function (t) {
     var loc = locator.locate(synthetic.build(t[1]).buf);
@@ -292,6 +301,7 @@ ok('the shifted build moves every site', ['slot', 'sink', 'call', 'mm'].every(fu
     ['rsi set again before the call', { showRsiSet: true }, 'ShowUI URL: ShowUI arguments changed before the call'],
     ['the result not checked', { showUnchecked: true }, 'ShowUI URL: ShowUI result not checked with its log text'],
     ['a jump into the call site', { showJumpedInto: true }, 'ShowUI URL: a branch into the call site'],
+    ['a short jump from the next function into the call site', { showShortJumpedInto: true }, 'ShowUI URL: a branch into the call site'],
 ].forEach(function (t) {
     var loc = locator.locate(synthetic.build(t[1]).buf);
     ok('ShowUI URL (' + t[0] + '): ' + t[2], loc.ok && loc.mapurl.ok && !loc.showui.ok && loc.showui.reason === t[2] && !!loc.showui.na === /not applicable/.test(t[2]),
@@ -563,6 +573,32 @@ try {
         r = run(['revert', '--target', tgt, '--yes']);
         ok('ShowUI URL ' + t[0] + ': revert restores it byte-exact', r.code === 0 && fs.readFileSync(tgt).equals(noShow), r.out);
     });
+
+    /* Edit 7 is optional: a build where it is refused (not found, or its
+     * displays already asking for 30) plans and overlays every other edit,
+     * and only it is left out. */
+    function planEdits(buf) {
+        fs.writeFileSync(tgt, buf);
+        [tgt + '.woc-orig', tgt + '.woc-orig.json'].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
+        var pf = path.join(dir, 'fps.plan'), pr = run(['plan', '--target', tgt, '--panel', 'high', '--unproven', '--out', pf]);
+        var out = { code: pr.code, out: pr.out, edits: pr.code === 0 ? fs.readFileSync(pf, 'utf8').split('\n').filter(function (l) { return /^edit /.test(l); }).map(function (l) { return l.split(' ')[1]; }) : [] };
+        out.overlay = pr.code === 0 ? run(['overlay', '--target', tgt, '--plan', pf]).out : '';
+        try { fs.unlinkSync(pf); } catch (e) {}
+        return out;
+    }
+    var full = planEdits(synthetic.build({}).buf).edits;
+    [['not found', { fpsAlone: true }, 'max FPS: no other display given its max FPS'],
+     ['already 30', { fpsValue: 30 }, 'max FPS: the displays already ask for 30, not above 30']].forEach(function (t) {
+        var nf = synthetic.build(t[1]).buf;
+        fs.writeFileSync(tgt, nf);
+        r = run(['status', '--target', tgt]);
+        ok('max FPS ' + t[0] + ': NOT APPLIED with the reason, the build patchable', r.out.indexOf('fps:       NOT APPLIED (' + t[2] + ')') >= 0, r.out);
+        var pl = planEdits(nf);
+        ok('max FPS ' + t[0] + ': the plan holds every other edit and not it', pl.code === 0 && full.indexOf('fps-1') >= 0 &&
+            json(pl.edits) === json(full.filter(function (e) { return e !== 'fps-1'; })), json([pl.edits, full, pl.out]));
+        ok('max FPS ' + t[0] + ': the overlay patches the others, the max FPS left alone', /^res:\s+PATCHED/m.test(pl.overlay) &&
+            /^showui:\s+PATCHED/m.test(pl.overlay) && /^fps:\s+NOT APPLIED/m.test(pl.overlay) && fs.readFileSync(tgt).equals(nf), pl.overlay);
+    });
     fs.writeFileSync(tgt, orig);
     [tgt + '.woc-orig', tgt + '.woc-orig.json'].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
 
@@ -719,16 +755,24 @@ if (fs.existsSync(SRC)) {
 /* Builds, by build-id: what the locator finds in each. carplay 23.12.3 has
  * none of the CarPlay patch's sites but the variant slot, and builds the
  * ShowUI URL from carplay.conf's SHOW_UI_OPTIONS itself. */
+var NO_BUILDER = 'max FPS: no cluster display builder (resolution: ICSafeAreaProvider string not found)';
+var NO_SHOWUI = 'ShowUI URL: ShowUI log text not found';
 var OTHER_BUILDS = {
-    '5de62156575d737391ea42254e778a97dbbb51f8': { version: '22.28.3', ok: true, variant: true, showui: 'found' },
+    '5de62156575d737391ea42254e778a97dbbb51f8': { version: '22.28.3', ok: true, variant: true, showui: 'found', fps: 'stock at 207a24' },
+    'f14b9b0225dbcd61b9b78486a5b70e60fc642e28': { version: '21.44.4', ok: true, variant: true, showui: 'found', fps: 'stock at 206f14' },
     'b5e23a5ae24bc38ff295a5c7c56b20bf932c13d5': { version: '23.12.3', ok: false, variant: true,
-        showui: 'ShowUI URL: not applicable (the build adds carplay.conf\'s SHOW_UI_OPTIONS to it)' },
+        showui: 'ShowUI URL: not applicable (the build adds carplay.conf\'s SHOW_UI_OPTIONS to it)', fps: NO_BUILDER },
+    '6ede66be225fab78c43b552b28ddea95dd4f7214': { version: '1.0.0', ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },
+    'afd92958eb90a8bb29c02e2ee9706faec540781f': { version: null, ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },
+    'db37da27490655932bfde4b9cb0de0ce623daa64': { version: null, ok: false, variant: false, showui: NO_SHOWUI, fps: NO_BUILDER },
 };
 (process.env.CARPLAY_BINS || '').split(':').filter(Boolean).forEach(function (f) {
     var b = fs.readFileSync(f), loc = locator.locate(b), want = OTHER_BUILDS[loc.buildId];
-    var got = { version: loc.version, ok: loc.ok, variant: loc.variant.ok, showui: loc.showui.ok ? 'found' : loc.showui.reason };
+    var got = { version: loc.version, ok: loc.ok, variant: loc.variant.ok, showui: loc.showui.ok ? 'found' : loc.showui.reason,
+        fps: loc.fps.ok ? loc.fps.is + ' at ' + loc.fps.site.toString(16) : loc.fps.reason };
     if (!want) { process.stdout.write('note ' + f + ': build ' + loc.buildId + ' not recorded: ' + json(got) + '\n'); return; }
-    ok('carplay ' + want.version + ': ' + (want.ok ? 'patchable' : 'refused') + ', the ShowUI URL edit: ' + want.showui, json(got) === json(want), json(got));
+    ok('carplay ' + (want.version || loc.buildId) + ': ' + (want.ok ? 'patchable' : 'refused') + ', the ShowUI URL edit: ' + want.showui + ', max FPS: ' + want.fps,
+        json(got) === json(want), json(got));
 });
 
 process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
