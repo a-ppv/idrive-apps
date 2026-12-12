@@ -7,7 +7,8 @@
  * build not patchable; a file that is not an ELF, every edit other), the
  * line aapd_patch.js status prints for a file that is not an ELF and for
  * what its plan does to the copy of aapd.conf (the cluster geometry, then
- * each further field the edit reads back as conf-<field>), reasons
+ * the cluster frame rate as conf-fps, skipped with aapd_conf.js's reason
+ * where the codec definition has none), reasons
  * cut to printable ASCII and 160 bytes, and patchd keeping each target's
  * last report in its file on a status read and on its own read after each
  * start: with the tool's version, rewritten only when it changes (also
@@ -93,18 +94,18 @@ function aaReport(name, text, extra) {
     (extra || function () {})(f);
     return status(AA, ['--target', path.join(dir, 'aapd-junk'), '--conf', f]);
 }
-var CONF_REST = function (e) { return Object.keys(e.edits).filter(function (k) { return /^conf-/.test(k) && k !== 'conf-geometry'; }); };
+var CONF_EDITS = function (e) { return Object.keys(e.edits).filter(function (k) { return /^conf-/.test(k); }); };
 r = aaReport('aapd.conf', aaConf()); e = r.report;
-ok('aapd.conf: the geometry applied, after the five sites; a further field the file has no number for skipped with why', !!e &&
-    JSON.stringify(Object.keys(e.edits).slice(0, 6)) === '["gate","selfstart-call","selfstart-guard","screen","readystart","conf-geometry"]' &&
-    e.edits['conf-geometry'] === 'applied' && !e.reasons['conf-geometry'] &&
-    CONF_REST(e).every(function (k) { return e.edits[k] === 'skipped' && e.reasons[k] === 'aapd.conf: the edit sets no ' + k.slice(5) + ' in this file'; }), r.out);
+ok('aapd.conf without a frame rate: the geometry applied after the five sites, conf-fps skipped with aapd_conf.js\'s reason', !!e &&
+    JSON.stringify(Object.keys(e.edits).slice(0, 5)) === '["gate","selfstart-call","selfstart-guard","screen","readystart"]' &&
+    JSON.stringify(CONF_EDITS(e)) === '["conf-geometry","conf-fps"]' && e.edits['conf-geometry'] === 'applied' && !e.reasons['conf-geometry'] &&
+    e.edits['conf-fps'] === 'skipped' && e.reasons['conf-fps'] === 'aapd.conf: the 12.3 codec definition h264_720 has no FRAME_RATE', r.out);
 r = aaReport('aapd-fps.conf', aaConf({ FRAME_RATE: 60 })); e = r.report;
-ok('aapd.conf with a frame rate: the geometry and every further field applied', !!e && e.edits['conf-geometry'] === 'applied' &&
-    CONF_REST(e).every(function (k) { return e.edits[k] === 'applied'; }), r.out);
+ok('aapd.conf with a frame rate: the geometry and conf-fps applied', !!e && JSON.stringify(CONF_EDITS(e)) === '["conf-geometry","conf-fps"]' &&
+    e.edits['conf-geometry'] === 'applied' && e.edits['conf-fps'] === 'applied' && !e.reasons['conf-fps'], r.out);
 r = aaReport('aapd-short.conf', aaConf(null, 'SA_HEIGHT')); e = r.report;
 ok('aapd.conf without a number the geometry needs: refused with why, not patchable', !!e && e.patchable === false && e.edits['conf-geometry'] === 'refused' &&
-    e.reasons['conf-geometry'] === 'aapd.conf: no number SCREENS/KOMBI_DISPLAY/DIMENSIONS/12.3/SA_HEIGHT' && CONF_REST(e).length === 0, r.out);
+    e.reasons['conf-geometry'] === 'aapd.conf: no number SCREENS/KOMBI_DISPLAY/DIMENSIONS/12.3/SA_HEIGHT' && JSON.stringify(CONF_EDITS(e)) === '["conf-geometry"]', r.out);
 var aaConfMod = require('../aapd_conf.js'), ours = aaConfMod.transform(aaConf(), 200, 'shown');
 r = aaReport('aapd-ours.conf', ours); e = r.report;
 ok('aapd.conf holding our geometry without our backup: refused with why', !!e && e.edits['conf-geometry'] === 'refused' &&

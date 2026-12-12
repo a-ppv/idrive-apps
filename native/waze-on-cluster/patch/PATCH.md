@@ -95,7 +95,8 @@ file): `conf-geometry`, the cluster geometry, required (`refused` with
 `aapd_conf.js`'s reason when the file lacks what it needs, `other` when
 it cannot be read), then each further field `aapd_conf.js` `edited` reads
 back from that edit as `conf-<field>`, `applied` when the edit sets it,
-else `skipped`; Android Auto is `patchable` only with every site of the
+else `skipped` with `aapd_conf.js`'s reason (`conf-fps`: the cluster
+codec definition has no `FRAME_RATE`); Android Auto is `patchable` only with every site of the
 four and the geometry applied. `patchd` keeps each target's last report in
 `/run/mgu-patches/waze-on-cluster.json`, `{"tool", "v", "targets": [...]}`
 with the tool's version from the `component.json` installed beside it,

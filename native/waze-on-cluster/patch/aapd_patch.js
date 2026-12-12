@@ -354,7 +354,8 @@ function reportOf(c, u) {
  * edit of its original (our trusted backup, else the file) at the default
  * density and card, as aapd_conf.js edited reads it back. conf-geometry,
  * the cluster geometry, is required; every other field edited gives is
- * one more edit, conf-<field>, applied when it is set, else skipped. */
+ * one more edit, conf-<field>, applied when it is set, else skipped with
+ * aapd_conf.js unset's reason. */
 function confReport(u) {
     if (!u.cur && !(u.b && !u.b.err)) return [['conf-geometry', 'other', 'aapd.conf cannot be read']];
     var orig = (u.b && !u.b.err ? u.b.buf : u.cur).toString('utf8');
@@ -364,7 +365,7 @@ function confReport(u) {
     try { g = conf.edited(orig, conf.transform(orig, conf.DEFAULT_DPI, conf.DEFAULT_CARD)); } catch (e) { return [['conf-geometry', 'refused', 'aapd.conf: ' + e.message]]; }
     if (!g) return [['conf-geometry', 'refused', 'aapd.conf: the edit does not read back as ours']];
     return [['conf-geometry', 'applied']].concat(Object.keys(g).filter(function (k) { return k !== 'dpi' && k !== 'card'; }).map(function (k) {
-        return g[k] !== null && g[k] !== undefined ? ['conf-' + k, 'applied'] : ['conf-' + k, 'skipped', 'aapd.conf: the edit sets no ' + k + ' in this file'];
+        return g[k] !== null && g[k] !== undefined ? ['conf-' + k, 'applied'] : ['conf-' + k, 'skipped', 'aapd.conf: ' + conf.unset(orig)[k]];
     }));
 }
 

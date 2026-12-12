@@ -157,15 +157,32 @@ function wanted(codec, dpi, card, fps) {
     return w;
 }
 
-/* The number spans and the 12.3 codec definition's key path of a text:
- * { spans, codec } or { err }. */
+/* The number spans, the 12.3 codec definition's key path and its name of
+ * a text: { spans, codec, name } or { err }. */
 function layout(text) {
     var spans, k;
     try { spans = numberSpans(text, true); k = (JSON.parse(text).SCREENS || {}).KOMBI_DISPLAY; } catch (e) { return { err: 'not JSON (' + e.message + ')' }; }
     var sup = k && k.CODEC_SUPPORTED && k.CODEC_SUPPORTED[SIZE];
     if (!Array.isArray(sup) || sup.length !== 1 || typeof sup[0] !== 'string') return { err: 'no single codec for the ' + SIZE + ' screen in KOMBI_DISPLAY' };
     var codec = BLOCK + 'CODEC_DEFINITION/' + sup[0] + '/', missing = Object.keys(wanted(codec, DEFAULT_DPI, DEFAULT_CARD)).filter(function (p) { return !spans[p]; });
-    return missing.length ? { err: 'no number ' + missing[0] } : { spans: spans, codec: codec };
+    return missing.length ? { err: 'no number ' + missing[0] } : { spans: spans, codec: codec, name: sup[0] };
+}
+
+/* The cluster frame rate the edit sets in a text laid out as `l`: { fps:
+ * CLUSTER_FPS } where its codec definition has a FRAME_RATE, else { fps:
+ * 0, why }. */
+function frameRate(l) {
+    return l.spans[l.codec + 'FRAME_RATE'] ? { fps: CLUSTER_FPS } : { fps: 0, why: 'the ' + SIZE + ' codec definition ' + l.name + ' has no FRAME_RATE' };
+}
+
+/* Why the edit of `text` leaves each field edited() gives beside dpi and
+ * card unset, by field ({} for a text that cannot be edited). */
+function unset(text) {
+    var l = layout(text), out = {};
+    if (l.err) return out;
+    var f = frameRate(l);
+    if (!f.fps) out.fps = f.why;
+    return out;
 }
 
 /* Why the text cannot be edited, or null. */
@@ -180,7 +197,7 @@ function transform(text, dpi, card, stockFps) {
     if (CARDS.indexOf(card) < 0) throw new Error('card ' + card + ' is not one of ' + CARDS.join(', '));
     var l = layout(text);
     if (l.err) throw new Error(l.err);
-    return setNumbers(text, l.spans, wanted(l.codec, dpi, card, !stockFps && l.spans[l.codec + 'FRAME_RATE'] ? CLUSTER_FPS : 0));
+    return setNumbers(text, l.spans, wanted(l.codec, dpi, card, stockFps ? 0 : frameRate(l).fps));
 }
 
 /* /etc/aapd.conf of MGU P18_23w44.2-1-3, aapd 22.39.3's: its SHA-256 and
@@ -235,7 +252,7 @@ function edited(orig, cur) {
     var card = top === GEOMETRY.shown.safe.y ? 'shown' : top === GEOMETRY.hidden.safe.y ? 'hidden' : null;
     if (!card) return null;
     try {
-        if (transform(orig, dpi, card) === cur) return { dpi: dpi, card: card, fps: lc.spans[lc.codec + 'FRAME_RATE'] ? CLUSTER_FPS : null };
+        if (transform(orig, dpi, card) === cur) return { dpi: dpi, card: card, fps: frameRate(lc).fps || null };
         return transform(orig, dpi, card, true) === cur ? { dpi: dpi, card: card, fps: null } : null;
     } catch (e) { return null; }
 }
@@ -260,5 +277,5 @@ function otherFile(cur, orig) {
 module.exports = {
     GEOMETRY: GEOMETRY, DENSITIES: DENSITIES, DEFAULT_DPI: DEFAULT_DPI, CLUSTER_FPS: CLUSTER_FPS,
     DENSITY_MIN: DENSITY_MIN, DENSITY_MAX: DENSITY_MAX, DENSITY_STEP: DENSITY_STEP, CARDS: CARDS, DEFAULT_CARD: DEFAULT_CARD,
-    SHIPPED: SHIPPED, check: check, transform: transform, edited: edited, stockOriginal: stockOriginal, otherFile: otherFile, srcCrop: srcCrop,
+    SHIPPED: SHIPPED, check: check, transform: transform, edited: edited, unset: unset, stockOriginal: stockOriginal, otherFile: otherFile, srcCrop: srcCrop,
 };

@@ -7,6 +7,7 @@ frames a second, the most the cluster shows, instead of up to 60, to save
 Wi-Fi the phone's audio goes over. Like any change of the patch, it takes
 effect when CarPlay or Android Auto next starts. A build where it does not
 apply gets the rest of the patch without it.
+
 For the Store's anonymous usage statistics, the tool keeps the patch state
 of the CarPlay and Android Auto builds it reads in memory (not on the
 eMMC): each build's version, a short fingerprint, whether it can be
