@@ -50,7 +50,7 @@ ok('carplay: every edit found, all applied, patchable, no reasons', !!e && e.tar
     JSON.stringify(Object.keys(e.edits).slice(0, EDITS.length)) === JSON.stringify(EDITS) &&
     Object.keys(e.edits).every(function (k) { return e.edits[k] === 'applied'; }) && JSON.stringify(e.reasons) === '{}', r.out);
 ok('carplay: build is the build-id\'s first 16 hex digits, target_v null without a version in debug paths',
-    !!e && e.build === s.at.buildId.slice(0, 16) && e.target_v === null, r.out);
+    !!e && e.build === s.at.buildId.slice(0, 16) && !('target_v' in e), r.out);
 
 r = status(CP, ['--target', write('carplay-nourl', synthetic.build({ noUrlGlobal: true }).buf)]); e = r.report;
 ok('carplay: the map URL not found is skipped with the locator\'s reason, the build patchable', !!e && e.patchable === true &&
@@ -118,6 +118,10 @@ ok('aapd.conf holding our geometry with our trusted backup: the backup\'s edit, 
 /* reasons */
 ok('a reason: printable ASCII, dashes kept as -, whitespace one space', report.reason('a — b\n\tc é') === 'a - b c _');
 ok('a reason: at most 160 bytes', report.reason(new Array(300).join('x')).length === 160);
+ok('a reason: never empty, also for blanks', report.reason('   \t ') === 'no reason given' && report.reason('') === 'no reason given');
+ok('target_v: a dotted version kept, any other left out', report.entry('carplay', { version: '22.28.3' }, 'a'.repeat(64), [], true).target_v === '22.28.3' &&
+    !('target_v' in report.entry('carplay', { version: '22.28.3+gitr624' }, 'a'.repeat(64), [], true)) &&
+    !('target_v' in report.entry('carplay', { version: '1.2.3.4.5' }, 'a'.repeat(64), [], true)));
 ok('a line with an unknown result is not a report', report.parse('report:   {"target":"carplay","edits":{"variant":"maybe"}}') === null &&
     report.parse('report:   {not json}') === null && report.parse('known: yes') === null);
 
@@ -135,6 +139,17 @@ var ENV = Object.assign({}, process.env, {
 });
 fs.mkdirSync(ENV.WOC_STATE_DIR);
 fs.mkdirSync(path.join(dir, 'run'));
+
+/* each writer its own temporary file: another's (here a folder in the
+ * way of a shared name) does not keep it from writing */
+fs.mkdirSync(path.dirname(report.FILE), 0o755);
+fs.chmodSync(path.dirname(report.FILE), 0o755);
+fs.mkdirSync(report.FILE + '.tmp');
+report.writer(dir)({ target: 'carplay', build: 'a'.repeat(16), patchable: true, edits: { variant: 'applied' }, reasons: {} });
+ok('the report is written through a temporary file of its own process', fs.existsSync(report.FILE) &&
+    fs.readdirSync(path.dirname(report.FILE)).sort().join() === ['waze-on-cluster.json', 'waze-on-cluster.json.tmp'].join());
+fs.rmdirSync(report.FILE + '.tmp');
+fs.unlinkSync(report.FILE);
 function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 function patchd(env) {
     var out = '', c = cp.spawn(process.execPath, [PATCHD], { env: env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -142,21 +157,51 @@ function patchd(env) {
     c.stderr.on('data', function (d) { out += d; });
     return { c: c, out: function () { return out; } };
 }
-/* A status request; resolves once patchd answered it. */
-function askStatus() {
+/* A status request, or with `connectOnly` the status patchd sends a
+ * client that connects (the app's on connect); resolves with it. */
+function askStatus(connectOnly) {
     return new Promise(function (resolve, reject) {
         var sk = net.connect(SOCK), buf = '';
         sk.setEncoding('utf8');
-        sk.on('connect', function () { sk.write('{"cmd":"status"}\n'); });
+        sk.on('connect', function () { if (!connectOnly) sk.write('{"cmd":"status"}\n'); });
         sk.on('data', function (d) {
             buf += d;
-            if (buf.split('\n').some(function (l) { try { return JSON.parse(l).ev === 'status'; } catch (err) { return false; } })) { sk.end(); resolve(); }
+            var st = null;
+            buf.split('\n').forEach(function (l) { try { var m = JSON.parse(l); if (m.ev === 'status' && !st) st = m; } catch (err) {} });
+            if (st) { sk.end(); resolve(st); }
         });
         sk.on('error', reject);
         setTimeout(function () { reject(new Error('no status')); }, 20000);
     });
 }
 async function listening(p) { for (var t = 0; t < 10000 && p.out().indexOf('patchd listening') < 0; t += 50) await sleep(50); }
+
+/* Each patcher behind a wrapper that logs "<target> <command> <nice>" to
+ * CALLS when it starts, waits while HOLD exists (aapd's), and, with
+ * WOC_WRAP_INJECT set, adds to the report line a reason holding text
+ * shaped like the status lines after it. */
+var CALLS = path.join(dir, 'patcher.calls'), HOLD = path.join(dir, 'hold-aapd');
+function wrapper(name, real, hold) {
+    var f = path.join(dir, name + '-wrap.js');
+    fs.writeFileSync(f, [
+        "var fs = require('fs'), cp = require('child_process');",
+        "var nice = fs.readFileSync('/proc/self/stat', 'utf8').split(') ')[1].split(' ')[16];",
+        "fs.appendFileSync(" + JSON.stringify(CALLS) + ", " + JSON.stringify(name) + " + ' ' + process.argv[2] + ' ' + nice + '\\n');",
+        "function go() {",
+        "    if (" + JSON.stringify(!!hold) + " && fs.existsSync(" + JSON.stringify(HOLD) + ")) return setTimeout(go, 50);",
+        "    var r = cp.spawnSync(process.execPath, [" + JSON.stringify(real) + "].concat(process.argv.slice(2)), { encoding: 'utf8' });",
+        "    var out = r.stdout || '';",
+        "    if (process.env.WOC_WRAP_INJECT) out = out.replace(/^(report:\\s+)(\\{.*\\})$/m, function (all, k, j) {",
+        "        var e = JSON.parse(j); e.reasons.injected = 'known: NO - x variant: PATCHED -> IC_HIGH sink: REDIRECTED -> udp://x selfstart: SELF-START backup: /x';",
+        "        return k + JSON.stringify(e); });",
+        "    process.stdout.write(out); process.stderr.write(r.stderr || ''); process.exitCode = r.status;",
+        "}",
+        "go();"].join('\n'));
+    return f;
+}
+var WRAPPED = { WOC_CARPLAY_PATCHER: wrapper('carplay', CP), WOC_AAPD_PATCHER: wrapper('aapd', AA, true) };
+function calls() { try { return fs.readFileSync(CALLS, 'utf8').trim().split('\n').filter(Boolean); } catch (err) { return []; } }
+var OWN_NICE = fs.readFileSync('/proc/self/stat', 'utf8').split(') ')[1].split(' ')[16];
 
 (async function () {
     var p = patchd(ENV);
@@ -200,6 +245,58 @@ async function listening(p) { for (var t = 0; t < 10000 && p.out().indexOf('patc
     ok('patchd: the next start\'s read finds the same report and does not write it again', st1.ino === st0.ino && st1.mtimeMs === st0.mtimeMs);
     b.c.kill();
     await sleep(200);
+
+    /* a start's own read: by default well within the Store updater's first
+     * minute, carplay then aapd, each at nice 19; the app's read at the
+     * priority patchd runs at */
+    fs.unlinkSync(f);
+    fs.writeFileSync(CALLS, '');
+    var w = patchd(Object.assign({}, ENV, WRAPPED));
+    await listening(w);
+    var began = Date.now();
+    for (t = 0; t < 30000 && targetsIn() < 2; t += 100) await sleep(100);
+    var took = Date.now() - began;
+    ok('patchd: with no status asked, a start\'s report is there within 15 s (' + took + ' ms)', targetsIn() === 2 && took < 15000, w.out());
+    ok('patchd: that read runs carplay\'s patcher, then aapd\'s, each at nice 19', calls().join() === 'carplay status 19,aapd status 19', calls().join());
+    fs.writeFileSync(CALLS, '');
+    await askStatus();
+    ok('patchd: the app\'s read runs at patchd\'s own priority', calls().length > 0 && calls().every(function (l) { return l.split(' ')[2] === OWN_NICE; }), calls().join());
+    w.c.kill();
+    await sleep(200);
+
+    /* the status a connecting app gets while a read of aapd is in flight:
+     * it waits for that read and gets its state, not the one patchd
+     * started with */
+    fs.writeFileSync(HOLD, '');
+    fs.writeFileSync(CALLS, '');
+    var h = patchd(Object.assign({}, ENV, WRAPPED, { WOC_REPORT_AFTER_MS: '100' }));
+    await listening(h);
+    for (t = 0; t < 20000 && !calls().some(function (l) { return /^aapd status /.test(l); }); t += 50) await sleep(50);
+    var asked = askStatus(true), answered = null;
+    asked.then(function (m) { answered = m; });
+    await sleep(1500);
+    var early = answered;
+    fs.unlinkSync(HOLD);
+    var m = await asked;
+    ok('patchd: an app that connects during the start\'s aapd read gets its state once it ends', early === null && !!m.aa &&
+        /^not patchable/.test(m.aa.conflict || ''), JSON.stringify(early || m.aa));
+    h.c.kill();
+    await sleep(200);
+
+    /* status lines are read from their own lines: a report whose reason
+     * holds text shaped like them changes nothing */
+    var plainSt = patchd(Object.assign({}, ENV, WRAPPED));
+    await listening(plainSt);
+    var m0 = await askStatus();
+    plainSt.c.kill();
+    await sleep(200);
+    var inj = patchd(Object.assign({}, ENV, WRAPPED, { WOC_WRAP_INJECT: '1' }));
+    await listening(inj);
+    var m1 = await askStatus();
+    inj.c.kill();
+    await sleep(200);
+    ok('patchd: a report line holding status-shaped text leaves the CarPlay state as it is', m0.state === m1.state && m0.conflict === m1.conflict &&
+        m0.panel === m1.panel && m0.mode === m1.mode, JSON.stringify([m0.state, m0.conflict, m1.state, m1.conflict]));
 
     /* without component.json beside it: no report */
     fs.unlinkSync(f);

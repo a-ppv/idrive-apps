@@ -10,7 +10,8 @@
  * (entry):
  *
  *   {"target": "carplay" | "aapd", "target_v": the binary's version as its
- *    debug paths name it ("22.28.3"; null when they name none), "build":
+ *    debug paths name it ("22.28.3"; left out when they name none, or one
+ *    that is not 1 to 4 dotted numbers), "build":
  *    the first 16 hex digits of its GNU build-id (of its SHA-256 without
  *    one), "patchable": every edit the patch needs is found and verifies,
  *    "edits": {<edit>: applied | skipped | refused | other}, "reasons":
@@ -21,14 +22,15 @@
  *   refused   not found, or found but not verified
  *   other     the binary could not be read as a whole
  *
- * A reason is printable ASCII, at most MAX_REASON bytes.
+ * A reason is printable ASCII, at most MAX_REASON bytes, never empty.
  *
  * patchd keeps the last line of each target it reads in FILE, on tmpfs
- * (each status read, and one some minutes after each start, so every
- * start reports its builds whether or not the app is opened):
+ * (each status read, and patchd's own read shortly after each start, so
+ * every start reports its builds whether or not the app is opened):
  * {"tool": "waze-on-cluster", "v": the tool's version, "targets": [entry,
- * ...]}, 0644 in a folder 0755 whatever the umask, written by rename when
- * it changes (writer).
+ * ...]}, 0644 in a folder 0755 whatever the umask, written through a
+ * temporary file of the writing process (patchd and the install hooks may
+ * write at once) and renamed, only when it changes (writer).
  *
  * Node 8 on the unit. No dependencies. */
 var fs = require('fs');
@@ -39,16 +41,21 @@ var FILE = process.env.WOC_PATCH_REPORT || '/run/mgu-patches/' + TOOL + '.json';
 var MAX_REASON = 160;
 var RESULTS = ['applied', 'skipped', 'refused', 'other'];
 
-/* why as printable ASCII, at most MAX_REASON bytes. */
+/* why as printable ASCII, at most MAX_REASON bytes; never empty. */
 function reason(why) {
-    var s = String(why || 'no reason given').replace(/[–—]/g, '-').replace(/\s+/g, ' ').replace(/[^\x20-\x7e]/g, '_').trim();
-    return s.slice(0, MAX_REASON).trim();
+    var s = String(why || '').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').replace(/[^\x20-\x7e]/g, '_').trim();
+    return s.slice(0, MAX_REASON).trim() || 'no reason given';
 }
 
+/* The versions the Store's updater takes: 1 to 4 dotted numbers. */
+var TARGET_VERSION = /^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$/;
+
 /* The entry for `target`, whose locator read `loc` ({buildId, version}),
- * of SHA-256 `sha`: edits, [[name, result, why]] in the patch's order. */
+ * of SHA-256 `sha`: edits, [[name, result, why]] in the patch's order.
+ * target_v is left out for a version that is not TARGET_VERSION's. */
 function entry(target, loc, sha, edits, patchable) {
-    var out = { target: target, target_v: loc.version || null, build: (loc.buildId || sha).slice(0, 16), patchable: !!patchable, edits: {}, reasons: {} };
+    var out = { target: target, build: (loc.buildId || sha).slice(0, 16), patchable: !!patchable, edits: {}, reasons: {} };
+    if (TARGET_VERSION.test(loc.version || '')) out.target_v = loc.version;
     edits.forEach(function (e) {
         out.edits[e[0]] = e[1];
         if (e[1] !== 'applied') out.reasons[e[0]] = reason(e[2]);
@@ -95,7 +102,7 @@ function writer(dir, log) {
         targets[e.target] = e;
         var text = JSON.stringify({ tool: TOOL, v: v, targets: Object.keys(targets).sort().map(function (k) { return targets[k]; }) }) + '\n';
         if (text === written) return;
-        var tmp = FILE + '.tmp';
+        var tmp = FILE + '.' + process.pid + '.tmp';
         try {
             try { fs.mkdirSync(path.dirname(FILE)); fs.chmodSync(path.dirname(FILE), 0o755); } catch (err) { if (err.code !== 'EEXIST') throw err; }
             fs.writeFileSync(tmp, text);

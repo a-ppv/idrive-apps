@@ -99,14 +99,19 @@ else `skipped`; Android Auto is `patchable` only with every site of the
 four and the geometry applied. `patchd` keeps each target's last report in
 `/run/mgu-patches/waze-on-cluster.json`, `{"tool", "v", "targets": [...]}`
 with the tool's version from the `component.json` installed beside it,
-rewritten (by rename) only when it changes, also across a restart of
-`patchd` in the same boot; tmpfs, so nothing of it is written to the
-eMMC. Besides each status read, `patchd` reads both patches' state two
-minutes after its start, so every head-unit start reports its builds
-whether or not the app is opened; a read the app made since is taken as
-it is. The boot step is left as it is: it arms the plan already made
-without reading carplay or aapd, and the services' start never waits on
-a read of them. The Store's updater reads the file for its daily ping.
+written through a temporary file of the writing process and renamed, only
+when it changes, also across a restart of `patchd` in the same boot;
+tmpfs, so nothing of it is written to the eMMC. Besides each status read,
+`patchd` reads both patches' state 10 seconds after its start, so every
+head-unit start reports its builds whether or not the app is opened, well
+before the Store's updater sends its day's ping (with its first check, a
+minute after it starts). That read runs carplay's patcher, then aapd's
+(each holds about 200 MB while it reads), at nice 19, the lowest CPU
+priority, which an I/O scheduler that takes priorities turns into the
+lowest best-effort I/O priority. The boot step does not read carplay or
+aapd: it arms the plan already made, so the services' start never waits
+on a read of them. The Store's updater reads the file for its daily
+ping.
 
 **Any build is planned** whose sites are all found and pass every check:
 no list of builds decides whether it is patched, and the install arms it

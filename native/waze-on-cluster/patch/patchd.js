@@ -18,7 +18,7 @@
  * It applies no patch on its own. Each status read of a patcher also
  * leaves its build's patch report on tmpfs for the Store's usage
  * statistics (patch_report.js), and REPORT_AFTER_MS after its start it
- * reads both, so every start reports. Explicit
+ * reads both at the lowest priority, so every start reports. Explicit
  * capture commands go to the DLT capture service on its own socket; reading
  * logs does not change tracing mode. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
@@ -203,7 +203,7 @@ var inmem = require('./inmem.js');
 var patchReport = require('./patch_report.js');
 
 var HERE = __dirname;
-var PATCHER = path.join(HERE, 'carplay_patch.js');
+var PATCHER = process.env.WOC_CARPLAY_PATCHER || path.join(HERE, 'carplay_patch.js');
 var TARGET = process.env.WOC_CARPLAY || '/usr/bin/carplay';
 var FIFO = process.env.WOC_FIFO || '/run/waze-on-cluster/alt.h264';
 /* The local UDP sink for udp mode. Must match the render's udp_port
@@ -217,7 +217,7 @@ var LOGS_GROUP = process.env.WOC_PATCH_LOGS_GROUP || 'systemd-journal';
 var MOUNT = process.env.WOC_MOUNT || '/bin/mount';
 var PROC_MOUNTS = process.env.WOC_PROC_MOUNTS || '/proc/mounts';
 
-var AA_PATCHER = path.join(HERE, 'aapd_patch.js');
+var AA_PATCHER = process.env.WOC_AAPD_PATCHER || path.join(HERE, 'aapd_patch.js');
 var AAPD = process.env.WOC_AAPD || '/usr/bin/aapd';
 var AAPD_CONF = process.env.WOC_AAPD_CONF || '/etc/aapd.conf';
 /* The cluster coding the patchers read (coding.js). */
@@ -798,14 +798,14 @@ function writePending(t, action, run, extra) {
 /* The CarPlay state the edit lines of a patcher status say (status or
  * overlay): {state, mode, reason, res, safe, mapurl, panel, ours}. */
 function editState(text, known) {
-    var variant = /variant:\s+PATCHED -> IC_(HIGH|MID)/.exec(text);
-    var redirect = /sink:\s+REDIRECTED -> (\S+)/.exec(text);
+    var variant = /^variant:\s+PATCHED -> IC_(HIGH|MID)/m.exec(text);
+    var redirect = /^sink:\s+REDIRECTED -> (\S+)/m.exec(text);
     var sinkRedirected = !!redirect;
-    var sinkOriginal = /sink:\s+ORIGINAL/.test(text);
-    var selfstart = /selfstart:\s+SELF-START/.test(text);
-    var resMatch = /res:\s+PATCHED \(IC_HIGH advertises (\d+x\d+)/.exec(text);
-    var safeMatch = /res:\s+PATCHED \(IC_HIGH advertises [^,\n]*, safe (\d+x\d+) at (\d+),(\d+)\)/.exec(text);
-    var resOriginal = /res:\s+ORIGINAL/.test(text);
+    var sinkOriginal = /^sink:\s+ORIGINAL/m.test(text);
+    var selfstart = /^selfstart:\s+SELF-START/m.test(text);
+    var resMatch = /^res:\s+PATCHED \(IC_HIGH advertises (\d+x\d+)/m.exec(text);
+    var safeMatch = /^res:\s+PATCHED \(IC_HIGH advertises [^,\n]*, safe (\d+x\d+) at (\d+),(\d+)\)/m.exec(text);
+    var resOriginal = /^res:\s+ORIGINAL/m.test(text);
     /* The URL edits (map URL, ShowUI URL): 'map' (the phone asked for the
      * map alone, by both, or by the one of them the build has), 'outdated' (either in a form CarPlay's Patch button
      * replaces or completes: the URL with `?showETA=yes`, or one patched
@@ -839,7 +839,7 @@ function editState(text, known) {
         state = 'unknown';
         reason = 'resolution edit missing (older patch); CarPlay\'s Patch button applies it';
     }
-    else if (/variant:\s+ORIGINAL/.test(text) && sinkOriginal) state = 'original';
+    else if (/^variant:\s+ORIGINAL/m.test(text) && sinkOriginal) state = 'original';
     else state = 'unknown';
     return { state: state, mode: mode, reason: reason, res: res, safe: safe, safeDefault: safeDefault, mapurl: mapurl, panel: variant ? variant[1].toLowerCase() : null,
              ours: !!(variant || selfstart || resMatch || sinkRedirected) };
@@ -878,16 +878,36 @@ function cacheHit(t, entry) {
 /* Each status read's patch report, for the Store's usage statistics
  * (patch_report.js): on tmpfs, rewritten only when it changes. */
 var publishReport = patchReport.writer(HERE, function (m) { log(m); });
-/* When a start reads both patches' state for the report, whether or not
- * the app asks for a status: after the head unit's start has settled. A
- * read the app made since is taken as it is (statusStatKey's cache). */
-var REPORT_AFTER_MS = parseInt(process.env.WOC_REPORT_AFTER_MS, 10) || 120000;
+/* Every start reads both patches' state for the report, whether or not the
+ * app asks for a status, REPORT_AFTER_MS after patchd starts: well before
+ * the Store's updater can send its day's ping (its first check, a minute
+ * after it starts, sends it), so the ping carries this start's report. So
+ * as not to load the head unit's start, that read runs carplay's patcher,
+ * then aapd's (each holds about 200 MB while it reads), at the lowest CPU
+ * priority (lowly), which an I/O scheduler that takes priorities turns
+ * into the lowest best-effort I/O priority. An app that asks meanwhile
+ * waits for that read. */
+var REPORT_AFTER_MS = parseInt(process.env.WOC_REPORT_AFTER_MS, 10) || 10000;
+/* A read at the lowest priority may wait for the busy start: it is given
+ * this long. */
+var LOW_TIMEOUT_MS = 60000;
+/* [file, args] that run `file args` at nice 19: the shell renices itself,
+ * then execs it. */
+function lowly(file, args) {
+    return ['/bin/sh', ['-c', 'renice -n 19 -p $$ >/dev/null 2>&1; exec "$0" "$@"', file].concat(args)];
+}
+/* execFile for a patcher read: low, at the lowest priority (lowly). */
+function patcherRead(args, low, ms, cb) {
+    var c = low ? lowly(process.execPath, args) : [process.execPath, args];
+    return cp.execFile(c[0], c[1], { timeout: tmo(low ? Math.max(ms, LOW_TIMEOUT_MS) : ms) }, cb);
+}
 
 /* Read the patcher's state of the target binary. Only one hashing subprocess
  * runs at a time; a caller that arrives while one is in flight gets that
  * read's state. When `fresh` is false, a cached read whose watched files and
- * running PID have not changed is returned without spawning a subprocess. */
-function readState(cb, fresh) {
+ * running PID have not changed is returned without spawning a subprocess.
+ * `low`: at the lowest priority (patcherRead). */
+function readState(cb, fresh, low) {
     if (fresh === false) {
         var hit = cacheHit(CP, cpCache);
         if (hit) { cb(hit); return; }
@@ -895,14 +915,14 @@ function readState(cb, fresh) {
     if (statusWaiters) { statusWaiters.push(cb); return; }
     statusWaiters = [cb];
     var keyBefore = statusStatKey(CP);
-    cp.execFile(process.execPath, [PATCHER, 'status', '--target', TARGET, '--kombi', KOMBI], { timeout: tmo(15000) }, function (err, out) {
+    patcherRead([PATCHER, 'status', '--target', TARGET, '--kombi', KOMBI], low, 15000, function (err, out) {
         var text = (out || '') + '';
         publishReport(patchReport.parse(text));
-        var known = /known:\s+NO/.test(text) ? false : true;
-        var unknownWhy = /known:\s+NO — (.*)/.exec(text);
-        var pristine = /known:\s+yes, pristine/.test(text);
+        var known = /^known:\s+NO/m.test(text) ? false : true;
+        var unknownWhy = /^known:\s+NO — (.*)$/m.exec(text);
+        var pristine = /^known:\s+yes, pristine/m.test(text);
         var restorable = /^restorable:\s+yes$/m.test(text);
-        var backup = /backup:\s+(\S+)/.exec(text);
+        var backup = /^backup:\s+(\S+)/m.exec(text);
         var coding = codingOf((/^coding:\s+(.*)$/m.exec(text) || [])[1]);
         var foreign = /^foreign:\s+yes$/m.test(text);
         var hasBackup = !!backup && backup[1] !== 'none';
@@ -949,7 +969,7 @@ function readState(cb, fresh) {
                         ours: es.ours, foreign: foreign, unreadable: !!(err && !text),
                         complete: !err && /^end:\s+complete$/m.test(text), _pid: 0 };
         st.diskConflict = conflict;
-        inmemOverlay(CP, st, function () {
+        inmemOverlay(CP, st, low, function () {
             if (!st.unreadable && statusStatKey(CP) === keyBefore) cpCache = { st: st, key: keyBefore, pid: st._pid || 0 };
             var waiters = statusWaiters;
             statusWaiters = null;
@@ -967,7 +987,7 @@ function readState(cb, fresh) {
  * running the patch, the removal waiting. st[t.svc]: deferred while a
  * change waits. */
 var unusable = {};
-function inmemOverlay(t, st, cb) {
+function inmemOverlay(t, st, low, cb) {
     var rec = inmem.readRecord(t.name), cur = inmem.current(t.name);
     /* A migration's record that has not adopted the file yet: the file's
      * own state is what runs. An earlier release's Remove patch left the
@@ -997,7 +1017,7 @@ function inmemOverlay(t, st, cb) {
         }
         var args = t === AA ? ['overlay'].concat(AA_FILES, ['--plan', inmem.paths('aapd').plan, '--conf-copy', inmem.paths('aapd').copies[0].state])
             : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan];
-        cp.execFile(process.execPath, [t.patcher].concat(args), { timeout: tmo(15000) }, function (err, out) {
+        patcherRead([t.patcher].concat(args), low, 15000, function (err, out) {
             var text = (out || '') + '';
             if (err || !/^overlay:\s+ok$/m.test(text)) {
                 st.state = 'unknown';
@@ -1085,19 +1105,21 @@ function aaPlanRev(rec) { return rec.v >= 2 && Array.isArray(rec.edits) && rec.e
 /* The Android Auto patch as aapd_patch.js status reads it: { state:
  * original | patched | unknown | absent, reason, conflict, pending, dpi (the
  * density on disk), density (the chosen one), restorable, backup, known,
- * binary }. Only one read runs at a time; a caller meanwhile gets the last,
- * or with fresh, a read that starts after it (one an operation takes, so
- * nothing read before its command arrived decides it). */
+ * binary }. Only one read runs at a time; a caller meanwhile gets that
+ * read's state, or with fresh, a read that starts after it (one an
+ * operation takes, so nothing read before its command arrived decides it).
+ * `low`: at the lowest priority (patcherRead). */
 var aaState = { state: 'unknown', density: aaDensity(), card: aaCard() };
 var aaInFlight = false;
+var aaWaiters = [];   /* callers of the read in flight */
 var aaFresh = [];     /* callers waiting for a read that starts after the one in flight */
-function readAaState(cb, fresh) {
+function readAaState(cb, fresh, low) {
     if (fresh === false) {
         var hit = cacheHit(AA, aaCache);
         if (hit) { cb(hit); return; }
     }
     if (aaInFlight) {
-        if (fresh) aaFresh.push(cb); else cb(aaState);
+        (fresh ? aaFresh : aaWaiters).push(cb);
         return;
     }
     aaInFlight = true;
@@ -1107,10 +1129,11 @@ function readAaState(cb, fresh) {
         aaState = st;
         if (!st.unreadable && statusStatKey(AA) === keyBefore) aaCache = { st: st, key: keyBefore, pid: st._pid || 0 };
         cb(st);
+        aaWaiters.splice(0).forEach(function (w) { w(st); });
         var waiting = aaFresh.splice(0);
         if (waiting.length) readAaState(function (next) { waiting.forEach(function (w) { w(next); }); }, true);
     }
-    cp.execFile(process.execPath, [AA_PATCHER, 'status', '--target', AAPD, '--conf', AAPD_CONF, '--kombi', KOMBI], { timeout: tmo(15000) }, function (err, out, errOut) {
+    patcherRead([AA_PATCHER, 'status', '--target', AAPD, '--conf', AAPD_CONF, '--kombi', KOMBI], low, 15000, function (err, out, errOut) {
         var text = (out || '') + '';
         publishReport(patchReport.parse(text));
         function get(k) { var m = new RegExp('^' + k + ':\\s+(.*)$', 'm').exec(text); return m ? m[1] : ''; }
@@ -1161,7 +1184,7 @@ function readAaState(cb, fresh) {
             st.state = 'unknown'; st.reason = pending.reason; st.aapd = 'deferred'; st.pending = pending.action || 'apply'; st.pendingBy = pending.by;
             st.run = pending.run;
         }
-        inmemOverlay(AA, st, function () { done(st); });
+        inmemOverlay(AA, st, low, function () { done(st); });
     });
 }
 /* The conflict of a coding a status read (codingOf: its name, or null when
@@ -2979,7 +3002,7 @@ function main() {
         followCarplayJournal();
         followDlt();
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
-        setTimeout(function () { readState(function () {}, false); readAaState(function () {}, false); }, REPORT_AFTER_MS);
+        setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);
         /* The capture's state each second while a client is connected or a
          * capture may be open (for dltRetryNow); broadcast only when the state
          * changes or to a newly connected client. */
