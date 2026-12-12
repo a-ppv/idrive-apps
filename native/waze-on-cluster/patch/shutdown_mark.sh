@@ -18,12 +18,12 @@
 # 2, status 9; an oom-kill stays failed), which its watcher takes for no
 # crash either: aapd.service has no SuccessExitStatus=SIGKILL, as
 # carplay.service's drop-in gives carplay. It writes nothing for a service
-# whose state cannot be read within WAIT seconds, and always exits 0, so it
-# never holds up the remount.
+# whose state cannot be read within WAIT seconds, and queries both services in parallel
+# so the remount waits for only one timeout.
 DIR=${WOC_STATE_DIR:-/var/opt/waze-on-cluster}
 BOOT_ID=${WOC_BOOT_ID:-/proc/sys/kernel/random/boot_id}
 SYSTEMCTL=${WOC_SYSTEMCTL:-systemctl}
-WAIT=${WOC_MARK_WAIT:-3}
+WAIT=${WOC_MARK_WAIT:-0.5}
 SIN=${WOC_SIN_DIR:-/var/opt/public/sin}
 UPTIME=${WOC_UPTIME:-/proc/uptime}
 PROC_STAT=${WOC_PROC_STAT:-/proc/stat}
@@ -54,9 +54,14 @@ mark() {
   out="$RUN/woc-$2.$$.show"
   "$SYSTEMCTL" show "$1" -p ActiveState -p Result -p ExecMainCode -p ExecMainStatus -p ExecMainStartTimestampMonotonic > "$out" 2>/dev/null &
   pid=$!
-  ( sleep "$WAIT"; kill "$pid" 2>/dev/null ) &
+  (
+    trap 'kill "$timer" 2>/dev/null; exit 0' TERM
+    sleep "$WAIT" & timer=$!
+    wait "$timer"
+    kill -KILL "$pid"
+  ) >/dev/null 2>&1 &
   guard=$!
-  wait "$pid"
+  wait "$pid" 2>/dev/null
   status=$?
   kill "$guard" 2>/dev/null
   [ "$status" -eq 0 ] || { rm -f "$out"; return; }
@@ -82,6 +87,8 @@ mark() {
   printf '%s %s%s%s up %s\n' "$boot" "$state" "$crash" "$ran" "$up" > "$DIR/$2.tmp" && mv -f "$DIR/$2.tmp" "$DIR/$2"
 }
 
-mark carplay.service shutdown
+mark carplay.service shutdown &
+carplay=$!
 mark aapd.service shutdown-aapd sigkill
+wait "$carplay"
 exit 0

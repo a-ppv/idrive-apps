@@ -2467,7 +2467,9 @@ function runMark(show, opts) {
     fs.writeFileSync(path.join(dir, 'uptime'), (opts.uptime || '125.50') + ' 300.00\n');
     fs.writeFileSync(path.join(dir, 'stat'), 'cpu 1 2 3\nbtime ' + Math.floor(Date.now() / 1000 - parseFloat(opts.uptime || '125.50')) + '\n');
     const sc = path.join(dir, 'systemctl');
-    fs.writeFileSync(sc, '#!/bin/sh\n' + (show === null ? 'exit 1\n' : show === 'hang' ? 'exec sleep 30\n' : 'printf "%s\\n" "' + show.join('" "') + '"\n'), { mode: 0o755 });
+    const hang = 'trap "" TERM\nexec sleep 30\n';
+    const slow = opts.hang ? 'if [ "$2" = "' + opts.hang + '" ]; then\n' + hang + 'fi\n' : '';
+    fs.writeFileSync(sc, '#!/bin/sh\n' + slow + (show === null ? 'exit 1\n' : show === 'hang' ? hang : 'printf "%s\\n" "' + show.join('" "') + '"\n'), { mode: 0o755 });
     const state = path.join(dir, 'state');
     if (!opts.noDir) fs.mkdirSync(state);
     const sin = path.join(dir, 'sin');
@@ -2478,11 +2480,14 @@ function runMark(show, opts) {
         fs.writeFileSync(f, '<x/>');
         if (i.ageS) { const t = Date.now() / 1000 - i.ageS; fs.utimesSync(f, t, t); }
     });
-    const t0 = Date.now();
+    const t0 = process.hrtime();
     const r = cp.spawnSync('sh', [MARK_SH], { env: Object.assign({}, process.env, { WOC_STATE_DIR: state, WOC_BOOT_ID: path.join(dir, 'boot_id'), WOC_RUN_DIR: dir,
-        WOC_SYSTEMCTL: sc, WOC_MARK_WAIT: '1', WOC_SIN_DIR: sin, WOC_UPTIME: path.join(dir, 'uptime'), WOC_PROC_STAT: path.join(dir, 'stat') }), stdio: 'ignore' });
+        WOC_SYSTEMCTL: sc, WOC_MARK_WAIT: '', WOC_SIN_DIR: sin, WOC_UPTIME: path.join(dir, 'uptime'), WOC_PROC_STAT: path.join(dir, 'stat') }), stdio: 'ignore' });
     const read = (f) => { try { return fs.readFileSync(path.join(state, f), 'utf8'); } catch (e) { return null; } };
-    if (opts.ms) opts.ms.v = Date.now() - t0;
+    if (opts.ms) {
+        const elapsed = process.hrtime(t0);
+        opts.ms.v = elapsed[0] * 1000 + elapsed[1] / 1e6;
+    }
     return { status: r.status, mark: read('shutdown'), aa: read('shutdown-aapd') };
 }
 
@@ -2497,8 +2502,10 @@ test('shutdown_mark.sh records running, failed or stopped, and nothing it cannot
     assert.deepStrictEqual(runMark(null), { status: 0, mark: null, aa: null });
     assert.deepStrictEqual(runMark(up, { noDir: true }), { status: 0, mark: null, aa: null });
     const ms = {};
-    assert.strictEqual(runMark('hang', { ms }).mark, null, 'a hung systemctl writes nothing');
-    assert(ms.v < 5000, 'and holds the remount up WAIT seconds at most: ' + ms.v);
+    assert.deepStrictEqual(runMark('hang', { ms }), { status: 0, mark: null, aa: null });
+    assert(ms.v < 950, 'both hung queries share one half-second wait: ' + ms.v);
+    assert.deepStrictEqual(runMark(up, { hang: 'carplay.service' }), { status: 0, mark: null, aa: 'boot-X running up 125\n' });
+    assert.deepStrictEqual(runMark(up, { hang: 'aapd.service' }), { status: 0, mark: 'boot-X running up 125\n', aa: null });
 });
 
 test('shutdown_mark.sh adds crash for a restart recmgr or crashhandler asked for this boot, not for an older record', () => {
