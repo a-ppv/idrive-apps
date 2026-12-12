@@ -109,10 +109,9 @@ before the Store's updater sends its day's ping (with its first check, a
 minute after it starts). That read runs carplay's patcher, then aapd's
 (each holds about 200 MB while it reads), at nice 19, the lowest CPU
 priority, which an I/O scheduler that takes priorities turns into the
-lowest best-effort I/O priority. The boot step does not read carplay or
-aapd: it arms the plan already made, so the services' start never waits
-on a read of them. The Store's updater reads the file for its daily
-ping.
+lowest best-effort I/O priority. The boot step writes no report: with a
+plan already made it arms that plan without reading carplay or aapd, and
+it reads them only to make a plan still to make ("In memory"). The Store's updater reads the file for its daily ping.
 
 **Any build is planned** whose sites are all found and pass every check:
 no list of builds decides whether it is patched, and the install arms it
