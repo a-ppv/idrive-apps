@@ -15,7 +15,9 @@
  * only when recmgr loaded its restart entry this boot and systemd loaded the
  * tool's drop-in for it (restartBlocked), else at the next head-unit start;
  * aapd's change always waits for the next head-unit start.
- * It applies no patch on its own. Explicit
+ * It applies no patch on its own. Each status read of a patcher also
+ * leaves its build's patch report on tmpfs for the Store's usage
+ * statistics (patch_report.js). Explicit
  * capture commands go to the DLT capture service on its own socket; reading
  * logs does not change tracing mode. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
@@ -197,6 +199,7 @@ var headUnit = require('./head_unit.js');
 var record = require('./patch_record.js');
 var wifiBand = require('./wifi_band.js');
 var inmem = require('./inmem.js');
+var patchReport = require('./patch_report.js');
 
 var HERE = __dirname;
 var PATCHER = path.join(HERE, 'carplay_patch.js');
@@ -871,6 +874,10 @@ function cacheHit(t, entry) {
     return entry.st;
 }
 
+/* Each status read's patch report, for the Store's usage statistics
+ * (patch_report.js): on tmpfs, rewritten only when it changes. */
+var publishReport = patchReport.writer(HERE, function (m) { log(m); });
+
 /* Read the patcher's state of the target binary. Only one hashing subprocess
  * runs at a time; a caller that arrives while one is in flight gets that
  * read's state. When `fresh` is false, a cached read whose watched files and
@@ -885,6 +892,7 @@ function readState(cb, fresh) {
     var keyBefore = statusStatKey(CP);
     cp.execFile(process.execPath, [PATCHER, 'status', '--target', TARGET, '--kombi', KOMBI], { timeout: tmo(15000) }, function (err, out) {
         var text = (out || '') + '';
+        publishReport(patchReport.parse(text));
         var known = /known:\s+NO/.test(text) ? false : true;
         var unknownWhy = /known:\s+NO — (.*)/.exec(text);
         var pristine = /known:\s+yes, pristine/.test(text);
@@ -1099,6 +1107,7 @@ function readAaState(cb, fresh) {
     }
     cp.execFile(process.execPath, [AA_PATCHER, 'status', '--target', AAPD, '--conf', AAPD_CONF, '--kombi', KOMBI], { timeout: tmo(15000) }, function (err, out, errOut) {
         var text = (out || '') + '';
+        publishReport(patchReport.parse(text));
         function get(k) { var m = new RegExp('^' + k + ':\\s+(.*)$', 'm').exec(text); return m ? m[1] : ''; }
         var st = { state: 'unknown', reason: null, conflict: null, dpi: null, density: aaDensity(), card: aaCard(), restorable: /^yes$/.test(get('restorable')),
                    complete: !err && /^end:\s+complete$/m.test(text) };

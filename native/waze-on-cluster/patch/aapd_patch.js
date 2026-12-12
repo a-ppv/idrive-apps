@@ -56,7 +56,7 @@
  * plan is refused on a head unit that refuses our parts (head_unit.js);
  * revert works on any.
  *
- *   aapd_patch.js status  [--target <aapd>] [--conf <aapd.conf>] [--kombi <dir> | --coding-from <file>]
+ *   aapd_patch.js status  [--target <aapd>] [--conf <aapd.conf>] [--kombi <dir> | --coding-from <file>]   (its report: line, patch_report.js)
  *   aapd_patch.js probe   [<file>] [--target <aapd>]
  *   aapd_patch.js plan    --out <plan> --conf-out <aapd.conf copy> [--dpi <n>] [--card shown|hidden] [--target ...] [--conf ...] [--kombi ...]
  *   aapd_patch.js overlay --plan <plan> [--conf-copy <file>] [--target ...] [--conf ...]
@@ -84,6 +84,7 @@ var cpLocate = require('./carplay_locate.js'), buildId = cpLocate.buildId;
 var headUnit = require('./head_unit.js');
 var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
+var report = require('./patch_report.js');
 
 /* The shipped bytes of builds an earlier release of this tool patched in
  * the file, by GNU build-id (aapd 22.39.3 of MGU P18_23w44.2-1-3). What it
@@ -334,6 +335,17 @@ function geometryText(cur, b) {
 
 function line(k, v) { process.stdout.write((k + ':                ').slice(0, 17) + v + '\n'); }
 
+/* The build's patch state for the usage statistics (patch_report.js):
+ * every site, the four of EDITS required. */
+function reportOf(c) {
+    return report.entry('aapd', c.loc, c.sha256, SITES.map(function (e) {
+        var s = c.loc[e[0]], name = siteName(e);
+        if (!c.loc.elf || !s) return [name, 'other', c.loc.reason];
+        if (s.ok) return [name, 'applied'];
+        return [name, EDITS.indexOf(e) >= 0 ? 'refused' : 'skipped', s.reason];
+    }), !c.bad.length);
+}
+
 function cmdStatus(t) {
     var buf = readOr(t.target);
     if (!buf) die('cannot read ' + t.target);
@@ -343,6 +355,7 @@ function cmdStatus(t) {
     line('sha256', c.sha256);
     line('build-id', c.loc.buildId || 'none');
     line('version', c.loc.version || 'unknown');
+    line('report', JSON.stringify(reportOf(c)));
     line('conf', t.conf);
     line('coding', coding.statusText(cd));
     var why = notRestorable(us);

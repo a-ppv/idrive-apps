@@ -97,7 +97,7 @@
  *
  * Node 8.16.2 on the unit, no dependencies.
  *
- *   carplay_patch.js status  [--target <file>] [--kombi <dir>]
+ *   carplay_patch.js status  [--target <file>] [--kombi <dir>]   (its report: line, patch_report.js)
  *   carplay_patch.js probe   [<file>]
  *   carplay_patch.js plan    --panel high|mid [--sink <url> | --capture <fifo>] [--res WxH|stock] [--safe WxH+X+Y|full] --out <file> [--target <file>] [--kombi <dir>] [--unproven]
  *   carplay_patch.js overlay --plan <file> [--target <file>]
@@ -118,6 +118,7 @@ var locator = require('./carplay_locate.js');
 var headUnit = require('./head_unit.js');
 var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
+var report = require('./patch_report.js');
 
 function latin1(s) { return Buffer.from(s, 'latin1').toString('hex'); }
 
@@ -406,9 +407,22 @@ function header(target, buf, c) {
     line('version', c.loc.version || 'unknown');
 }
 
+/* The build's patch state for the usage statistics (patch_report.js):
+ * every edit classify reads, the first four required. */
+function reportOf(buf, c) {
+    var names = c.ok ? Object.keys(c).filter(function (k) { return c[k] && typeof c[k].state === 'string'; }) : EDITS;
+    return report.entry('carplay', c.loc, sha256(buf), names.map(function (e) {
+        var s = c.ok ? c[e] : null;
+        if (!s) return [e, 'other', c.reason];
+        if (s.state === 'unknown' || (s.state === 'absent' && EDITS.indexOf(e) >= 0)) return [e, 'refused', s.reason];
+        return s.state === 'absent' ? [e, 'skipped', s.reason] : [e, 'applied'];
+    }), c.ok && !unrecognised(c).length);
+}
+
 function cmdStatus(target, kombiDir) {
     var buf = readTarget(target), c = classify(buf), cd = coding.readSettled(kombiDir);
     header(target, buf, c);
+    line('report', JSON.stringify(reportOf(buf, c)));
     line('coding', coding.statusText(cd));
     var p;
     try { p = restorePlan(target, buf, c); } catch (e) { p = { err: e.message }; }

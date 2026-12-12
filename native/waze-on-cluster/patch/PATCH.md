@@ -77,6 +77,24 @@ part that differs: a loaded segment (`loaded segment 1 (r-x, file
 build).
 `collect-logs.sh` includes its output.
 
+**Patch report.** `status` also prints one `report:` line
+(`patch_report.js`), the build's patch state for the Store's anonymous
+usage statistics: the target (`carplay`, or `aapd` for Android Auto's
+patcher), the version its debug source paths name, the first 16 hex
+digits of its GNU build-id (of its SHA-256 without one), `patchable`, and
+each edit's result: `applied` (found and verified), `skipped` (an
+optional edit the build lacks: the map URL, the ShowUI URL, Android
+Auto's ready start), `refused` (not found or not verified) or `other`
+(the file is not an ELF the locator reads), with the reason for each edit
+not applied, printable ASCII, at most 160 bytes. Every edit the
+classifier reads is reported, so a new edit is reported as soon as it
+classifies; Android Auto's are aapd's sites (`gate`, `selfstart-call`,
+`selfstart-guard`, `screen`, `readystart`). `patchd` keeps each target's last report in
+`/run/mgu-patches/waze-on-cluster.json`, `{"tool", "v", "targets": [...]}`
+with the tool's version from the `component.json` installed beside it,
+rewritten (by rename) only when it changes; tmpfs, so nothing of it is
+written to the eMMC. The Store's updater reads it for its daily ping.
+
 **Any build is planned** whose sites are all found and pass every check:
 no list of builds decides whether it is patched, and the install arms it
 as it arms any other. Since two edits run at every CarPlay start (below),

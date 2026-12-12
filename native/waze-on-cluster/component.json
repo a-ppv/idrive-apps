@@ -124,6 +124,11 @@
       "mode": "0644"
     },
     {
+      "path": "patch_report.js",
+      "from": "patch/patch_report.js",
+      "mode": "0644"
+    },
+    {
       "path": "file_mode.js",
       "from": "patch/file_mode.js",
       "mode": "0644"
