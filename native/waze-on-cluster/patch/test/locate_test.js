@@ -181,6 +181,51 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     ok('max FPS (the getter\'s failure call reaching the end of the file): refused, the other edits found', !err && loc.ok && loc.showui.ok &&
         loc.fps.reason === 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call outside the code)', err || json(loc.fps));
 })();
+/* The getter's failure call reaching the last bytes of the code, too
+ * short for a PLT stub, and a bnd-prefixed direct call: each refused with
+ * its own reason. */
+(function () {
+    var s = synthetic.build({ fpsGuard: true }), b = Buffer.from(s.buf), at = s.at.fpsGuardCall, loc = null, err = null;
+    var exec = locator.elf.parseElf(b).exec;
+    b.writeInt32LE(exec.end - 3 - (at + 5), at + 1);
+    try { loc = locator.locate(b); } catch (e) { err = e.message; }
+    ok('max FPS (the getter\'s failure call reaching the last bytes of the code): refused, the other edits found', !err && loc.ok && loc.showui.ok &&
+        loc.fps.reason === 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call too near the end of the code for a PLT stub)', err || json(loc.fps));
+    loc = locator.locate(synthetic.build({ fpsGuard: true, fpsGuardBnd: true }).buf);
+    ok('max FPS (the getter\'s failure call bnd-prefixed): refused as a prefixed call', loc.ok &&
+        loc.fps.reason === 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a prefixed call, not a PLT call)', json(loc.fps));
+})();
+/* rbp not followed from rsp: the site found; a store indexed by rbp then
+ * refused. */
+(function () {
+    var s = synthetic.build({ fpsFrameFromRdi: true }), loc = locator.locate(s.buf);
+    ok('max FPS (rbp set from another register): found where it is, stock', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'stock', json(loc.fps));
+    loc = locator.locate(synthetic.build({ fpsFrameFromRdi: true, fpsStoreByRbp: true }).buf);
+    ok('max FPS (a store indexed by rbp, the stack not followed): refused', loc.ok &&
+        loc.fps.reason === 'max FPS: the cluster display builder\'s max FPS not found: a store indexed by rbp before it is loaded into ecx', json(loc.fps));
+})();
+/* The short-branch search before the first function of the table, and with
+ * no table: the code there is read byte by byte, and the functions in reach
+ * decoded each from its start. */
+(function () {
+    var SIZE = 0x2000, VA = 0x400000;
+    function image(starts, fill) {
+        var b = Buffer.alloc(SIZE, 0x90);
+        fill(b);
+        var im = new locator.elf.Image(b, { load: [{ off: 0, va: VA, size: SIZE, flags: 5 }], exec: { off: 0, end: SIZE }, eh: null });
+        im.starts = starts.map(function (o) { return VA + o; });
+        return im;
+    }
+    var im = image([], function (b) { b[0x1000 - 129] = 0xb8; b[0x1000 - 128] = 0xeb; b[0x1000 - 127] = 0x7e; });
+    ok('branchesInto, no function table: a short jmp behind a mov\'s first byte found', json(im.branchesInto(0x1000, 0x1006, true)) === json([{ at: 0x1000 - 128, to: 0x1000 }]), json(im.branchesInto(0x1000, 0x1006, true)));
+    im = image([0xfc0, 0x1020], function (b) { b[0xfbf] = 0xb8; b[0xfc0] = 0xeb; b[0xfc1] = 0x3e; });
+    ok('branchesInto, the first function in reach: its short jmp found from its start', json(im.branchesInto(0x1000, 0x1006, true)) === json([{ at: 0xfc0, to: 0x1000 }]), json(im.branchesInto(0x1000, 0x1006, true)));
+    im = image([0xfc0, 0x1020, 0x1100], function (b) {
+        b.set([0xb8, 0xeb, 0xe6, 0, 0], 0x1018);     /* mov eax,0xe6eb */
+        b.set([0xb8, 0, 0, 0, 0], 0x1083);           /* a mov across the end of the reach */
+    });
+    ok('branchesInto, functions after the first decoded: no branch read from a mov\'s immediate', json(im.branchesInto(0x1001, 0x1006, true, [0x1000, 0x1007])) === '[]', json(im.branchesInto(0x1001, 0x1006, true, [0x1000, 0x1007])));
+})();
 (function () {
     var s = synthetic.build({}), b = Buffer.from(s.buf);
     b.writeUInt32LE(60, s.at.fpsSite + 1); b[s.at.fpsSite] = 0xb8; b[s.at.fpsSite + 5] = 0x66; b[s.at.fpsSite + 6] = 0x90;

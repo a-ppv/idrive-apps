@@ -41,7 +41,8 @@
  *           fpsGetterBranch, fpsJumpedInto, fpsShortJumpedInto, fpsStoreDisp32,
  *           fpsStoreWide, fpsRbpMoved, fpsImmBytes, fpsStoreThrough,
  *           fpsBelowRsp, fpsStoreIndexed, fpsLeaIndexed, fpsLeaInterior,
- *           fpsMovssBeside, fpsRspRedZone, fpsRspLeave, fpsGuardGot, relocFps })
+ *           fpsMovssBeside, fpsRspRedZone, fpsRspLeave, fpsGuardGot, fpsGuardBnd,
+ *           fpsFrameFromRdi, fpsStoreByRbp, relocFps })
  *     -> { buf, at: the offsets and values the locator should report }
  */
 'use strict';
@@ -177,12 +178,14 @@ function build(o) {
     label('fpsGetter.lea'); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     if (o.fpsGuard) {
         label('fpsGetter.fail');
+        if (o.fpsGuardBnd) b(0xf2);                             /* bnd call */
         if (o.fpsGuardGot) { b(0xff, 0x15); rel('got.guard', 4); } else call(guardImport ? 'plt.guard' : 'fpsGetter2');
     }
     fn('fpsGetter2'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps2'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     fn('dispCfg'); b(0xc3);
     var FRAME = [0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x20];   /* push rbp ; mov rbp,rsp ; sub rsp,0x20 */
-    fn('info'); b.apply(null, FRAME); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
+    /* with fpsFrameFromRdi, rbp from rdi: the stack is not followed through it */
+    fn('info'); b.apply(null, o.fpsFrameFromRdi ? [0x55, 0x48, 0x89, 0xfd, 0x48, 0x83, 0xec, 0x20] : FRAME); call('ctor'); getters.forEach(function (g) { b(0x48, 0x89, 0xdf); call(g[0]); });
     /* call getter ; mov eax,[rax] (or the patched mov eax,30 ; xchg ax,ax) ;
      * mov [rbp-0x10],eax ; mov ecx,[rbp-0x10] ; call dispCfg, and between
      * the spill and the load the instructions the options name */
@@ -203,6 +206,7 @@ function build(o) {
     if (o.fpsStoreIndexed) b(0x89, 0x44, 0x8d, 0xe0);       /* mov [rbp+rcx*4-0x20],eax */
     if (o.fpsLeaIndexed) b(0x48, 0x8d, 0x7c, 0x8d, 0xe0);   /* lea rdi,[rbp+rcx*4-0x20] */
     if (o.fpsLeaInterior) b(0x48, 0x8d, 0x7d, 0xf1);        /* lea rdi,[rbp-0x0f] */
+    if (o.fpsStoreByRbp) b(0x89, 0x54, 0x29, 0xf0);       /* mov [rcx+rbp-0x10],edx */
     if (o.fpsMovssBeside) b(0xf3, 0x0f, 0x11, 0x45, 0xec);  /* movss [rbp-0x14],xmm0: the 4 bytes below the slot */
     if (o.fpsRspRedZone) call('check');                     /* a call over the slot at rsp-0x10 */
     if (o.fpsRspLeave) b(0xc9);                             /* leave */

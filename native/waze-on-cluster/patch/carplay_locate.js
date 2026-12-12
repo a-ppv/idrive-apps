@@ -158,8 +158,8 @@ Image.prototype.flow = function (fn) {
  * asked about, or the site the caller reads in two halves, which may hold
  * a write cut short): each function in reach decoded from its start up to
  * the hole and from the hole's end on, and a piece that does not decode in
- * a row (or code outside the function table) read with every byte as a
- * possible start. */
+ * a row, or code before the first function of the table, read with every
+ * byte as a possible start. */
 Image.prototype.branchesInto = function (lo, hi, calls, hole) {
     var buf = this.buf, end = this.exec.end, out = [];
     for (var p = this.exec.off; p + 5 <= end; p++) {
@@ -171,8 +171,8 @@ Image.prototype.branchesInto = function (lo, hi, calls, hole) {
     }
     var h0 = Math.min(lo, hole ? hole[0] : lo), h1 = Math.max(hi + 1, hole ? hole[1] : hi + 1);
     var from = Math.max(this.exec.off, lo - 129), to = Math.min(end, hi + 127);
-    function scanPiece(a, b) {
-        var ins = linear(buf, a, b);
+    function scanPiece(a, b, decode) {
+        var ins = decode ? linear(buf, a, b) : null;
         if (ins) ins.forEach(function (x) {
             if ((x.i.kind === 'jmp' || x.i.kind === 'jcc') && x.i.to >= lo && x.i.to <= hi && x.at >= from && x.at < to) out.push({ at: x.at, to: x.i.to });
         });
@@ -183,11 +183,12 @@ Image.prototype.branchesInto = function (lo, hi, calls, hole) {
             if (t2 >= lo && t2 <= hi) out.push({ at: q, to: t2 });
         }
     }
+    var first = this.starts.length ? this.off(this.starts[0]) : null;
     for (p = from; p < to;) {
-        var fn = this.func(p), a = fn ? fn.off : p, b = fn ? fn.end : to;
+        var fn = this.func(p), a = fn ? fn.off : p, b = fn ? fn.end : first !== null && first > p && first < to ? first : to;
         if (b <= p) b = p + 1;
-        if (a < h0) scanPiece(a, Math.min(b, h0));
-        if (b > h1) scanPiece(Math.max(a, h1), b);
+        if (a < h0) scanPiece(a, Math.min(b, h0), !!fn);
+        if (b > h1) scanPiece(Math.max(a, h1), b, !!fn);
         p = b;
     }
     return out;
@@ -1070,6 +1071,7 @@ function fpsUse(im, fn, ins, k) {
         function stackAt() { return st || (st = stack() && flow.at(x.at)); }
         if (xm.index >= 0) {
             if (xm.base === base) return kind + ' indexed off ' + (base === 5 ? 'rbp' : 'rsp');
+            if (xm.index === base) return kind + ' indexed by ' + (base === 5 ? 'rbp' : 'rsp');
             if (!stackAt()) return kind + ' indexed where the stack is not followed';
             if ((xm.base >= 0 && st[xm.base] !== null) || st[xm.index] !== null) return kind + ' indexed into the frame';
             return null;
@@ -1222,12 +1224,14 @@ function callImport(im, x) {
     if (x.i.kind === 'icall' && buf[at] === 0xff && buf[at + 1] === 0x15 && x.i.len === 6) slot = leaVa(im, at + 2, at + 6);
     else if (x.i.kind === 'call' && buf[at] === 0xe8) {
         var p = im.rel(at + 1, at + 5);
-        if (p === null || p < im.exec.off || p + 6 > im.exec.end) return { err: 'a call outside the code' };
+        if (p === null || p < im.exec.off || p >= im.exec.end) return { err: 'a call outside the code' };
+        if (p + 6 > im.exec.end) return { err: 'a call too near the end of the code for a PLT stub' };
         if (p + 10 <= im.exec.end && buf.readUInt32BE(p) === 0xf30f1efa) p += 4;
         if (buf[p] === 0xf2 && p + 7 <= im.exec.end) p++;
         if (buf[p] !== 0xff || buf[p + 1] !== 0x25) return { err: 'a call of another function than __stack_chk_fail' };
         slot = leaVa(im, p + 2, p + 6);
-    } else return { err: 'a call through a register or memory not a GOT slot' };
+    } else if (x.i.kind === 'call') return { err: 'a prefixed call, not a PLT call' };
+    else return { err: 'a call through a register or memory not a GOT slot' };
     return { name: slot === null ? null : gotSymbol(im, slot) };
 }
 
