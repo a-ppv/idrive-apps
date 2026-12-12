@@ -23,7 +23,9 @@
  *
  * A reason is printable ASCII, at most MAX_REASON bytes.
  *
- * patchd keeps the last line of each target it reads in FILE, on tmpfs:
+ * patchd keeps the last line of each target it reads in FILE, on tmpfs
+ * (each status read, and one some minutes after each start, so every
+ * start reports its builds whether or not the app is opened):
  * {"tool": "waze-on-cluster", "v": the tool's version, "targets": [entry,
  * ...]}, 0644 in a folder 0755 whatever the umask, written by rename when
  * it changes (writer).
@@ -79,6 +81,15 @@ function toolVersion(dir) {
  * until a write succeeds. */
 function writer(dir, log) {
     var v = toolVersion(dir), targets = {}, written = null, failed = false;
+    /* what an earlier run of this version left this boot, so the same
+     * report is not written again */
+    try {
+        var text = fs.readFileSync(FILE, 'utf8'), j = JSON.parse(text);
+        if (j.tool === TOOL && j.v === v && Array.isArray(j.targets)) {
+            j.targets.forEach(function (e) { if (e && typeof e.target === 'string') targets[e.target] = e; });
+            written = text;
+        }
+    } catch (err) {}
     return function publish(e) {
         if (!v || !e) return;
         targets[e.target] = e;

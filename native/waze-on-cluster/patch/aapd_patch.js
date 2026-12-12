@@ -336,14 +336,36 @@ function geometryText(cur, b) {
 function line(k, v) { process.stdout.write((k + ':                ').slice(0, 17) + v + '\n'); }
 
 /* The build's patch state for the usage statistics (patch_report.js):
- * every site, the four of EDITS required. */
-function reportOf(c) {
-    return report.entry('aapd', c.loc, c.sha256, SITES.map(function (e) {
+ * every site, the four of EDITS required, then what the plan does to the
+ * copy of aapd.conf (confReport); patchable when every required site and
+ * the cluster geometry are applied. */
+function reportOf(c, u) {
+    var sites = SITES.map(function (e) {
         var s = c.loc[e[0]], name = siteName(e);
         if (!c.loc.elf || !s) return [name, 'other', c.loc.reason];
         if (s.ok) return [name, 'applied'];
         return [name, EDITS.indexOf(e) >= 0 ? 'refused' : 'skipped', s.reason];
-    }), !c.bad.length);
+    });
+    var copy = confReport(u);
+    return report.entry('aapd', c.loc, c.sha256, sites.concat(copy), !c.bad.length && copy[0][1] === 'applied');
+}
+
+/* What the plan does to the copy of aapd.conf, `u` its undo (undos): the
+ * edit of its original (our trusted backup, else the file) at the default
+ * density and card, as aapd_conf.js edited reads it back. conf-geometry,
+ * the cluster geometry, is required; every other field edited gives is
+ * one more edit, conf-<field>, applied when it is set, else skipped. */
+function confReport(u) {
+    if (!u.cur && !(u.b && !u.b.err)) return [['conf-geometry', 'other', 'aapd.conf cannot be read']];
+    var orig = (u.b && !u.b.err ? u.b.buf : u.cur).toString('utf8');
+    var why = u.b && !u.b.err ? conf.check(orig) : confNotOriginal(orig);
+    if (why) return [['conf-geometry', 'refused', 'aapd.conf: ' + why]];
+    var g;
+    try { g = conf.edited(orig, conf.transform(orig, conf.DEFAULT_DPI, conf.DEFAULT_CARD)); } catch (e) { return [['conf-geometry', 'refused', 'aapd.conf: ' + e.message]]; }
+    if (!g) return [['conf-geometry', 'refused', 'aapd.conf: the edit does not read back as ours']];
+    return [['conf-geometry', 'applied']].concat(Object.keys(g).filter(function (k) { return k !== 'dpi' && k !== 'card'; }).map(function (k) {
+        return g[k] !== null && g[k] !== undefined ? ['conf-' + k, 'applied'] : ['conf-' + k, 'skipped', 'aapd.conf: the edit sets no ' + k + ' in this file'];
+    }));
 }
 
 function cmdStatus(t) {
@@ -355,7 +377,7 @@ function cmdStatus(t) {
     line('sha256', c.sha256);
     line('build-id', c.loc.buildId || 'none');
     line('version', c.loc.version || 'unknown');
-    line('report', JSON.stringify(reportOf(c)));
+    line('report', JSON.stringify(reportOf(c, us[1])));
     line('conf', t.conf);
     line('coding', coding.statusText(cd));
     var why = notRestorable(us);

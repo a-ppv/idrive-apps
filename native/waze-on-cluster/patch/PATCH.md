@@ -88,12 +88,25 @@ Auto's ready start), `refused` (not found or not verified) or `other`
 (the file is not an ELF the locator reads), with the reason for each edit
 not applied, printable ASCII, at most 160 bytes. Every edit the
 classifier reads is reported, so a new edit is reported as soon as it
-classifies; Android Auto's are aapd's sites (`gate`, `selfstart-call`,
-`selfstart-guard`, `screen`, `readystart`). `patchd` keeps each target's last report in
+classifies. Android Auto's are aapd's sites (`gate`, `selfstart-call`,
+`selfstart-guard`, `screen`, `readystart`), then what the plan does to
+the copy of `/etc/aapd.conf` (its original: our trusted backup, else the
+file): `conf-geometry`, the cluster geometry, required (`refused` with
+`aapd_conf.js`'s reason when the file lacks what it needs, `other` when
+it cannot be read), then each further field `aapd_conf.js` `edited` reads
+back from that edit as `conf-<field>`, `applied` when the edit sets it,
+else `skipped`; Android Auto is `patchable` only with every site of the
+four and the geometry applied. `patchd` keeps each target's last report in
 `/run/mgu-patches/waze-on-cluster.json`, `{"tool", "v", "targets": [...]}`
 with the tool's version from the `component.json` installed beside it,
-rewritten (by rename) only when it changes; tmpfs, so nothing of it is
-written to the eMMC. The Store's updater reads it for its daily ping.
+rewritten (by rename) only when it changes, also across a restart of
+`patchd` in the same boot; tmpfs, so nothing of it is written to the
+eMMC. Besides each status read, `patchd` reads both patches' state two
+minutes after its start, so every head-unit start reports its builds
+whether or not the app is opened; a read the app made since is taken as
+it is. The boot step is left as it is: it arms the plan already made
+without reading carplay or aapd, and the services' start never waits on
+a read of them. The Store's updater reads the file for its daily ping.
 
 **Any build is planned** whose sites are all found and pass every check:
 no list of builds decides whether it is patched, and the install arms it

@@ -10,7 +10,10 @@ apply gets the rest of the patch without it.
 For the Store's anonymous usage statistics, the tool keeps the patch state
 of the CarPlay and Android Auto builds it reads in memory (not on the
 eMMC): each build's version, a short fingerprint, whether it can be
-patched, and which edits it takes, with why for each one it does not.
+patched, and which edits it takes, with why for each one it does not;
+for Android Auto also what the patch does to its aapd.conf. It is read
+shortly after each head-unit start, so every start reports, whether or
+not the app is opened.
 
 ## 0.16.1
 

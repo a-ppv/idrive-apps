@@ -17,7 +17,8 @@
  * aapd's change always waits for the next head-unit start.
  * It applies no patch on its own. Each status read of a patcher also
  * leaves its build's patch report on tmpfs for the Store's usage
- * statistics (patch_report.js). Explicit
+ * statistics (patch_report.js), and REPORT_AFTER_MS after its start it
+ * reads both, so every start reports. Explicit
  * capture commands go to the DLT capture service on its own socket; reading
  * logs does not change tracing mode. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
@@ -877,6 +878,10 @@ function cacheHit(t, entry) {
 /* Each status read's patch report, for the Store's usage statistics
  * (patch_report.js): on tmpfs, rewritten only when it changes. */
 var publishReport = patchReport.writer(HERE, function (m) { log(m); });
+/* When a start reads both patches' state for the report, whether or not
+ * the app asks for a status: after the head unit's start has settled. A
+ * read the app made since is taken as it is (statusStatKey's cache). */
+var REPORT_AFTER_MS = parseInt(process.env.WOC_REPORT_AFTER_MS, 10) || 120000;
 
 /* Read the patcher's state of the target binary. Only one hashing subprocess
  * runs at a time; a caller that arrives while one is in flight gets that
@@ -2974,6 +2979,7 @@ function main() {
         followCarplayJournal();
         followDlt();
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
+        setTimeout(function () { readState(function () {}, false); readAaState(function () {}, false); }, REPORT_AFTER_MS);
         /* The capture's state each second while a client is connected or a
          * capture may be open (for dltRetryNow); broadcast only when the state
          * changes or to a newly connected client. */

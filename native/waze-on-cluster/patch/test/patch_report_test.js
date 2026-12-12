@@ -5,10 +5,13 @@
  * status prints for synthetic builds (every edit applied; an optional edit
  * the build lacks skipped with its reason; a required one refused, the
  * build not patchable; a file that is not an ELF, every edit other), the
- * line aapd_patch.js status prints for a file that is not an ELF, reasons
+ * line aapd_patch.js status prints for a file that is not an ELF and for
+ * what its plan does to the copy of aapd.conf (the cluster geometry, then
+ * each further field the edit reads back as conf-<field>), reasons
  * cut to printable ASCII and 160 bytes, and patchd keeping each target's
- * last report in its file on a status read: with the tool's version,
- * rewritten only when it changes, none without a version.
+ * last report in its file on a status read and on its own read after each
+ * start: with the tool's version, rewritten only when it changes (also
+ * across a restart), none without a version.
  *
  *   node patch_report_test.js
  */
@@ -71,9 +74,46 @@ ok('carplay: a file that is not an ELF: the four required edits other with the l
 
 /* aapd */
 r = status(AA, ['--target', write('aapd-junk', junk), '--conf', path.join(dir, 'no-aapd.conf')]); e = r.report;
-ok('aapd: a file that is not an ELF: its five sites other with why', !!e && e.target === 'aapd' && e.patchable === false &&
-    JSON.stringify(Object.keys(e.edits)) === '["gate","selfstart-call","selfstart-guard","screen","readystart"]' &&
-    Object.keys(e.edits).every(function (k) { return e.edits[k] === 'other' && !!e.reasons[k]; }), r.out);
+ok('aapd: a file that is not an ELF and no aapd.conf: its five sites and the conf copy\'s geometry other with why', !!e && e.target === 'aapd' &&
+    e.patchable === false && JSON.stringify(Object.keys(e.edits)) === '["gate","selfstart-call","selfstart-guard","screen","readystart","conf-geometry"]' &&
+    Object.keys(e.edits).every(function (k) { return e.edits[k] === 'other' && !!e.reasons[k]; }) && e.reasons['conf-geometry'] === 'aapd.conf cannot be read', r.out);
+
+/* aapd.conf's copy: the cluster geometry, then each further field the edit reads back (conf-<field>) */
+function aaConf(codecExtra, dimsDrop) {
+    var codec = { CODEC_WIDTH: 1920, CODEC_HEIGHT: 1080, REPORTED_SCREEN_DENSITY: 200, REAL_SCREEN_DENSITY: 208, HORIZONTAL_MARGIN_SIZE: 0,
+        VERTICAL_MARGIN_SIZE: 184, OFFSET_LEFT_TARGET_VIEWPORT: 0, OFFSET_TOP_TARGET_VIEWPORT: 4, WIDTH_TARGET_VIEWPORT: 1920, HEIGHT_TARGET_VIEWPORT: 896 };
+    var dims = { SA_PHYSICALDENSITY: 208, SA_OFFSET_LEFTPIXELS: 514, SA_OFFSET_TOPPIXELS: 192, SA_WIDTHPIXELS: 612, SA_HEIGHTPIXELS: 526, SA_WIDTH: 74.6, SA_HEIGHT: 64.11 };
+    Object.keys(codecExtra || {}).forEach(function (k) { codec[k] = codecExtra[k]; });
+    if (dimsDrop) delete dims[dimsDrop];
+    return JSON.stringify({ SCREENS: { KOMBI_DISPLAY: { CODEC_SUPPORTED: { '12.3': ['h264_720'] }, CODEC_DEFINITION: { h264_720: codec },
+        DIMENSIONS: { '12.3': dims } } } }, null, 2) + '\n';
+}
+function aaReport(name, text, extra) {
+    var f = write(name, text);
+    (extra || function () {})(f);
+    return status(AA, ['--target', path.join(dir, 'aapd-junk'), '--conf', f]);
+}
+var CONF_REST = function (e) { return Object.keys(e.edits).filter(function (k) { return /^conf-/.test(k) && k !== 'conf-geometry'; }); };
+r = aaReport('aapd.conf', aaConf()); e = r.report;
+ok('aapd.conf: the geometry applied, after the five sites; a further field the file has no number for skipped with why', !!e &&
+    JSON.stringify(Object.keys(e.edits).slice(0, 6)) === '["gate","selfstart-call","selfstart-guard","screen","readystart","conf-geometry"]' &&
+    e.edits['conf-geometry'] === 'applied' && !e.reasons['conf-geometry'] &&
+    CONF_REST(e).every(function (k) { return e.edits[k] === 'skipped' && e.reasons[k] === 'aapd.conf: the edit sets no ' + k.slice(5) + ' in this file'; }), r.out);
+r = aaReport('aapd-fps.conf', aaConf({ FRAME_RATE: 60 })); e = r.report;
+ok('aapd.conf with a frame rate: the geometry and every further field applied', !!e && e.edits['conf-geometry'] === 'applied' &&
+    CONF_REST(e).every(function (k) { return e.edits[k] === 'applied'; }), r.out);
+r = aaReport('aapd-short.conf', aaConf(null, 'SA_HEIGHT')); e = r.report;
+ok('aapd.conf without a number the geometry needs: refused with why, not patchable', !!e && e.patchable === false && e.edits['conf-geometry'] === 'refused' &&
+    e.reasons['conf-geometry'] === 'aapd.conf: no number SCREENS/KOMBI_DISPLAY/DIMENSIONS/12.3/SA_HEIGHT' && CONF_REST(e).length === 0, r.out);
+var aaConfMod = require('../aapd_conf.js'), ours = aaConfMod.transform(aaConf(), 200, 'shown');
+r = aaReport('aapd-ours.conf', ours); e = r.report;
+ok('aapd.conf holding our geometry without our backup: refused with why', !!e && e.edits['conf-geometry'] === 'refused' &&
+    e.reasons['conf-geometry'] === 'aapd.conf: it holds our geometry without our backup', r.out);
+r = aaReport('aapd-backed.conf', ours, function (f) {
+    fs.writeFileSync(f + '.woc-orig', aaConf());
+    fs.writeFileSync(f + '.woc-orig.json', JSON.stringify({ sha256_original: require('crypto').createHash('sha256').update(aaConf()).digest('hex') }));
+}); e = r.report;
+ok('aapd.conf holding our geometry with our trusted backup: the backup\'s edit, applied', !!e && e.edits['conf-geometry'] === 'applied', r.out);
 
 /* reasons */
 ok('a reason: printable ASCII, dashes kept as -, whitespace one space', report.reason('a — b\n\tc é') === 'a - b c _');
@@ -135,6 +175,30 @@ async function listening(p) { for (var t = 0; t < 10000 && p.out().indexOf('patc
     try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { j = null; }
     ok('patchd: a changed build is written again', !!j && j.targets[1].edits.mapurl === 'applied' && fs.statSync(f).ino !== ino);
     p.c.kill();
+    await sleep(200);
+
+    /* a start that no one asks for a status: its own read writes both
+     * reports; a later start of the same version with the same builds does
+     * not write them again */
+    fs.unlinkSync(f);
+    var START = Object.assign({}, ENV, { WOC_REPORT_AFTER_MS: '300' });
+    var a = patchd(START);
+    await listening(a);
+    function targetsIn() { try { return JSON.parse(fs.readFileSync(f, 'utf8')).targets.length; } catch (err) { return 0; } }
+    for (var t = 0; t < 20000 && targetsIn() < 2; t += 100) await sleep(100);
+    try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { j = null; }
+    ok('patchd: a start with no status asked writes both targets\' reports', !!j && j.v === '9.8.7' &&
+        j.targets.map(function (x) { return x.target; }).join() === 'aapd,carplay', a.out());
+    await sleep(1000);
+    a.c.kill();
+    await sleep(200);
+    var st0 = fs.statSync(f);
+    var b = patchd(START);
+    await listening(b);
+    await sleep(3000);
+    var st1 = fs.statSync(f);
+    ok('patchd: the next start\'s read finds the same report and does not write it again', st1.ino === st0.ino && st1.mtimeMs === st0.mtimeMs);
+    b.c.kill();
     await sleep(200);
 
     /* without component.json beside it: no report */
