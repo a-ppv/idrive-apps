@@ -645,14 +645,16 @@ displacement), with no branch or write of `ecx` between the load and that
 call: the display configuration's constructor. Between the spill and the
 load the code runs straight (calls allowed), and the decoded memory
 operands show that nothing writes the slot's base register (for an `rsp`
-slot, nothing moves `rsp`), stores to memory overlapping the slot's 4
-bytes, takes the slot's address or runs a string store. A store through
-another register is placed by the builder's stack data-flow: through a
-register holding a stack address, at its offset from `rsp`; with an index
-register holding one, or of a size its operand does not bound, it counts as
-reaching the slot; through any other register, it is not into the frame.
-For an `rbp` slot the flow also places the slot against `rsp`, and a push
-or call while it lies below `rsp` refuses the site. The getter is a function
+slot, nothing moves `rsp`, `leave` included), stores to memory overlapping
+the slot's 4 bytes, takes the address of one of its bytes (`lea`) or runs a
+string store. An address through another register is placed by the
+builder's stack data-flow: through a register holding a stack address, at
+its offset from `rsp`; through any other register, it is not into the
+frame. An address with an index register, off the slot's base or a stack
+address or indexed by one, and a store of a size its operand does not
+bound into the frame, count as reaching the slot. The slot is placed
+against `rsp` (an `rbp` slot by the flow), and a push or call while it lies
+below `rsp` refuses the site. The getter is a function
 of at most 0x40 bytes whose one rip-relative `lea` before its `ret` is `lea
 rax,[rip+C]`, with no call before the `ret`, nothing writing `rax` after the
 `lea`, its only branches going past the `ret` to a call of
@@ -664,10 +666,12 @@ calling that constructor this way (the main display builder, at least one)
 reads one and the same getter, whose constant is a frame rate above 30 (up
 to 240); the stock site calls that getter. No branch lands inside the 7
 bytes: no rel32 jump, conditional jump or call from anywhere in the code,
-and no rel8 one (`jmp`, `jcc`, `loop`, `jrcxz`) from the functions within
-reach, read from each function's start (from every byte where a function
-does not decode); the same check guards the ShowUI URL call site and the
-log path of the map URL edit. A dynamic relocation over the 7 bytes refuses
+and no rel8 one (`jmp`, `jcc`, `loop`, `jrcxz`) from the code within reach.
+The rel8 ones are read around the site, which may hold a write cut short:
+each function in reach decoded from its start up to the site and from the
+site's end on, and a part that does not decode read with every byte as a
+start. The same check guards the ShowUI URL call site (around the call
+site), the log path of the map URL edit and Android Auto's ready start. A dynamic relocation over the 7 bytes refuses
 the edit. The
 stock bytes are the call to that getter, computed from its address.
 

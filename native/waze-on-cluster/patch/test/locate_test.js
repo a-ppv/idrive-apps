@@ -122,6 +122,8 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     ['an rsp slot', { fpsRsp: true }],
     ['a getter with its stack-protector check calling __stack_chk_fail through its PLT stub', { fpsGuard: true }],
     ['an immediate holding the slot\'s displacement bytes between the spill and the load', { fpsImmBytes: true }],
+    ['a movss storing the 4 bytes below the slot', { fpsMovssBeside: true }],
+    ['a getter whose stack-protector check calls __stack_chk_fail through its GOT slot', { fpsGuard: true, fpsGuardGot: true }],
 ].forEach(function (t) {
     var s = synthetic.build(t[1]), loc = locator.locate(s.buf);
     ok('max FPS (' + t[0] + '): found where it is, stock', loc.ok && json(fpsSites(loc)) === json(fpsExpected(s.at)) && loc.fps.is === 'stock', json(loc.fps));
@@ -144,6 +146,11 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     ['a store into its slot through another register holding a frame address', { fpsStoreThrough: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot written before it is loaded into ecx'],
     ['rbp moved between the spill and the load', { fpsRbpMoved: true }, 'max FPS: the cluster display builder\'s max FPS not found: rbp written before its slot is loaded into ecx'],
     ['its slot below rsp at a push', { fpsBelowRsp: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot below rsp at a push'],
+    ['a store indexed off rbp', { fpsStoreIndexed: true }, 'max FPS: the cluster display builder\'s max FPS not found: a store indexed off rbp before it is loaded into ecx'],
+    ['an lea indexed off rbp', { fpsLeaIndexed: true }, 'max FPS: the cluster display builder\'s max FPS not found: an lea indexed off rbp before it is loaded into ecx'],
+    ['an lea of a byte inside its slot', { fpsLeaInterior: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot\'s address taken before it is loaded into ecx'],
+    ['an rsp slot below rsp at a call', { fpsRspRedZone: true }, 'max FPS: the cluster display builder\'s max FPS not found: its slot below rsp at a call'],
+    ['an rsp slot with a leave before it is handed over', { fpsRsp: true, fpsRspLeave: true }, 'max FPS: the cluster display builder\'s max FPS not found: rsp moved before its rsp slot is loaded into ecx'],
     ['an rsp slot with a push before it is handed over', { fpsRsp: true, fpsRspPush: true }, 'max FPS: the cluster display builder\'s max FPS not found: rsp moved before its rsp slot is loaded into ecx'],
     ['a getter branching inside itself', { fpsGetterBranch: true }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret not to a call past it)'],
     ['a getter whose failure path calls the other getter', { fpsGuard: 'local' }, 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call of another function than __stack_chk_fail)'],
@@ -155,6 +162,25 @@ var SHIFTED = { pad: 0x123, codeVa: 0x7a000, dataVa: 0x1234000, dataAt: 0x2800, 
     var loc = locator.locate(synthetic.build(t[1]).buf);
     ok('max FPS (' + t[0] + '): ' + t[2], loc.ok && loc.mapurl.ok && loc.showui.ok && !loc.fps.ok && loc.fps.reason === t[2], json([reasons(loc), loc.fps]));
 });
+/* An optional edit's locator that throws leaves that edit out with the
+ * error, and every other edit found. */
+(function () {
+    var X86 = require('../x86_flow.js'), flow = X86.flow, loc = null, err = null;
+    X86.flow = function () { throw new Error('boom'); };
+    try { loc = locator.locate(synthetic.build({}).buf); } catch (e) { err = e.message; }
+    X86.flow = flow;
+    ok('max FPS (its locator throwing): left out with the error, the other edits found', !err && loc.ok && loc.mapurl.ok && loc.showui.ok &&
+        loc.fps.reason === 'max FPS: not located (boom)', err || json(loc.fps));
+})();
+/* The getter's failure call reaching the last bytes of the file: refused
+ * with why, not a read past the end. */
+(function () {
+    var s = synthetic.build({ fpsGuard: true }), b = Buffer.from(s.buf), at = s.at.fpsGuardCall, loc = null, err = null;
+    b.writeInt32LE(s.at.lastVa - (s.at.codeVa + at + 5), at + 1);
+    try { loc = locator.locate(b); } catch (e) { err = e.message; }
+    ok('max FPS (the getter\'s failure call reaching the end of the file): refused, the other edits found', !err && loc.ok && loc.showui.ok &&
+        loc.fps.reason === 'max FPS: the cluster display builder\'s max FPS not found: read through a function that is not a constant getter (a branch before its ret to a call outside the code)', err || json(loc.fps));
+})();
 (function () {
     var s = synthetic.build({}), b = Buffer.from(s.buf);
     b.writeUInt32LE(60, s.at.fpsSite + 1); b[s.at.fpsSite] = 0xb8; b[s.at.fpsSite + 5] = 0x66; b[s.at.fpsSite + 6] = 0x90;
@@ -223,6 +249,16 @@ ok('the shifted build moves every site', ['slot', 'sink', 'call', 'mm'].every(fu
         var m2 = locator.locate(hs).showui;
         ok('the ShowUI call site cut short at byte ' + k + ', either way: found, mixed', m1.ok && m2.ok && showIs(m1) === 'stock/mixed' && showIs(m2) === 'patched/mixed',
             json([m1, m2]));
+    }
+    /* Bytes near the site that read as short jumps into it when the
+     * half-written site is read with every byte a start: the site is still
+     * found, mixed (the short-jump search reads around it). */
+    var sv = synthetic.build({ dataVa: 0x600e80 });
+    for (k = 1; k < 11; k++) {
+        var hv = Buffer.from(sv.buf);
+        writeShowUi(hv, sv.at, 'call', k);
+        var mv = locator.locate(hv).showui;
+        ok('the ShowUI call site cut short at byte ' + k + ', jump-like bytes around it: found, mixed', mv.ok && showIs(mv) === 'stock/mixed', json(mv));
     }
     [24, 40, 63].forEach(function (k) {
         var h = Buffer.from(s.buf), t = Buffer.from(s.buf);

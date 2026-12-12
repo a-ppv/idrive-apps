@@ -24,6 +24,7 @@
  * string or the ShowUI log text; with fpsGuard, the getter's stack-protector
  * call goes through a PLT stub to the import fpsGuard names
  * ('__stack_chk_fail' for true), with its JMPREL entry, symbol and name,
+ * or, with fpsGuardGot, straight through its GOT slot (`call [rip+slot]`),
  * or, with fpsGuard 'local', to the other constant getter. Code and data
  * sit in two segments whose addresses differ from their file offsets by
  * different amounts.
@@ -39,7 +40,8 @@
  *           fpsStoreImm, fpsOtherBase, fpsRsp, fpsRspPush, fpsGuard,
  *           fpsGetterBranch, fpsJumpedInto, fpsShortJumpedInto, fpsStoreDisp32,
  *           fpsStoreWide, fpsRbpMoved, fpsImmBytes, fpsStoreThrough,
- *           fpsBelowRsp, relocFps })
+ *           fpsBelowRsp, fpsStoreIndexed, fpsLeaIndexed, fpsLeaInterior,
+ *           fpsMovssBeside, fpsRspRedZone, fpsRspLeave, fpsGuardGot, relocFps })
  *     -> { buf, at: the offsets and values the locator should report }
  */
 'use strict';
@@ -173,7 +175,10 @@ function build(o) {
     if (o.fpsGuard) { b(0x75); rel('fpsGetter.fail', 1); }
     if (o.fpsGetterBranch) { b(0x75); rel('fpsGetter.lea', 1); }
     label('fpsGetter.lea'); lea(0x48, 0x05, 'c.fps'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
-    if (o.fpsGuard) { label('fpsGetter.fail'); call(guardImport ? 'plt.guard' : 'fpsGetter2'); }
+    if (o.fpsGuard) {
+        label('fpsGetter.fail');
+        if (o.fpsGuardGot) { b(0xff, 0x15); rel('got.guard', 4); } else call(guardImport ? 'plt.guard' : 'fpsGetter2');
+    }
     fn('fpsGetter2'); b(0x48, 0x83, 0xec, 0x18); lea(0x48, 0x05, 'c.fps2'); b(0x48, 0x83, 0xc4, 0x18, 0xc3);
     fn('dispCfg'); b(0xc3);
     var FRAME = [0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x20];   /* push rbp ; mov rbp,rsp ; sub rsp,0x20 */
@@ -183,7 +188,8 @@ function build(o) {
      * the spill and the load the instructions the options name */
     label('info.fps');
     if (o.fpsPatched) { b(0xb8, 30, 0, 0, 0); label('info.fps.in'); b(0x66, 0x90); } else { call('fpsGetter'); label('info.fps.in'); b(0x8b, 0x00); }
-    if (o.fpsRegister) b(0x89, 0xc3, 0x90); else if (o.fpsRsp) b(0x89, 0x44, 0x24, 0x10); else b(0x89, 0x45, 0xf0);
+    if (o.fpsRegister) b(0x89, 0xc3, 0x90); else if (o.fpsRspRedZone) b(0x89, 0x44, 0x24, 0xf0);
+    else if (o.fpsRsp) b(0x89, 0x44, 0x24, 0x10); else b(0x89, 0x45, 0xf0);
     if (o.fpsRestored) b(0x89, 0x5d, 0xf0);
     if (o.fpsStoreImm) b(0xc7, 0x45, 0xf0, 0, 0, 0, 0);    /* mov dword [rbp-0x10],0 */
     if (o.fpsOtherBase) b(0x41, 0x89, 0x45, 0xf0);         /* mov [r13-0x10],eax */
@@ -194,7 +200,13 @@ function build(o) {
     if (o.fpsImmBytes) b(0xba, 0x45, 0xf0, 0x00, 0x00);    /* mov edx,0xf045 */
     if (o.fpsStoreThrough) b(0x48, 0x8d, 0x45, 0xe0, 0x89, 0x58, 0x10);   /* lea rax,[rbp-0x20] ; mov [rax+0x10],ebx */
     if (o.fpsBelowRsp) b(0x48, 0x83, 0xc4, 0x20, 0x6a, 0x00, 0x58);       /* add rsp,0x20 ; push 0 ; pop rax: the slot below rsp */
-    if (o.fpsRsp) b(0x8b, 0x4c, 0x24, 0x10); else b(0x8b, 0x4d, 0xf0);
+    if (o.fpsStoreIndexed) b(0x89, 0x44, 0x8d, 0xe0);       /* mov [rbp+rcx*4-0x20],eax */
+    if (o.fpsLeaIndexed) b(0x48, 0x8d, 0x7c, 0x8d, 0xe0);   /* lea rdi,[rbp+rcx*4-0x20] */
+    if (o.fpsLeaInterior) b(0x48, 0x8d, 0x7d, 0xf1);        /* lea rdi,[rbp-0x0f] */
+    if (o.fpsMovssBeside) b(0xf3, 0x0f, 0x11, 0x45, 0xec);  /* movss [rbp-0x14],xmm0: the 4 bytes below the slot */
+    if (o.fpsRspRedZone) call('check');                     /* a call over the slot at rsp-0x10 */
+    if (o.fpsRspLeave) b(0xc9);                             /* leave */
+    if (o.fpsRspRedZone) b(0x8b, 0x4c, 0x24, 0xf0); else if (o.fpsRsp) b(0x8b, 0x4c, 0x24, 0x10); else b(0x8b, 0x4d, 0xf0);
     call('dispCfg');
     if (!o.noUrlGlobal) { lea(0x48, 0x15, 'g.url'); call('display'); }
     b(0xc9, 0xc3);
@@ -372,6 +384,7 @@ function build(o) {
             spare: labels['s.spare'], urlLea: labels['sinit.url'], info: labels.info, log: labels['start.spare'], gUrl: labels['g.url'], gateCmp: labels['altGate.cmp'],
             showStr: labels['s.show'], showCall: labels['rs.showui'], altGetter: labels.altGetter,
             fpsSite: labels['info.fps'], fpsGetter: labels.fpsGetter, fpsConst: labels['c.fps'], fpsCtor: labels.dispCfg,
+            fpsGuardCall: labels['fpsGetter.fail'], codeVa: codeVa, lastVa: va(SIZE - 2),
         },
     };
 }

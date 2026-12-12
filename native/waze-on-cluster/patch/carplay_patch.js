@@ -71,9 +71,9 @@
  *   fps      the most frames a second CarPlay lets the phone send the
  *            cluster display (Cinemo's `maxFPS`): the constant every display
  *            is described with (60) as built, 30 patched, the most the
- *            cluster map is updated a second, so the phone sends no frames
- *            the cluster never shows over the Wi-Fi it shares with CarPlay's
- *            audio. One site: the cluster display builder's 7 bytes reading
+ *            cluster map is updated a second: it asks the phone for at most
+ *            30 to save the Wi-Fi the phone shares with CarPlay's audio;
+ *            whether a phone keeps to it is up to the phone. One site: the cluster display builder's 7 bytes reading
  *            the constant, rewritten to load 30. Applied in every mode on a
  *            build where it is found; a build where it is not gets the other
  *            edits without it.

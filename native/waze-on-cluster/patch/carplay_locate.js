@@ -153,11 +153,14 @@ Image.prototype.flow = function (fn) {
 /* The branches landing in [lo, hi]: [{ at, to }]. The rel32 jmp (e9), jcc
  * (0f 8x) and, with `calls`, call (e8) encodings anywhere in the code
  * segment, every byte read as a possible start; and the rel8 jmp (eb), jcc
- * (7x), loop and jrcxz (e0-e3) within reach of [lo, hi], decoded from the
- * start of each function there, or, in a function that does not decode in
- * a row (or code outside the function table), every byte read as a
+ * (7x), loop and jrcxz (e0-e3) from within reach of [lo, hi]. The rel8 ones
+ * are read outside `hole` ([from, to), default [lo, hi + 1): the bytes
+ * asked about, or the site the caller reads in two halves, which may hold
+ * a write cut short): each function in reach decoded from its start up to
+ * the hole and from the hole's end on, and a piece that does not decode in
+ * a row (or code outside the function table) read with every byte as a
  * possible start. */
-Image.prototype.branchesInto = function (lo, hi, calls) {
+Image.prototype.branchesInto = function (lo, hi, calls, hole) {
     var buf = this.buf, end = this.exec.end, out = [];
     for (var p = this.exec.off; p + 5 <= end; p++) {
         var c = buf[p], t;
@@ -166,21 +169,26 @@ Image.prototype.branchesInto = function (lo, hi, calls) {
         else continue;
         if (t >= lo && t <= hi) out.push({ at: p, to: t });
     }
+    var h0 = Math.min(lo, hole ? hole[0] : lo), h1 = Math.max(hi + 1, hole ? hole[1] : hi + 1);
     var from = Math.max(this.exec.off, lo - 129), to = Math.min(end, hi + 127);
-    function short(q) {
-        var b = buf[q];
-        if (q + 2 > end || !(b === 0xeb || (b >= 0x70 && b <= 0x7f) || (b >= 0xe0 && b <= 0xe3))) return;
-        var t2 = q + 2 + buf.readInt8(q + 1);
-        if (t2 >= lo && t2 <= hi) out.push({ at: q, to: t2 });
+    function scanPiece(a, b) {
+        var ins = linear(buf, a, b);
+        if (ins) ins.forEach(function (x) {
+            if ((x.i.kind === 'jmp' || x.i.kind === 'jcc') && x.i.to >= lo && x.i.to <= hi && x.at >= from && x.at < to) out.push({ at: x.at, to: x.i.to });
+        });
+        else for (var q = Math.max(a, from); q < Math.min(b, to) && q + 2 <= end; q++) {
+            var o = buf[q];
+            if (!(o === 0xeb || (o >= 0x70 && o <= 0x7f) || (o >= 0xe0 && o <= 0xe3))) continue;
+            var t2 = q + 2 + buf.readInt8(q + 1);
+            if (t2 >= lo && t2 <= hi) out.push({ at: q, to: t2 });
+        }
     }
     for (p = from; p < to;) {
-        var fn = this.func(p), stop = fn ? Math.min(fn.end, to) : to;
-        var ins = fn && linear(buf, fn.off, fn.end);
-        if (ins) ins.forEach(function (x) {
-            if (x.at >= from && x.at < stop && (x.i.kind === 'jmp' || x.i.kind === 'jcc') && x.i.to >= lo && x.i.to <= hi) out.push({ at: x.at, to: x.i.to });
-        });
-        else for (var q = p; q < stop; q++) short(q);
-        p = stop;
+        var fn = this.func(p), a = fn ? fn.off : p, b = fn ? fn.end : to;
+        if (b <= p) b = p + 1;
+        if (a < h0) scanPiece(a, Math.min(b, h0));
+        if (b > h1) scanPiece(Math.max(a, h1), b);
+        p = b;
     }
     return out;
 };
@@ -880,7 +888,7 @@ function branchIntoWhyNot(im, rs, a, b) {
     var buf = im.buf, ins = linear(buf, rs.off, a), after = linear(buf, b, rs.end);
     if (!ins || !after) return 'requestStream not decoded';
     if (ins.concat(after).some(function (x) { return (x.i.kind === 'jmp' || x.i.kind === 'jcc' || x.i.kind === 'call') && x.i.to > a && x.i.to < b; }) ||
-        im.branchesInto(a + 1, b - 1, true).length) return 'a branch into the call site';
+        im.branchesInto(a + 1, b - 1, true, [a, b]).length) return 'a branch into the call site';
     return null;
 }
 
@@ -1005,9 +1013,11 @@ function constGetter(im, to) {
     if (leas !== 1 || c === null) return { err: 'not one lea rax,[rip+C] before its ret' };
     var ret = ins[k];
     for (var j = 0; j < jumps.length; j++) {
-        var t = jumps[j], call = ins.filter(function (y) { return y.at === t && y.i.kind === 'call'; })[0];
+        var t = jumps[j], call = ins.filter(function (y) { return y.at === t && (y.i.kind === 'call' || y.i.kind === 'icall'); })[0];
         if (t <= ret.at || !call) return { err: 'a branch before its ret not to a call past it' };
-        if (callImport(im, call.at) !== '__stack_chk_fail') return { err: 'a branch before its ret to a call of another function than __stack_chk_fail' };
+        var imp = callImport(im, call);
+        if (imp.err) return { err: 'a branch before its ret to ' + imp.err };
+        if (imp.name !== '__stack_chk_fail') return { err: 'a branch before its ret to a call of another function than __stack_chk_fail' };
     }
     var seg = im.load.filter(function (s) { return c >= s.va && c + 4 <= s.va + s.size; })[0];
     if (!seg) return { err: 'its constant outside the loaded segments' };
@@ -1020,17 +1030,18 @@ function constGetter(im, to) {
  * spills it, `mov [rbp|rsp+disp],eax`, to a 4-byte slot; the code after it
  * runs straight (no branch; calls allowed) up to the first `mov
  * ecx,[slot]`, the same base and displacement, and on the way nothing
- * writes the slot's base register (for an rsp slot, nothing moves rsp),
- * stores into memory overlapping the slot, takes its address, or runs a
- * string store; and the first call after that load, with no branch or
- * write of ecx between them, is the constructor it is handed to. A store
- * through another register than the slot's base is placed by the
- * function's stack flow (x86_flow): through a register holding a stack
- * address at its rsp offset, else not into the frame; with an index
- * register holding one, or one of unbounded size, it may reach the slot.
- * For an rbp slot, the flow also places the slot, which a push or call
- * would write when it lies below rsp. { ctor }, or { reason } naming the
- * first of these that fails. */
+ * writes the slot's base register (for an rsp slot, nothing moves rsp,
+ * leave included), stores into memory overlapping the slot, takes the
+ * address of one of its bytes (lea), or runs a string store; and the first
+ * call after that load, with no branch or write of ecx between them, is
+ * the constructor it is handed to. An address through another register
+ * than the slot's base is placed by the function's stack flow (x86_flow):
+ * through a register holding a stack address at its rsp offset, else not
+ * into the frame. An address with an index register, on the slot's base
+ * or a stack address or indexed by one, and a store of unbounded size into
+ * the frame, may reach the slot. The slot is placed against rsp (an rbp
+ * slot by the flow), and a push or call while it lies below rsp would
+ * write it. { ctor }, or { reason } naming the first of these that fails. */
 function fpsUse(im, fn, ins, k) {
     var buf = im.buf, s = ins[k + 1], m = s && s.i.mem;
     if (!s || buf[s.at] !== 0x89 || ((buf[s.at + 1] >> 3) & 7) !== 0 || !m || (m.base !== 5 && m.base !== 4) || m.index >= 0)
@@ -1047,36 +1058,40 @@ function fpsUse(im, fn, ins, k) {
         return st && st[5] !== null && st[5] !== undefined ? st[5] + disp : null;
     }
     function overlaps(a, n) { return n === null || (a < disp + 4 && a + n > disp); }
-    /* why x may write the slot, or null */
+    /* why x may write the slot or take its address, or null */
     function writes(x) {
         var xm = x.i.mem;
         if (x.i.strStore) return 'a string store';
         if (!xm || !(x.i.store || x.i.lea)) return null;
-        var what = x.i.lea ? 'its slot\'s address taken' : 'its slot written';
-        if (xm.base === base && xm.index < 0) {
-            if (x.i.lea ? xm.disp === disp : overlaps(xm.disp, xm.size)) return what;
+        var kind = x.i.lea ? 'an lea' : 'a store', what = x.i.lea ? 'its slot\'s address taken' : 'its slot written';
+        var n = x.i.lea ? 1 : xm.size;
+        if (xm.base === -2) return null;
+        var st = null;
+        function stackAt() { return st || (st = stack() && flow.at(x.at)); }
+        if (xm.index >= 0) {
+            if (xm.base === base) return kind + ' indexed off ' + (base === 5 ? 'rbp' : 'rsp');
+            if (!stackAt()) return kind + ' indexed where the stack is not followed';
+            if ((xm.base >= 0 && st[xm.base] !== null) || st[xm.index] !== null) return kind + ' indexed into the frame';
             return null;
         }
-        if (xm.base === -2) return null;
-        var st = stack() && flow.at(x.at);
-        if (!st) return 'a store through another register than ' + (base === 5 ? 'rbp' : 'rsp') + ' where the stack is not followed';
-        var b = xm.base >= 0 ? st[xm.base] : null, ix = xm.index >= 0 ? st[xm.index] : null;
-        if (ix !== null) return 'a store indexed by a stack address';
-        if (b === null) return null;
+        if (xm.base === base) return overlaps(xm.disp, n) ? what : null;
+        if (xm.base < 0) return null;
+        if (!stackAt()) return kind + ' through another register than ' + (base === 5 ? 'rbp' : 'rsp') + ' where the stack is not followed';
+        var b = st[xm.base];
+        if (b === null || b === undefined) return null;
         var slot = slotAt(x);
-        if (slot === null) return 'a store into the frame where the slot is not placed';
-        if (x.i.lea) return b + xm.disp === slot ? what : null;
-        return overlaps(b + xm.disp - slot + disp, xm.size) ? what : null;
+        if (slot === null) return kind + ' into the frame where the slot is not placed';
+        return overlaps(b + xm.disp - slot + disp, n) ? what : null;
     }
     for (var j = k + 2; j < ins.length; j++) {
         var x = ins[j], xm = x.i.mem;
         if (buf[x.at] === 0x8b && xm && xm.base === base && xm.index < 0 && xm.disp === disp && ((buf[x.at + 1] >> 3) & 7) === 1) break;
         if (x.i.kind !== 'op' && x.i.kind !== 'call') return { reason: 'a branch before its slot is loaded into ecx' };
-        if (base === 4 && (x.i.push || x.i.w.indexOf(4) >= 0)) return { reason: 'rsp moved before its rsp slot is loaded into ecx' };
+        if (base === 4 && (x.i.push || x.i.unknownRsp || x.i.w.indexOf(4) >= 0)) return { reason: 'rsp moved before its rsp slot is loaded into ecx' };
         if (base === 5 && x.i.w.indexOf(5) >= 0) return { reason: 'rbp written before its slot is loaded into ecx' };
         var why = writes(x);
         if (why) return { reason: why + ' before it is loaded into ecx' };
-        if (base === 5 && (x.i.push || x.i.kind === 'call')) {
+        if (x.i.push || x.i.kind === 'call') {
             var at = slotAt(x);
             if (at === null) return { reason: 'its slot not placed against rsp before a ' + (x.i.push ? 'push' : 'call') };
             if (at < 0) return { reason: 'its slot below rsp at a ' + (x.i.push ? 'push' : 'call') };
@@ -1149,7 +1164,7 @@ function locateFps(im, res) {
     if (!is) return { ok: false, reason: 'max FPS: the cluster display reads ' + (site.getter ? 'another constant than the other displays' : site.imm + ', not ' + CLUSTER_FPS) };
     var at = site.at;
     if (site.ins.some(function (x) { return (x.i.kind === 'jmp' || x.i.kind === 'jcc' || x.i.kind === 'call') && x.i.to > at && x.i.to < at + FPS_SITE; }) ||
-        im.branchesInto(at + 1, at + FPS_SITE - 1, true).length) return { ok: false, reason: 'max FPS: a branch into the site' };
+        im.branchesInto(at + 1, at + FPS_SITE - 1, true, [at, at + FPS_SITE]).length) return { ok: false, reason: 'max FPS: a branch into the site' };
     var stock = Buffer.from([0xe8].concat(rel32(im, at + 5, getter.off), MOV_EAX_RAX));
     var patched = Buffer.from([0xb8, CLUSTER_FPS & 0xff, (CLUSTER_FPS >>> 8) & 0xff, 0, 0].concat(XCHG_AX));
     return {
@@ -1198,20 +1213,22 @@ function gotSymbol(im, va) {
     if (name >= buf.length || (d[10] && name >= strtab + d[10])) return null;
     return stringAt(buf, name);
 }
-/* The import the call at `at` reaches: `call rel32` to a PLT stub (an
- * optional endbr64, an optional bnd prefix, `jmp [rip+slot]`) or `call
- * [rip+slot]`, named by its GOT slot (gotSymbol); null for any other call. */
-function callImport(im, at) {
-    var buf = im.buf, slot = null;
-    if (buf[at] === 0xff && buf[at + 1] === 0x15) slot = leaVa(im, at + 2, at + 6);
-    else if (buf[at] === 0xe8) {
+/* The import the call x (decoded) reaches: `call rel32` to a PLT stub in
+ * the code segment (an optional endbr64, an optional bnd prefix, `jmp
+ * [rip+slot]`), or `call [rip+slot]`, named by its GOT slot (gotSymbol).
+ * { name } (null when the slot names no symbol) or { err }. */
+function callImport(im, x) {
+    var buf = im.buf, at = x.at, slot = null;
+    if (x.i.kind === 'icall' && buf[at] === 0xff && buf[at + 1] === 0x15 && x.i.len === 6) slot = leaVa(im, at + 2, at + 6);
+    else if (x.i.kind === 'call' && buf[at] === 0xe8) {
         var p = im.rel(at + 1, at + 5);
-        if (p === null) return null;
-        if (buf.readUInt32BE(p) === 0xf30f1efa) p += 4;
-        if (buf[p] === 0xf2) p++;
-        if (buf[p] === 0xff && buf[p + 1] === 0x25) slot = leaVa(im, p + 2, p + 6);
-    }
-    return slot === null ? null : gotSymbol(im, slot);
+        if (p === null || p < im.exec.off || p + 6 > im.exec.end) return { err: 'a call outside the code' };
+        if (p + 10 <= im.exec.end && buf.readUInt32BE(p) === 0xf30f1efa) p += 4;
+        if (buf[p] === 0xf2 && p + 7 <= im.exec.end) p++;
+        if (buf[p] !== 0xff || buf[p + 1] !== 0x25) return { err: 'a call of another function than __stack_chk_fail' };
+        slot = leaVa(im, p + 2, p + 6);
+    } else return { err: 'a call through a register or memory not a GOT slot' };
+    return { name: slot === null ? null : gotSymbol(im, slot) };
 }
 
 /* The edits the loader would rewrite: all of them with text relocations or
@@ -1280,15 +1297,21 @@ function locate(buf) {
                 out[e] = { ok: false, reason: label[e] + ': ' + (hit.all || 'a dynamic relocation over the edit') };
         });
     }
+    /* An optional edit's locator that throws on a malformed build leaves
+     * that edit out, with the error as its reason. */
+    function optional(e, f) {
+        try { return f(); } catch (err) { return { ok: false, reason: label[e] + ': not located (' + (err && err.message) + ')' }; }
+    }
     var hit = relocated(im, regions);
     refuse(hit);
     /* The map URL edit builds on the resolution edit's cluster display builder. */
-    var inits = stringInits(im);
-    out.mapurl = locateMapUrl(im, out.res, spare, refs, hit.addends, inits);
+    var inits = null;
+    function initsOf() { return inits || (inits = stringInits(im)); }
+    out.mapurl = optional('mapurl', function () { return locateMapUrl(im, out.res, spare, refs, hit.addends, initsOf()); });
     if (out.mapurl.ok) refuse(relocated(im, [['mapurl', out.mapurl.slot, out.mapurl.len], ['mapurl', out.mapurl.lea, 7]]));
-    out.showui = locateShowUi(im, str, refs, inits, hit.addends);
+    out.showui = optional('showui', function () { return locateShowUi(im, str, refs, initsOf(), hit.addends); });
     if (out.showui.ok) refuse(relocated(im, [['showui', out.showui.str, out.showui.len], ['showui', out.showui.call, out.showui.callLen]]));
-    out.fps = locateFps(im, out.res);
+    out.fps = optional('fps', function () { return locateFps(im, out.res); });
     if (out.fps.ok) refuse(relocated(im, [['fps', out.fps.site, out.fps.len]]));
     var failed = [out.variant, out.sink, out.selfstart, out.res].filter(function (e) { return !e.ok; });
     out.ok = failed.length === 0;
