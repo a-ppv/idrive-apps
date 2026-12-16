@@ -88,7 +88,8 @@ var kept = ['the unit woke', 'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan
     'the car\'s wpa_supplicant started again (:1.99, was :1.7): our networks went with it', 'preparing for sleep',
     'taking wlan0: the car\'s P2P is powered', 'wlan0 on'];
 var dropped = ['joined "Home Net"', 'connected off', 'connected Home Net', 'could not join Home Net (timed out)', 'wlan0 on 2462 MHz',
-    'the car\'s Wi-Fi is off Home Net', 'connected x]: wifi: taking Home Net'];
+    'the car\'s Wi-Fi is off Home Net', 'connected x]: wifi: taking Home Net',
+    'the car\'s wpa_supplicant: AddNetwork: fi.w1.wpa_supplicant1.InvalidArgs: Home Net'];
 var up = [];
 kept.concat(dropped).forEach(function (m, n) { up.push('Dec 16 07:10:' + String(n).padStart(2, '0') + '.000000 mgu mgu-uplink[900]: wifi: ' + m); });
 fs.writeFileSync(UPLINK, up.join('\n') + '\n');
