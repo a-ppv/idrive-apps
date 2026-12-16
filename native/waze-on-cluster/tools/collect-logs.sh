@@ -162,11 +162,12 @@ P2P_LINES='(802_1X|DHCP)\[p2p-'
 # when connman's Wi-Fi or P2P is not powered just after it powers them on:
 # connman's lines about its technologies, and the uplink's about taking
 # and giving back the car's Wi-Fi, over this boot (sleeps included). Only
-# lines of the connman functions that power a technology on and off or
-# follow its radio's block, and uplink lines that never name a network:
-# connman's other lines may carry the car's hotspot name.
-CONNMAN_LINES='src/technology\.c:(technology_(enable|disable)|__connman_technology_(enabled|disabled)|[a-z_]*rfkill[a-z_]*)\(\)'
-UPLINK_LINES="wifi: (the unit woke|taking |giving |waiting for the car|(wlan[0-9a-z]*|switched) (on|off)\$|using the car|the car.s wpa_supplicant|the car.s Wi-Fi is off$|preparing for sleep)"
+# lines of the connman functions that name a technology, power it on and
+# off or follow its radio's block, and uplink lines that never name a
+# network, each matched from the start of the message: connman's other
+# lines may carry the car's hotspot name.
+CONNMAN_LINES='^[^]]*\]: src/technology\.c:(technology_(get|enable|disable)|__connman_technology_(enabled|disabled)|powered_changed|[a-z_]*rfkill[a-z_]*)\(\)'
+UPLINK_LINES='^[^]]*\]: wifi: (the unit woke|taking |giving |keeping |unblocked |waiting for the car|(wlan[0-9a-z]*|switched) (on|off)$|using the car|the car.s wpa_supplicant|the car.s Wi-Fi is off$|preparing for sleep)'
 {
     echo "-- connman: Wi-Fi and P2P powered on and off (the last 300)"
     LINES=$(journalctl -b -o short-precise --no-pager -u connman 2>/dev/null | grep -E "$CONNMAN_LINES" | tail -n 300)

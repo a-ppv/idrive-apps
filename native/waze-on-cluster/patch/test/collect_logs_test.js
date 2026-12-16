@@ -73,33 +73,42 @@ assert.strictEqual(collect('wifi-power.txt'), '-- connman: Wi-Fi and P2P powered
     '-- mgu-uplink: the car\'s Wi-Fi taken and given back (the last 200)\n(none)\n');
 var cm = [];
 for (i = 0; i < 310; i++) cm.push('Dec 16 07:10:00.' + String(i).padStart(6, '0') + ' mgu connmand[808]: src/technology.c:technology_enable() technology 0x1 enable ' + i);
-fs.writeFileSync(CONNMAN, cm.join('\n') + '\n' +
-    'Dec 16 07:10:01.000000 mgu connmand[808]: plugins/wifi.c:network_connect() network 0x2 ssid Home Net\n' +
-    'Dec 16 07:10:01.500000 mgu connmand[808]: src/technology.c:enable_tethering() Cannot enable tethering yet for Car Hotspot (0/none)\n' +
-    'Dec 16 07:10:01.600000 mgu connmand[808]: src/technology.c:disable_autogo() Cannot stop AUTOGO for DIRECT-Car Hotspot (0/none)\n' +
-    'Dec 16 07:10:01.700000 mgu connmand[808]: src/technology.c:__connman_technology_update_rfkill() index 1 soft 1 hard 0\n' +
-    'Dec 16 07:10:02.000000 mgu connmand[808]: src/technology.c:technology_disable() technology 0x1 disable\n');
-fs.writeFileSync(UPLINK, ['Dec 16 07:09:58.000000 mgu mgu-uplink[900]: wifi: the unit woke',
-    'Dec 16 07:09:58.100000 mgu mgu-uplink[900]: wifi: giving wlan0 back: the car\'s Wi-Fi is off',
-    'Dec 16 07:09:58.200000 mgu mgu-uplink[900]: wifi: wlan0 off',
-    'Dec 16 07:09:59.000000 mgu mgu-uplink[900]: wifi: the car\'s Wi-Fi is off',
-    'Dec 16 07:10:00.000000 mgu mgu-uplink[900]: wifi: waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P',
-    'Dec 16 07:10:00.500000 mgu mgu-uplink[900]: wifi: joined "Home Net"',
-    'Dec 16 07:10:00.600000 mgu mgu-uplink[900]: wifi: connected off',
-    'Dec 16 07:10:01.000000 mgu mgu-uplink[900]: wifi: taking wlan0: the car\'s P2P is powered',
-    'Dec 16 07:10:01.100000 mgu mgu-uplink[900]: wifi: wlan0 on'].join('\n') + '\n');
+fs.writeFileSync(CONNMAN, cm.join('\n') + '\n' + [
+    'Dec 16 07:10:01.000000 mgu connmand[808]: plugins/wifi.c:network_connect() network 0x2 ssid Home Net',
+    'Dec 16 07:10:01.100000 mgu connmand[808]: plugins/wifi.c:network_connect() ssid x]: src/technology.c:technology_enable() Home Net',
+    'Dec 16 07:10:01.200000 mgu connmand[808]: src/technology.c:technology_get() technology 0x1 P2P',
+    'Dec 16 07:10:01.300000 mgu connmand_nxp[808]: src/technology.c:powered_changed() technology 0x1 enabled=0',
+    'Dec 16 07:10:01.500000 mgu connmand[808]: src/technology.c:enable_tethering() Cannot enable tethering yet for Car Hotspot (0/none)',
+    'Dec 16 07:10:01.600000 mgu connmand[808]: src/technology.c:disable_autogo() Cannot stop AUTOGO for DIRECT-Car Hotspot (0/none)',
+    'Dec 16 07:10:01.700000 mgu connmand[808]: src/technology.c:__connman_technology_update_rfkill() index 1 soft 1 hard 0',
+    'Dec 16 07:10:02.000000 mgu connmand[808]: src/technology.c:technology_disable() technology 0x1 disable'].join('\n') + '\n');
+var kept = ['the unit woke', 'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan0 off', 'the car\'s Wi-Fi is off',
+    'waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P', 'keeping wlan0: can\'t read wlan0\'s mode: no such device',
+    'unblocked wlan1\'s radio (rfkill2)', 'switched on', 'using the car\'s wpa_supplicant on wlan0',
+    'the car\'s wpa_supplicant started again (:1.99, was :1.7): our networks went with it', 'preparing for sleep',
+    'taking wlan0: the car\'s P2P is powered', 'wlan0 on'];
+var dropped = ['joined "Home Net"', 'connected off', 'connected Home Net', 'could not join Home Net (timed out)', 'wlan0 on 2462 MHz',
+    'the car\'s Wi-Fi is off Home Net', 'connected x]: wifi: taking Home Net'];
+var up = [];
+kept.concat(dropped).forEach(function (m, n) { up.push('Dec 16 07:10:' + String(n).padStart(2, '0') + '.000000 mgu mgu-uplink[900]: wifi: ' + m); });
+fs.writeFileSync(UPLINK, up.join('\n') + '\n');
 var power = collect('wifi-power.txt').split(/^-- /m).slice(1);
 var c = power[0].split('\n').slice(1, -1);
 assert.strictEqual(c.length, 300, 'the last 300');
-assert(/technology_disable\(\) technology 0x1 disable$/.test(c[299]) && /update_rfkill\(\) index 1 soft 1 hard 0$/.test(c[298]) &&
-    / enable 12$/.test(c[0]), c[0]);
-assert.deepStrictEqual(power[1].split('\n').slice(1, -1).map(function (l) { return l.replace(/^.*\]: wifi: /, ''); }), ['the unit woke',
-    'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan0 off', 'the car\'s Wi-Fi is off', 'waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P',
-    'taking wlan0: the car\'s P2P is powered', 'wlan0 on']);
+assert.deepStrictEqual(c.slice(296).map(function (l) { return l.replace(/^[^\]]*\]: src\/technology\.c:/, ''); }), ['technology_get() technology 0x1 P2P',
+    'powered_changed() technology 0x1 enabled=0', '__connman_technology_update_rfkill() index 1 soft 1 hard 0', 'technology_disable() technology 0x1 disable']);
+assert(/ enable 14$/.test(c[0]), c[0]);
+assert.deepStrictEqual(power[1].split('\n').slice(1, -1).map(function (l) { return l.replace(/^[^\]]*\]: wifi: /, ''); }), kept);
 assert(power.join('').indexOf('Home Net') < 0 && power.join('').indexOf('Car Hotspot') < 0, 'no network name');
+
+up = [];
+for (i = 0; i < 205; i++) up.push('Dec 16 07:11:00.' + String(i).padStart(6, '0') + ' mgu mgu-uplink[900]: wifi: taking wlan0: ' + i);
+fs.writeFileSync(UPLINK, up.join('\n') + '\n');
+var u = collect('wifi-power.txt').split(/^-- /m)[2].split('\n').slice(1, -1);
+assert(u.length === 200 && / 5$/.test(u[0]) && / 204$/.test(u[199]), 'the uplink\'s last 200');
 fs.writeFileSync(CONNMAN, '');
 fs.writeFileSync(UPLINK, '');
-console.log('ok   wifi-power.txt: connman\'s Wi-Fi and P2P power lines, the uplink\'s take and give-back lines, no network names');
+console.log('ok   wifi-power.txt: connman\'s technology names and power lines, the uplink\'s take and give-back lines, each the last 300 or 200, matched from the message\'s start, no network names');
 
 fs.writeFileSync(KERNEL, '');
 fs.writeFileSync(DMESG, '[   29.966111] ETHER_TYPE_802_1X[p2p-wfd0-1] [TX]: ver 2, type 3, replay 1\n[   30.111144] DHCP[p2p-wfd0-1] - REQUEST [TX]\n');
