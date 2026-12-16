@@ -76,6 +76,8 @@ for (i = 0; i < 310; i++) cm.push('Dec 16 07:10:00.' + String(i).padStart(6, '0'
 fs.writeFileSync(CONNMAN, cm.join('\n') + '\n' +
     'Dec 16 07:10:01.000000 mgu connmand[808]: plugins/wifi.c:network_connect() network 0x2 ssid Home Net\n' +
     'Dec 16 07:10:01.500000 mgu connmand[808]: src/technology.c:enable_tethering() Cannot enable tethering yet for Car Hotspot (0/none)\n' +
+    'Dec 16 07:10:01.600000 mgu connmand[808]: src/technology.c:disable_autogo() Cannot stop AUTOGO for DIRECT-Car Hotspot (0/none)\n' +
+    'Dec 16 07:10:01.700000 mgu connmand[808]: src/technology.c:__connman_technology_update_rfkill() index 1 soft 1 hard 0\n' +
     'Dec 16 07:10:02.000000 mgu connmand[808]: src/technology.c:technology_disable() technology 0x1 disable\n');
 fs.writeFileSync(UPLINK, ['Dec 16 07:09:58.000000 mgu mgu-uplink[900]: wifi: the unit woke',
     'Dec 16 07:09:58.100000 mgu mgu-uplink[900]: wifi: giving wlan0 back: the car\'s Wi-Fi is off',
@@ -89,7 +91,8 @@ fs.writeFileSync(UPLINK, ['Dec 16 07:09:58.000000 mgu mgu-uplink[900]: wifi: the
 var power = collect('wifi-power.txt').split(/^-- /m).slice(1);
 var c = power[0].split('\n').slice(1, -1);
 assert.strictEqual(c.length, 300, 'the last 300');
-assert(/technology_disable\(\) technology 0x1 disable$/.test(c[299]) && / enable 11$/.test(c[0]), c[0]);
+assert(/technology_disable\(\) technology 0x1 disable$/.test(c[299]) && /update_rfkill\(\) index 1 soft 1 hard 0$/.test(c[298]) &&
+    / enable 12$/.test(c[0]), c[0]);
 assert.deepStrictEqual(power[1].split('\n').slice(1, -1).map(function (l) { return l.replace(/^.*\]: wifi: /, ''); }), ['the unit woke',
     'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan0 off', 'the car\'s Wi-Fi is off', 'waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P',
     'taking wlan0: the car\'s P2P is powered', 'wlan0 on']);
