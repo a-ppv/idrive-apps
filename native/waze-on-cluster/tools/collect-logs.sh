@@ -22,7 +22,8 @@
 # the backup's and the running copy's SHA-256, the patch record),
 # wifi.txt: CarPlay's Wi-Fi band as patchd last read it, each P2P
 # interface's /proc/net/dev counters and the kernel's last 802.1X and DHCP
-# lines for them, the aapd patch's status (aapd_patch.js status: its build,
+# lines for them, wifi-power.txt: connman's lines about powering Wi-Fi and
+# P2P and the Internet uplink's about taking the car's Wi-Fi, the aapd patch's status (aapd_patch.js status: its build,
 # edits and backups, and the cluster coding), and what logs_extra.js reads:
 # the patch records, the aapd boot recovery's state, the restart records the
 # boot step kept, the deploy tool's versions and state, and the cluster the
@@ -155,6 +156,21 @@ P2P_LINES='(802_1X|DHCP)\[p2p-'
     [ -n "$LINES" ] || LINES=$(dmesg 2>/dev/null | grep -E "$P2P_LINES" | tail -n 60)
     if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
 } > "$DIR/wifi.txt"
+
+# The car's devicemanager switches the car's Wi-Fi off, and keeps it off,
+# when connman's Wi-Fi or P2P is not powered just after it powers them on:
+# connman's lines about its technologies, and the uplink's about taking
+# and giving back the car's Wi-Fi, over this boot (sleeps included).
+# Neither set of lines names a network.
+UPLINK_LINES="wifi: (the unit woke|taking |giving |waiting for the car|(wlan[0-9a-z]*|switched) (on|off)\$|using the car|the car.s wpa_supplicant|preparing for sleep)"
+{
+    echo "-- connman: Wi-Fi and P2P powered on and off (the last 300)"
+    LINES=$(journalctl -b -o short-precise --no-pager -u connman 2>/dev/null | grep -E 'src/technology\.c:' | tail -n 300)
+    if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
+    echo "-- mgu-uplink: the car's Wi-Fi taken and given back (the last 200)"
+    LINES=$(journalctl -b -o short-precise --no-pager -u mgu-uplink 2>/dev/null | grep -E "$UPLINK_LINES" | tail -n 200)
+    if [ -n "$LINES" ]; then echo "$LINES"; else echo "(none)"; fi
+} > "$DIR/wifi-power.txt"
 
 {
     echo "date: $(date 2>/dev/null)"

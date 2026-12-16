@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Save logs adds wifi-power.txt: connman's lines about powering the car's
+Wi-Fi and P2P on and off, and the Internet uplink's about taking and giving
+back the car's Wi-Fi, over the current boot. They show when the car switched
+its own Wi-Fi off just after starting it, which stops wireless CarPlay.
+
 ## 0.16.7
 
 While BMW's navigation guides a route of its own, the map is off on the

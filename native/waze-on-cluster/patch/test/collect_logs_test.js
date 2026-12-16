@@ -25,9 +25,12 @@ var bin = path.join(dir, 'bin');
 fs.mkdirSync(bin);
 var DEV = path.join(dir, 'net-dev'), BAND = path.join(dir, 'wifi-band.json');
 var KERNEL = path.join(dir, 'journal-kernel'), DMESG = path.join(dir, 'dmesg-out');
+var CONNMAN = path.join(dir, 'journal-connman'), UPLINK = path.join(dir, 'journal-uplink');
 
-/* journalctl -k prints KERNEL; other journalctl calls print nothing */
-fs.writeFileSync(path.join(bin, 'journalctl'), '#!/bin/sh\ncase " $* " in *" -k "*) cat ' + KERNEL + ' 2>/dev/null ;; esac\nexit 0\n', { mode: 0o755 });
+/* journalctl -k prints KERNEL, -u connman CONNMAN, -u mgu-uplink UPLINK;
+ * other journalctl calls print nothing */
+fs.writeFileSync(path.join(bin, 'journalctl'), '#!/bin/sh\ncase " $* " in *" -k "*) cat ' + KERNEL + ' 2>/dev/null ;;\n' +
+    '*" -u connman "*) cat ' + CONNMAN + ' 2>/dev/null ;;\n*" -u mgu-uplink "*) cat ' + UPLINK + ' 2>/dev/null ;; esac\nexit 0\n', { mode: 0o755 });
 fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/null\n', { mode: 0o755 });
 
 /* the network tools (kombi-net.txt) answer at once, never reaching the host's
@@ -35,13 +38,13 @@ fs.writeFileSync(path.join(bin, 'dmesg'), '#!/bin/sh\ncat ' + DMESG + ' 2>/dev/n
 var ENV = Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH, WOC_PROC_NET_DEV: DEV, WOC_WIFI_FILE: BAND,
     WOC_PATCH_LOGS_SOCK: path.join(dir, 'none.sock'), WOC_PING: 'true', WOC_STROKE: 'true', WOC_NETSTAT: 'true', WOC_JOURNALCTL: 'true' });
 
-function collect() {
+function collect(file) {
     var out = path.join(dir, 'out-' + Date.now() + Math.random().toString(16).slice(2));
     fs.mkdirSync(out);
     var archive = cp.execFileSync('sh', [SCRIPT, '-o', out], { env: ENV, encoding: 'utf8' }).trim();
     cp.execFileSync('tar', ['-xzf', archive, '-C', out]);
     var name = path.basename(archive).replace(/\.tar\.gz$/, '');
-    return fs.readFileSync(path.join(out, name, 'wifi.txt'), 'utf8');
+    return fs.readFileSync(path.join(out, name, file || 'wifi.txt'), 'utf8');
 }
 
 var lines = [];
@@ -65,6 +68,33 @@ assert.strictEqual(k.length, 60, 'the last 60');
 assert(/REQUEST \[TX\] 69$/.test(k[59]) && /REQUEST \[TX\] 10$/.test(k[0]), k[0]);
 assert(!/DHCP\[wlan0\]|entered forwarding/.test(sections[2]), 'only the P2P interfaces\' 802.1X and DHCP lines');
 console.log('ok   wifi.txt: patchd\'s band, the P2P interfaces\' counters, their last 60 802.1X and DHCP lines from the journal');
+
+assert.strictEqual(collect('wifi-power.txt'), '-- connman: Wi-Fi and P2P powered on and off (the last 300)\n(none)\n' +
+    '-- mgu-uplink: the car\'s Wi-Fi taken and given back (the last 200)\n(none)\n');
+var cm = [];
+for (i = 0; i < 310; i++) cm.push('Dec 16 07:10:00.' + String(i).padStart(6, '0') + ' mgu connmand[808]: src/technology.c:technology_enable() technology 0x1 enable ' + i);
+fs.writeFileSync(CONNMAN, cm.join('\n') + '\n' +
+    'Dec 16 07:10:01.000000 mgu connmand[808]: plugins/wifi.c:network_connect() network 0x2 ssid Home Net\n' +
+    'Dec 16 07:10:02.000000 mgu connmand[808]: src/technology.c:technology_disable() technology 0x1 disable\n');
+fs.writeFileSync(UPLINK, ['Dec 16 07:09:58.000000 mgu mgu-uplink[900]: wifi: the unit woke',
+    'Dec 16 07:09:58.100000 mgu mgu-uplink[900]: wifi: giving wlan0 back: the car\'s Wi-Fi is off',
+    'Dec 16 07:09:58.200000 mgu mgu-uplink[900]: wifi: wlan0 off',
+    'Dec 16 07:10:00.000000 mgu mgu-uplink[900]: wifi: waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P',
+    'Dec 16 07:10:00.500000 mgu mgu-uplink[900]: wifi: joined "Home Net"',
+    'Dec 16 07:10:00.600000 mgu mgu-uplink[900]: wifi: connected off',
+    'Dec 16 07:10:01.000000 mgu mgu-uplink[900]: wifi: taking wlan0: the car\'s P2P is powered',
+    'Dec 16 07:10:01.100000 mgu mgu-uplink[900]: wifi: wlan0 on'].join('\n') + '\n');
+var power = collect('wifi-power.txt').split(/^-- /m).slice(1);
+var c = power[0].split('\n').slice(1, -1);
+assert.strictEqual(c.length, 300, 'the last 300');
+assert(/technology_disable\(\) technology 0x1 disable$/.test(c[299]) && / enable 11$/.test(c[0]), c[0]);
+assert.deepStrictEqual(power[1].split('\n').slice(1, -1).map(function (l) { return l.replace(/^.*\]: wifi: /, ''); }), ['the unit woke',
+    'giving wlan0 back: the car\'s Wi-Fi is off', 'wlan0 off', 'waiting for the car\'s Wi-Fi to start: waiting for connman to power P2P',
+    'taking wlan0: the car\'s P2P is powered', 'wlan0 on']);
+assert(power.join('').indexOf('Home Net') < 0, 'no network name');
+fs.writeFileSync(CONNMAN, '');
+fs.writeFileSync(UPLINK, '');
+console.log('ok   wifi-power.txt: connman\'s Wi-Fi and P2P power lines, the uplink\'s take and give-back lines, no network names');
 
 fs.writeFileSync(KERNEL, '');
 fs.writeFileSync(DMESG, '[   29.966111] ETHER_TYPE_802_1X[p2p-wfd0-1] [TX]: ver 2, type 3, replay 1\n[   30.111144] DHCP[p2p-wfd0-1] - REQUEST [TX]\n');
