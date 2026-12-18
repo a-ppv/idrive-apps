@@ -755,7 +755,7 @@ mod tests {
     #[test]
     fn a_plan_with_a_cp_layouts_line_reads_as_its_edits() {
         let head = "wocplan 1\nbuild-id 01\nedit e 10 00 01\n";
-        let nums = std::iter::repeat("1f").take(27).collect::<Vec<_>>().join(" ");
+        let nums = ["1f"; 27].join(" ");
         let lay = format!("cp-layouts /var/opt/l /run/l /run/v.sock 7eaabb0f {}\n", nums);
         let edits = plan_edits(&format!("{}{}end 1\n", head, lay)).expect("a plan with the line");
         assert_eq!(edits.len(), 1);
