@@ -118,7 +118,8 @@
  * without a layout. A layout VPP cannot take is logged once and not set up
  * again until another layout is asked for or the next sequence: its
  * pictures come whole at out_w x out_h, VPP set up so again. A part
- * (set_part) is of the layout's output while one applies.
+ * (set_part) is made only while the output is out_w x out_h: a layout's
+ * output of another size comes whole.
  * UNVERIFIED (CAR-ONLY): the unit's hardware VPP taking the reset; checked
  * against the unit's libmfxsw64 (test/layout_sw_test.cpp). */
 #ifndef WOC_DECODER_MSDK_H

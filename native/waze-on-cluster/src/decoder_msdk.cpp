@@ -1029,7 +1029,8 @@ void Decoder::State::set_vpp_layout(const LayoutCrop &want)
  * not make it in this sequence. */
 void Decoder::State::use_part()
 {
-    const OutputPart p = part_wanted;
+    /* a part is of start()'s output: none while a layout makes another size */
+    const OutputPart p = full_w == base_w && full_h == base_h ? part_wanted : OutputPart();
     if (p == part || (p.set() && p == part_refused))
         return;
     std::string why;

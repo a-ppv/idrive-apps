@@ -660,6 +660,26 @@ int main()
                "a switch: VPP reset in place at the access unit's picture");
     }
     {
+        /* A part (hosted_vpp_scale) while a layout makes another size: none,
+         * the layout's pictures whole; back at the output size, the part. */
+        Run r("");
+        r.dec.set_part(host);
+        r.dec.set_layout(panel);
+        r.ow = 1920;
+        r.oh = 720;
+        r.sequence("1920x720", 2, 1);
+        expect(count("vpp-reset 0,0,1920,720 1920x720") == 1 && count_prefix("vpp-reset 24,") == 0 &&
+                   count("vpp 0,0,1920,720") == 2,
+               "a part while a layout makes another size: none");
+        r.dec.set_layout(map);
+        r.part = host;
+        r.ow = 936;
+        r.oh = 432;
+        r.feed(nullptr, false, 3);
+        expect(count("vpp-reset 24,0,1040,480 936x432") == 1 && r.pictures.back() == 3,
+               "back at the output size: the part");
+    }
+    {
         /* Asked for between access units: from the next one. */
         Run r("");
         r.dec.set_layout(map);

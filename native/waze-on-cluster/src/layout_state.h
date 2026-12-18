@@ -133,7 +133,6 @@ public:
      * due; seq grows with each, from now_ms (monotonic). */
     bool request(int64_t now_ms, std::string *text);
     const LayoutServe &serve() const { return serve_; }
-    bool declared() const { return session_.declared; }
     /* One line for the diagnostics: the session's table, what is wanted,
      * the active area and what is served, the last notice. */
     std::string describe() const;

@@ -33,6 +33,10 @@ RuntimeDirectory=waze-on-cluster
 # World-traversable so the carplay uid can reach the FIFO (file group-restricted)
 # and the diagnostics uid can read status.json; the files set their own modes.
 RuntimeDirectoryMode=0755
+# Kept when the service stops or restarts (until the next boot): carplay
+# writes layouts/carplay.session once a phone session, and watches the
+# folders it reads requests from.
+RuntimeDirectoryPreserve=yes
 # The log file's directory (log_file) and the app's choices' (state_file),
 # on /var/opt so they outlive reboots, made as root ("+"); a failure ("-")
 # only leaves the service without the file, or the choices kept until it

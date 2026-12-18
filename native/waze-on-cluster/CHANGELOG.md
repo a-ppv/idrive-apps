@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The map on the cluster can follow the phone from one map layout to another
+within its stream, without restarting the picture; with the current CarPlay
+patch it stays as it is.
+
 ## 0.17.1
 
 The CarPlay patch applies, and Maps on cluster can be removed: 0.17.0 left

@@ -251,8 +251,6 @@ public:
      * texture's; another: a layout's), the layer made again for it when it
      * changes. The header's "A layout". */
     void set_frame_size(uint32_t w, uint32_t h);
-    uint32_t frame_w() const { return cfg_.video.w; }
-    uint32_t frame_h() const { return cfg_.video.h; }
     /* The newest decoded frame (the whole atlas), taken without a copy;
      * replaces one not yet sent. *atlas comes back as a buffer to fill next
      * (its size and contents undefined). A layer that scales keeps it and
