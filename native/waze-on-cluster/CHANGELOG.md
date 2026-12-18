@@ -16,7 +16,8 @@ On Android Auto, the cluster map's layouts switch live too: the phone's
 cluster stream is 1920x1080 from the next head-unit start, with the map
 drawn exactly as before, and each layout a set of margins and insets in it
 that the phone takes without reconnecting. Builds where Cinemo's Android
-Auto library or aapd's listener is not found keep the 1280x720 stream.
+Auto library or aapd's listener is not found keep the 1280x720 stream. Save
+logs holds aapd's layout session and its last switch.
 
 ## 0.17.1
 

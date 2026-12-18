@@ -37,8 +37,9 @@
 # it is now: its IPsec associations and counters, the sockets to it,
 # vsomeipd's lines about its services and a ping of it (patchd collects it
 # as root; run by root, it collects it itself),
-# layouts-catalogue.txt, layouts-carplay.session, layouts-carplay.active:
-# the cluster map layouts patchd compiled and what carplay's session took,
+# layouts-catalogue.txt, layouts-carplay.session, layouts-carplay.active,
+# layouts-aa.session, layouts-aa.active: the cluster map layouts patchd
+# compiled and what carplay's and aapd's sessions took,
 # patchd-logs.json: patchd's carplay, marker, AVB and audio lines, its
 # DLT reader's health and its map layouts (with the refused ones and the
 # last runtime registration's outcome), and incidents.txt: the tools' INCIDENT lines with the
@@ -106,9 +107,9 @@ done
 for f in status.json probe.txt; do
     copy "/run/waze-on-cluster/$f" "run-waze-on-cluster-$f"
 done
-# the map layouts: patchd's catalogue, and carplay's session and last switch
+# the map layouts: patchd's catalogue, and carplay's and aapd's sessions and last switches
 copy "$ROOT/var/opt/waze-on-cluster/layouts" layouts-catalogue.txt
-for f in carplay.session carplay.active; do
+for f in carplay.session carplay.active aa.session aa.active; do
     copy "$ROOT/run/waze-on-cluster/layouts/$f" "layouts-$f"
 done
 
