@@ -525,7 +525,8 @@ and the area asked for, the active one and what is made of it, the last
 notice, and how the last switch was timed (at an IDR, or at a frame's
 arrival, and how long after the notice). Save logs adds the catalogue
 (`layouts-catalogue.txt`), carplay's session and last switch
-(`layouts-carplay.session`, `layouts-carplay.active`), and in
+(`layouts-carplay.session`, `layouts-carplay.active`), aapd's
+(`layouts-aa.session`, `layouts-aa.active`), and in
 `patchd-logs.json` the refused layouts and the last runtime registration's
 outcome.
 
