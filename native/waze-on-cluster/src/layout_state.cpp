@@ -94,6 +94,7 @@ const char *parse_session(const std::string &text, LayoutSession *out)
             std::string ids;
             if (!(in >> a.index >> a.w >> a.h >> a.x >> a.y >> sw >> sh >> sx >> sy >> ids))
                 return "an area line without its numbers and layouts";
+            a.safe = SafeArea{sw, sh, sx, sy};
             if (!even(a.w) || !even(a.h) || !even(a.x) || !even(a.y) || a.w < 64 || a.h < 32 ||
                 (uint64_t)a.x + a.w > kStreamW || (uint64_t)a.y + a.h > kStreamH)
                 return "an area outside the 1920x720 stream, odd or smaller than 64x32";
@@ -142,6 +143,7 @@ const char *parse_catalogue(const std::string &text, std::vector<CatalogueLayout
         uint32_t sw, sh, sx, sy;
         if (word != "layout" || !(in >> l.id >> l.w >> l.h >> sw >> sh >> sx >> sy))
             return "a line that is not gen or a layout";
+        l.safe = SafeArea{sw, sh, sx, sy};
         if (!valid_id(l.id) || !even(l.w) || !even(l.h) || l.w < 64 || l.h < 32 || l.w > kStreamW || l.h > kStreamH)
             return "a layout with a bad id or size";
         c.push_back(l);
@@ -166,6 +168,34 @@ bool parse_notice(const char *data, size_t len, ViewNotice *out)
     out->y = y;
     out->ms = ms;
     return true;
+}
+
+HudPart hud_part(uint32_t w, uint32_t h, const SafeArea &safe, uint32_t tex_w, uint32_t tex_h)
+{
+    HudPart p;
+    if (!w || !h || !tex_w || !tex_h)
+        return p;
+    uint32_t pw = tex_w, ph = tex_h;
+    if (pw > w || ph > h) {
+        pw = w;
+        ph = (uint32_t)((uint64_t)w * tex_h / tex_w);
+        if (ph > h) {
+            ph = h;
+            pw = (uint32_t)((uint64_t)h * tex_w / tex_h);
+        }
+    }
+    pw &= ~1u;
+    ph &= ~1u;
+    /* the safe area's centre, the safe area held inside the picture */
+    const int64_t cx = (int64_t)std::min(safe.x, w) + std::min(safe.w, w - std::min(safe.x, w)) / 2;
+    const int64_t cy = (int64_t)std::min(safe.y, h) + std::min(safe.h, h - std::min(safe.y, h)) / 2;
+    const int64_t x = std::max<int64_t>(0, std::min<int64_t>(cx - pw / 2, (int64_t)(w - pw)));
+    const int64_t y = std::max<int64_t>(0, std::min<int64_t>(cy - ph / 2, (int64_t)(h - ph)));
+    p.x = (uint32_t)x & ~1u;
+    p.y = (uint32_t)y & ~1u;
+    p.w = pw;
+    p.h = ph;
+    return p;
 }
 
 SwitchAt switch_at(bool idr, int64_t arrival_ms, int64_t notice_ms, int64_t frame_ms)
@@ -313,9 +343,11 @@ void LayoutState::update(int64_t notice_ms)
         } else if (only && s.id == desired_) {
             s.crop.out_w = only->w;
             s.crop.out_h = only->h;
+            s.crop.hud = hud_part(only->w, only->h, only->safe, map_w_, map_h_);
         } else {
             s.crop.out_w = a.w;
             s.crop.out_h = a.h;
+            s.crop.hud = hud_part(a.w, a.h, a.safe, map_w_, map_h_);
         }
     }
     if (s.id == serve_.id && s.crop == serve_.crop)

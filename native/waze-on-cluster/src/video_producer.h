@@ -141,7 +141,7 @@ public:
      * taken again (*frame untouched); false when there is none. With part,
      * the part of the frame it is (set_part; unset: the whole frame). */
     bool take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part = nullptr, uint32_t *w = nullptr,
-              uint32_t *h = nullptr);
+              uint32_t *h = nullptr, HudPart *hud = nullptr);
     /* The layout the decoder serves from the access unit switch_at picks
      * (the header's "Layouts"). Main thread. */
     void set_layout(const LayoutServe &l);
@@ -351,6 +351,7 @@ private:
     uint32_t back_w_ = 0, back_h_ = 0;
     OutputPart back_part_;           /* the part of the frame it is */
     bool back_layout_ = false;       /* a layout's (VideoFrame::layout) */
+    HudPart back_hud_;               /* its part for the HUD (VideoFrame::hud) */
     uint64_t back_id_ = 0;           /* its number in the decoder's lifetime */
     uint64_t same_total_ = 0;        /* pictures the same as the last (frame_mutex_) */
     ChangeSampler change_;           /* source thread */

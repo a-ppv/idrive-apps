@@ -711,6 +711,7 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
                 back_h_ = f.h;
                 back_part_ = f.part;
                 back_layout_ = f.layout;
+                back_hud_ = f.hud;
                 back_dirty_ = true;
                 repeat_ = false;
             } else {
@@ -723,7 +724,7 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
 }
 
 bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part, uint32_t *w,
-                         uint32_t *h)
+                         uint32_t *h, HudPart *hud)
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     char drain[8];
@@ -747,6 +748,8 @@ bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, 
         *w = back_w_;
         *h = back_h_;
     }
+    if (hud)
+        *hud = back_hud_;
     *id = back_id_;
     back_dirty_ = repeat_ = false;
     return true;

@@ -34,7 +34,9 @@
  *     a wanted layout only the catalogue has, while woc/panel is active, the
  *     largest rect of its shape in the middle of the panel, made at its size.
  *     A change a notice made carries the notice's time, for switch_at; any
- *     other applies at once.
+ *     other applies at once. For any layout but woc/map, the part the HUD
+ *     shows (hud_part): the HUD looks as it does with woc/map, its picture
+ *     of the same shape and scale, around the layout's safe area.
  * Not thread-safe. */
 #ifndef WOC_LAYOUT_STATE_H
 #define WOC_LAYOUT_STATE_H
@@ -61,9 +63,16 @@ extern const char *const kCatalogueFile;
 extern const char *const kMapLayout;
 extern const char *const kPanelLayout;
 
+/* A safe area: where the phone keeps what matters of its map, in the
+ * layout's own pixels. */
+struct SafeArea {
+    uint32_t w = 0, h = 0, x = 0, y = 0;
+};
+
 struct LayoutArea {
     unsigned index = 0;
     uint32_t w = 0, h = 0, x = 0, y = 0;
+    SafeArea safe;
     std::vector<std::string> ids;   /* the layouts it serves, the first its own */
     bool serves(const std::string &id) const;
 };
@@ -85,7 +94,14 @@ const char *parse_session(const std::string &text, LayoutSession *out);
 struct CatalogueLayout {
     std::string id;
     uint32_t w = 0, h = 0;
+    SafeArea safe;
 };
+
+/* The part of a layout's w x h picture the HUD shows: the map texture's
+ * shape (tex_w:tex_h, today's HUD picture) at the texture's size, or the
+ * largest of that shape the picture holds, centred on the safe area's
+ * centre and held inside the picture; even. */
+HudPart hud_part(uint32_t w, uint32_t h, const SafeArea &safe, uint32_t tex_w, uint32_t tex_h);
 
 /* The catalogue's text into *out: woclayouts 1 / gen <gen> / layout <id> <w>
  * <h> <safe w> <safe h> <safe x> <safe y> ... / end. Null, or why it is

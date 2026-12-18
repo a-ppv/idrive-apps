@@ -36,7 +36,7 @@ void MapFeeds::follow()
         fc.vpp_scale = false;   /* the HUD scales whole frames */
         fc.always_packed = false;   /* cluster map only */
         hud_.reset(new MapFeed(fc));
-        hud_->set_frame_size(frame_w_, frame_h_);
+        hud_->set_frame_size(frame_w_, frame_h_, hud_part_);
         hud_->set_stream(live_, frozen_, picture_);
         hud_->changed(id_);
         log_info("hud: on, at most %u frames a second", hud_fps_);
@@ -239,13 +239,14 @@ int64_t MapFeeds::wake_in_ms(int64_t now_ms) const
     return c < 0 ? h : h < 0 ? c : std::min(c, h);
 }
 
-void MapFeeds::set_frame_size(uint32_t w, uint32_t h)
+void MapFeeds::set_frame_size(uint32_t w, uint32_t h, const HudPart &hud)
 {
     frame_w_ = w;
     frame_h_ = h;
+    hud_part_ = hud;
     for (MapFeed *f : {cluster_.get(), hud_.get()})
         if (f)
-            f->set_frame_size(w, h);
+            f->set_frame_size(w, h, hud);
 }
 
 /* The cluster's without a copy. The HUD's copy of a new picture is made

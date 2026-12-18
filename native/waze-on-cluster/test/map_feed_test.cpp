@@ -774,8 +774,10 @@ static void layout_frames()
     h.target = "map";
     h.x = 0; h.y = 0; h.w = 1920; h.h = 720;
     h.src_x = 264; h.src_y = 40; h.src_w = 560; h.src_h = 400;
+    h.layout = "theme/wide";
     theme->host(h);
     r.pump(2500, &panel);
+    ok("layout, hosted: the host's layout is the one wanted", r.feed->host_layout() == "theme/wide");
     l = nullptr;
     v = nullptr;
     for (const crs::Layer *x : r.svc->compositor().layers())
@@ -791,9 +793,19 @@ static void layout_frames()
     r.pump(2500, &f);
     ok("the texture's size again, hosted: the host's part of the map",
        r.st().hosted && r.drawing("panel", crop_of(f, 264, 40, 560, 400), &with) && with);
+    h.shown = false;
+    h.hide = true;
+    theme->host(h);
+    r.pump(1500, &f);
+    ok("layout, hosted and hidden: no layout wanted", r.feed->host_layout().empty());
+    h.shown = true;
+    h.hide = false;
+    theme->host(h);
+    r.pump(1500, &f);
     r.other = nullptr;
     theme.reset();
     r.pump(2500, &f);
+    ok("the host gone: no layout wanted", r.feed->host_layout().empty());
     ok("the texture's size again: the map on its own target as before",
        r.st().state == "showing" && r.st().target == "map" && r.drawing("map", f, &with) && with);
 }
@@ -1510,6 +1522,50 @@ static void renderer_hud_resized()
        extent(r.layer_op(), &right, &bottom) && right == 352 && bottom == 179);
 }
 
+/* A layout's frames on the HUD (MapFeed::set_frame_size with its HudPart):
+ * the layer made exactly as for woc/map's 1088x480, the frames' part for the
+ * HUD scaled to it; without a part (woc/map) the op as before, byte for byte. */
+static void hud_layout_part()
+{
+    OldRenderer r;
+    r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+    FeedConfig fc;
+    fc.socket = r.path;
+    fc.target = "hud";
+    MapFeed feed(fc);
+    feed.set_stream(true, false, Picture::Shown);
+    int64_t now = 100000;
+    auto run = [&] {
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            feed.poll(now);
+            r.poll();
+        }
+    };
+    /* the op without its ref, which each new layer has its own of */
+    auto op = [&r] {
+        std::string o = r.layer_op();
+        const size_t at = o.find("\"ref\":");
+        return at == std::string::npos ? o : o.substr(0, at) + o.substr(o.find(',', at) + 1);
+    };
+    run();
+    const std::string map_op = op();
+    feed.set_frame_size(1632, 720, HudPart{272, 120, 1088, 480});
+    run();
+    const std::string wide_op = op();
+    ok("HUD, a layout: the layer as woc/map's (452x200 at 173,140)", !map_op.empty() && wide_op == map_op);
+    feed.set_frame_size(1632, 720, HudPart{0, 0, 640, 282});
+    run();
+    cr::Json j;
+    ok("HUD, a layout's part smaller than the HUD's box: the box held to it",
+       cr::parse_json(r.layer_op(), &j) && std::strtoul(j["w"].c_str(), nullptr, 10) <= 640 &&
+           std::strtoul(j["h"].c_str(), nullptr, 10) <= 282);
+    feed.set_frame_size(1088, 480);
+    run();
+    ok("HUD, woc/map again: the layer op byte for byte as before", op() == map_op);
+}
+
 /* An exclusive alert of another app over a target: every layer under it
  * suspended, still written by the renderer. */
 static uint32_t alert_over(cr::Client *c, const char *target)
@@ -1845,6 +1901,7 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
+    hud_layout_part();
     unseen_map();
     turn_card();
     Rig r;

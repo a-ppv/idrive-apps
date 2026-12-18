@@ -142,8 +142,9 @@ public:
                 show_maneuver();
             }
         } else if (cmd == "layout") {
-            /* a test's: the map's layout (layout_state.h), until the next
-             * layout command; an empty id gives it back to the map's host */
+            /* a test's and diagnostics': the map's layout (layout_state.h)
+             * over the host's, until the next layout command; an empty id
+             * gives it back to the map's host */
             test_layout_ = msg.count("id") ? msg.at("id") : std::string();
             log_info("layouts: a test asks for %s", test_layout_.empty() ? "nothing" : test_layout_.c_str());
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
@@ -574,18 +575,20 @@ int serve(Config cfg)
         const int64_t now = now_ms();
         server.tick(now);
         feed.set_bmw_route(guided && guidance.bmw_route());
-        layouts.tick(now, server.test_layout(), &producer);
+        /* the map's host's layout, unless a test asks for one */
+        layouts.tick(now, server.test_layout().empty() ? feed.host_layout() : server.test_layout(), &producer);
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
         uint32_t frame_w = 0, frame_h = 0;
-        if (producer.take(&frame, &id, &same, &part, &frame_w, &frame_h)) {
+        HudPart hud_part;
+        if (producer.take(&frame, &id, &same, &part, &frame_w, &frame_h, &hud_part)) {
             if (same) {
                 feed.repeat(id, now);
             } else if (part.set()) {
                 feed.offer_part(&frame, id, part, now);
             } else {
-                feed.set_frame_size(frame_w, frame_h);   /* a layout's, or the texture's */
+                feed.set_frame_size(frame_w, frame_h, hud_part);   /* a layout's, or the texture's */
                 feed.offer(&frame, id, now);
             }
         }

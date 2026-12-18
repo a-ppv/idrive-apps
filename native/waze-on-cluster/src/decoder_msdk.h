@@ -160,6 +160,8 @@ struct VideoFrame {
     OutputPart part;
     /* Made by a layout (Decoder::set_layout), w x h its output size. */
     bool layout;
+    /* The layout's part for the HUD (LayoutCrop::hud); unset: all of it. */
+    HudPart hud;
 };
 
 class Decoder {

@@ -101,10 +101,10 @@ public:
      * (-1: none). */
     int64_t wake_in_ms(int64_t now_ms) const;
 
-    /* The size of the frames from now on, to each feed (MapFeed::
-     * set_frame_size: a layout's, or the texture's), and to a feed made
-     * later. */
-    void set_frame_size(uint32_t w, uint32_t h);
+    /* The size of the frames from now on, and the part of them the HUD
+     * shows, to each feed (MapFeed::set_frame_size: a layout's, or the
+     * texture's), and to a feed made later. */
+    void set_frame_size(uint32_t w, uint32_t h, const HudPart &hud = HudPart());
     void offer(std::vector<uint8_t> *atlas, uint64_t id, int64_t now_ms);
     void repeat(uint64_t id, int64_t now_ms);
     /* hosted_vpp_scale: the part the cluster's feed asks the decoder for
@@ -125,6 +125,10 @@ public:
     unsigned fps_cap() const { return cluster_ ? cluster_->fps_cap() : 0; }
     std::string fps_cap_app() const { return cluster_ ? cluster_->fps_cap_app() : std::string(); }
 
+    /* The layout the cluster map's host wants (MapFeed::host_layout); empty
+     * with none, the map not hosted or hidden there, or no cluster feed (the
+     * HUD alone). */
+    std::string host_layout() const { return cluster_ ? cluster_->host_layout() : std::string(); }
     /* The cluster's feed while there is one, else null. */
     MapFeed *cluster() { return cluster_.get(); }
     /* A map on the cluster for the turn card to go over: the cluster's feed,
@@ -149,6 +153,7 @@ private:
     std::vector<uint8_t> copy_;   /* a picture on its way from one feed to the other */
     uint64_t id_ = 0;   /* the newest frame's */
     uint32_t frame_w_, frame_h_;   /* the frames' size (set_frame_size) */
+    HudPart hud_part_;             /* and the HUD's part of them */
     bool live_ = false, frozen_ = false;
     Picture picture_ = Picture::None;
     bool card_on_ = false, card_top_ = false;

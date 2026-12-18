@@ -895,7 +895,7 @@ bool Decoder::State::run_vpp(mfxFrameSurface1 *in, const FrameSink &cb)
     have_last = true;
     /* The decode task finished before the VPP task that read its surface,
      * so its flags are set. */
-    VideoFrame f = {w, h, in->Data.Corrupted, same, same ? nullptr : &pixels, held(in), part, layout_vpp.set()};
+    VideoFrame f = {w, h, in->Data.Corrupted, same, same ? nullptr : &pixels, held(in), part, layout_vpp.set(), layout_vpp.hud};
     cb(f);
     return true;
 }
@@ -1116,7 +1116,7 @@ bool Decoder::State::skip(mfxFrameSurface1 *out, mfxSyncPoint sync, const FrameS
     const mfxStatus sts = MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs);
     if (sts != MFX_ERR_NONE)
         return fail(mfx_error("MFXVideoCORE_SyncOperation", sts));
-    VideoFrame f = {w, h, out->Data.Corrupted, false, nullptr, held(out), part, layout_vpp.set()};
+    VideoFrame f = {w, h, out->Data.Corrupted, false, nullptr, held(out), part, layout_vpp.set(), layout_vpp.hud};
     skipped_out = out;
     cb(f);
     return true;

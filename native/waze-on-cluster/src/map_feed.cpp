@@ -194,22 +194,34 @@ void MapFeed::make_layer()
             part_ = OutputPart{crop.x, crop.y, crop.w, crop.h, dw, dh};
         log_info("render: hosted on %s: the map's %ux%u at %u,%u, as %ux%u%s", host_.into.c_str(), crop.w,
                  crop.h, crop.x, crop.y, dw, dh, part_.set() ? ", made by VPP (hosted_vpp_scale)" : "");
-    } else if (cfg_.target == "hud" && cfg_.scale_down && (sw < cfg_.video.w || sh < cfg_.video.h) && sw >= 64 &&
-               sh >= 32 && sw <= cfg_.video.w && sh <= cfg_.video.h) {
-        q.x += (q.w - sw) / 2;
-        q.y += (q.h - sh) / 2;
-        q.w = sw;
-        q.h = sh;
-        vo.w = sw;
-        vo.h = sh;
+    } else if (cfg_.target == "hud" && cfg_.scale_down && hud_scales(sw, sh)) {
+        /* a layout's part for the HUD: at most its size */
+        const MapRect src = shown_part();
+        uint32_t dw = sw, dh = sh;
+        if (dw > src.w || dh > src.h) {
+            dw = src.w & ~3u;
+            dh = (uint32_t)((uint64_t)dw * sh / sw) & ~3u;
+        }
+        q.x += (q.w - dw) / 2;
+        q.y += (q.h - dh) / 2;
+        q.w = dw;
+        q.h = dh;
+        vo.w = dw;
+        vo.h = dh;
         scaling_ = true;
         shape_ = ScaleShape();
         shape_.w = cfg_.video.w;
         shape_.h = cfg_.video.h;
-        shape_.dw = sw;
-        shape_.dh = sh;
+        shape_.dw = dw;
+        shape_.dh = dh;
+        if (src.w != cfg_.video.w || src.h != cfg_.video.h) {
+            shape_.crop_x = src.x;
+            shape_.crop_y = src.y;
+            shape_.crop_w = src.w;
+            shape_.crop_h = src.h;
+        }
         shape_.level_bits = cfg_.scaled_level_bits;
-        shape_.radius = cfg_.hud_round_corners ? (sh / 12 > 6 ? sh / 12 : 6) : 0;
+        shape_.radius = cfg_.hud_round_corners ? (dh / 12 > 6 ? dh / 12 : 6) : 0;
         shape_.black = cfg_.hud_black_background;
     }
     /* a VPP-made picture is of no use to a layer of another part, or none */
@@ -377,10 +389,26 @@ void MapFeed::set_host(const cr::Host &h)
     remake_layer();
 }
 
-void MapFeed::set_frame_size(uint32_t w, uint32_t h)
+MapRect MapFeed::shown_part() const
 {
-    if (w == cfg_.video.w && h == cfg_.video.h)
+    if (cfg_.target == "hud" && hud_part_.set() && hud_part_.x + hud_part_.w <= cfg_.video.w &&
+        hud_part_.y + hud_part_.h <= cfg_.video.h)
+        return MapRect{hud_part_.x, hud_part_.y, hud_part_.w, hud_part_.h};
+    return MapRect{0, 0, cfg_.video.w, cfg_.video.h};
+}
+
+void MapFeed::set_frame_size(uint32_t w, uint32_t h, const HudPart &hud)
+{
+    const HudPart part = cfg_.target == "hud" ? hud : HudPart();
+    if (w == cfg_.video.w && h == cfg_.video.h) {
+        if (part != hud_part_) {
+            hud_part_ = part;
+            log_info("render: the HUD shows the layout's %ux%u at %u,%u", part.w, part.h, part.x, part.y);
+            remake_layer();
+        }
         return;
+    }
+    hud_part_ = part;
     log_info("render: the map's frames %ux%u (%s): its layer made again for them", w, h,
              w == tex_w_ && h == tex_h_ ? "the map's own" : "a layout's");
     cfg_.video.w = w;
@@ -412,21 +440,34 @@ void MapFeed::remake_layer()
  * the HUD with a size set (or the F Series HUD's 480x240), that width (the
  * picture's shape kept, at most the HUD's height), centred; on the HUD then
  * moved by the offset, held inside the scene. */
+/* The HUD's quad of sw x sh (multiples of 4) takes the frame scaled: the
+ * whole frame when it is smaller than it, or always a layout's part. */
+bool MapFeed::hud_scales(uint32_t sw, uint32_t sh) const
+{
+    if (sw < 64 || sh < 32)
+        return false;
+    if (shown_part().w != cfg_.video.w || shown_part().h != cfg_.video.h)
+        return true;
+    return (sw < cfg_.video.w || sh < cfg_.video.h) && sw <= cfg_.video.w && sh <= cfg_.video.h;
+}
+
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
         return crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
+    /* the shape of what the HUD shows: the frame, or a layout's part of it */
+    const MapRect src = shown_part();
     crk::QuadRect q;
     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
     const unsigned pct = !cfg_.hud_width_pct && f_series ? kHudStandardPct : cfg_.hud_width_pct;
     if (!pct) {
-        q = crk::map_quad(tw, th, cfg_.video.w, cfg_.video.h);
+        q = crk::map_quad(tw, th, src.w, src.h);
     } else {
         uint64_t w = (uint64_t)tw * (pct > kHudMaxPct ? kHudMaxPct : pct) / 100;
-        uint64_t h = (w * cfg_.video.h + cfg_.video.w / 2) / cfg_.video.w;
+        uint64_t h = (w * src.h + src.w / 2) / src.w;
         if (h > th) {
             h = th;
-            w = (h * cfg_.video.w + cfg_.video.h / 2) / cfg_.video.h;
+            w = (h * src.w + src.h / 2) / src.h;
         }
         q = crk::QuadRect{(uint32_t)((tw - w) / 2), (uint32_t)((th - h) / 2), (uint32_t)w, (uint32_t)h};
     }

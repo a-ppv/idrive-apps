@@ -24,18 +24,30 @@ struct SourceCrop {
     bool applies(uint32_t sw, uint32_t sh) const { return enabled() && sw == seq_w && sh == seq_h; }
 };
 
+/* The part of a layout's picture the HUD shows (layout_state.h "hud"), in
+ * the picture's pixels; w 0: all of it. */
+struct HudPart {
+    uint32_t x = 0, y = 0, w = 0, h = 0;
+
+    bool set() const { return w != 0; }
+    bool operator==(const HudPart &o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
+    bool operator!=(const HudPart &o) const { return !(*this == o); }
+};
+
 /* A layout of the phone's stream (layout_state.h): the part of a picture of
  * crop's size (crop.seq_w x crop.seq_h) that becomes the map, made at
- * out_w x out_h. Unset (crop unset): none. */
+ * out_w x out_h, and of that the part the HUD shows. Unset (crop unset):
+ * none. */
 struct LayoutCrop {
     SourceCrop crop;
     uint32_t out_w = 0, out_h = 0;
+    HudPart hud;
 
     bool set() const { return crop.enabled(); }
     bool operator==(const LayoutCrop &o) const
     {
         return crop.seq_w == o.crop.seq_w && crop.seq_h == o.crop.seq_h && crop.x == o.crop.x && crop.y == o.crop.y &&
-               crop.w == o.crop.w && crop.h == o.crop.h && out_w == o.out_w && out_h == o.out_h;
+               crop.w == o.crop.w && crop.h == o.crop.h && out_w == o.out_w && out_h == o.out_h && hud == o.hud;
     }
     bool operator!=(const LayoutCrop &o) const { return !(*this == o); }
 };
