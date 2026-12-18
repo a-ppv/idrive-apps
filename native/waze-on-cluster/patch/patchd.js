@@ -113,6 +113,22 @@
  *                                   operation. carplay-view-reply carries ok
  *                                   and carplay_view, or reason; every client
  *                                   then gets a status
+ *                  {"cmd":"layouts"}   the cluster map layouts (layouts.js; README.md
+ *                                   "Map layouts"): layouts-reply with the
+ *                                   catalogue (gen, layouts), carplay's
+ *                                   session (gen, layouts), carplay.active,
+ *                                   pending, refusals and the owners
+ *                  {"cmd":"layout-set","owner":"<id>","layouts":[...]}
+ *                  {"cmd":"layout-clear","owner":"<id>"}
+ *                                   an installed app's (or tool's) runtime
+ *                                   layouts, replacing its last ones, kept
+ *                                   while it is installed; answered with
+ *                                   {"ev":"layout-claim","cmd":...,"code","path"}:
+ *                                   the sender creates the file path names
+ *                                   and sends {"cmd":"layout-claimed","code"};
+ *                                   taken only when the file is the owner's
+ *                                   (layout_claims.js), then layout-set-reply
+ *                                   or layout-clear-reply with ok and reason
  *                  {"cmd":"capture-start"|"capture-stop"|"capture-status"}
  *                                   (capture-reply to the asker; every client gets
  *                                   ev capture, also once a second)
@@ -222,6 +238,8 @@ var record = require('./patch_record.js');
 var wifiBand = require('./wifi_band.js');
 var inmem = require('./inmem.js');
 var patchReport = require('./patch_report.js');
+var layoutsMod = require('./layouts.js');
+var claimsMod = require('./layout_claims.js');
 
 var HERE = __dirname;
 var PATCHER = process.env.WOC_CARPLAY_PATCHER || path.join(HERE, 'carplay_patch.js');
@@ -1287,6 +1305,7 @@ function status(extra, aaExtra, opts) {
         ensureViewFiles();
         var vs = readViewState(), dropped = viewDrop(vs);
         msg.carplay_view = viewMsg(vs);
+        if (layouts) msg.layouts_pending = layoutsPendingNow = layoutsList().pending;
         if (sock && !dropped) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);
@@ -2893,7 +2912,8 @@ function logsRings() {
     return { ev: 'logs', now: Date.now(), carplay: carplayLines.slice(), markers: markerLines.slice(), avb: avbLines.slice(),
              audio: Object.assign({ ring: AUDIO_RING }, audio, { kept: audioLines.slice() }),
              dlt: Object.assign({}, dlt, { window: undefined }), patchd: logLines.slice(),
-             capture: captureLines.slice() };
+             capture: captureLines.slice(),
+             layouts: layouts ? Object.assign(layoutsList(), { claim: claims && claims.last }) : null };
 }
 
 /* For the remote diagnostic endpoint: the rings with the capture window and
@@ -2951,6 +2971,69 @@ function acceptLogs(sock) {
         sock.end();
     });
     sock.on('error', function () {});
+}
+
+/* The cluster map layouts (layouts.js, layout_claims.js); null outside the
+ * daemon. */
+var layouts = null, claims = null, layoutsPendingNow = false;
+var CLAIMS_GROUP = process.env.WOC_CLAIMS_GROUP || SOCK_GROUP;
+function carplaySessionUp() { return !!followApp && followApp.name === 'carplay' && monoMs() - sessionSeen < SESSION_END_MS; }
+function layoutsList() { return layouts.list(carplaySessionUp()); }
+/* a status to every client when the app's "applies at next phone
+ * connection" line comes or goes */
+function layoutsFollow() {
+    if (layouts && clients.length && layoutsList().pending !== layoutsPendingNow) status();
+}
+function startLayouts() {
+    var dir = path.dirname(SOCK);
+    layouts = new layoutsMod.Layouts({
+        paths: {
+            varopt: process.env.WOC_VAROPT, public: process.env.WOC_PUBLIC, deploy: process.env.WOC_DEPLOY,
+            root: process.env.WOC_LAYOUT_ROOT, run: process.env.WOC_LAYOUT_RUN, mounts: process.env.WOC_MOUNTS,
+            bootId: process.env.WOC_BOOT_ID
+        },
+        log: log, now: monoMs, onChange: layoutsFollow
+    });
+    claims = new claimsMod.Claims({
+        dir: process.env.WOC_CLAIMS_DIR || path.join(dir, 'claims'), now: monoMs,
+        owner: function (o) { return layouts.installed(o); },
+        prepare: function (d) {
+            try { fs.mkdirSync(d); } catch (e) { if (e.code !== 'EEXIST') { log('layouts: ' + d + ': ' + e.message); return; } }
+            try {
+                if (!fs.lstatSync(d).isDirectory()) { log('layouts: ' + d + ' is not a folder'); return; }
+                if (process.getuid && process.getuid() === 0) {
+                    var gid = groupId(CLAIMS_GROUP);
+                    if (gid >= 0) fs.chownSync(d, 0, gid);
+                }
+                fs.chmodSync(d, 0o1770);
+            } catch (e) { log('layouts: ' + d + ': ' + e.message); }
+        }
+    });
+    layouts.start();
+}
+function layoutCmd(msg, sock) {
+    if (!layouts) { reply(sock, { ev: 'refused', cmd: msg.cmd, reason: 'layouts are kept by the daemon' }); return; }
+    if (msg.cmd === 'layouts') { reply(sock, Object.assign({ ev: 'layouts-reply' }, layoutsList())); return; }
+    if (msg.cmd === 'layout-set' || msg.cmd === 'layout-clear') {
+        var what = { cmd: msg.cmd, layouts: msg.cmd === 'layout-set' ? msg.layouts : [] };
+        if (typeof msg.owner !== 'string' || !layouts.installed(msg.owner)) {
+            reply(sock, { ev: msg.cmd + '-reply', ok: false, reason: 'owner must be an installed app or tool' });
+            return;
+        }
+        if (!Array.isArray(what.layouts)) { reply(sock, { ev: msg.cmd + '-reply', ok: false, reason: 'layouts must be a list' }); return; }
+        var c = claims.ask(msg.owner, what);
+        reply(sock, { ev: 'layout-claim', cmd: msg.cmd, owner: msg.owner, code: c.code, path: c.path });
+        return;
+    }
+    var r = claims.redeem(msg.code);
+    if (r.reason) {
+        log('layouts: a runtime registration refused: ' + r.reason);
+        reply(sock, { ev: 'layout-claimed-reply', ok: false, reason: r.reason });
+        return;
+    }
+    var why = layouts.setRuntime(r.owner, r.kind, r.what.layouts);
+    if (why) claims.last = { owner: r.owner, ok: false, reason: why };
+    reply(sock, { ev: r.what.cmd + '-reply', owner: r.owner, ok: !why, reason: why || null });
 }
 
 function handle(line, sock) {
@@ -3016,6 +3099,8 @@ function handle(line, sock) {
     }
     /* CarPlay's cluster map view: not an operation on carplay either. */
     if (msg.cmd === 'carplay-view') { carplayViewCmd(msg, sock); return; }
+    /* The cluster map layouts: not operations on carplay either. */
+    if (/^layout(s|-set|-clear|-claimed)$/.test(msg.cmd)) { layoutCmd(msg, sock); return; }
     /* The driver profile and its own settings: not operations on carplay either. */
     if (msg.cmd === 'profile' || msg.cmd === 'profile-own') { profileCmd(msg, sock); return; }
     if (msg.cmd === 'reboot') { rebootCmd(sock); return; }
@@ -3320,7 +3405,8 @@ function main() {
         projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc',
             sys: process.env.WOC_PROJECTION_SYS || '/sys' });
         followSync();
-        setInterval(followSync, FOLLOW_MS);
+        setInterval(function () { followSync(); layoutsFollow(); }, FOLLOW_MS);
+        startLayouts();
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
         setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);
         /* The capture's state each second while a client is connected or a

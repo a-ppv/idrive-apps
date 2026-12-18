@@ -214,6 +214,21 @@
       "mode": "0644"
     },
     {
+      "path": "layouts.js",
+      "from": "patch/layouts.js",
+      "mode": "0644"
+    },
+    {
+      "path": "layout_claims.js",
+      "from": "patch/layout_claims.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cluster_map_layouts.js",
+      "from": "js/cluster_map_layouts.js",
+      "mode": "0644"
+    },
+    {
       "path": "collect-logs.sh",
       "from": "tools/collect-logs.sh",
       "mode": "0755"
@@ -231,6 +246,11 @@
     {
       "path": "LICENSE-OFL-1.1.txt",
       "from": "LICENSES/OFL-1.1.txt",
+      "mode": "0644"
+    },
+    {
+      "path": "LICENSE-MPL-2.0.txt",
+      "from": "LICENSES/MPL-2.0.txt",
       "mode": "0644"
     },
     {

@@ -37,8 +37,11 @@
 # it is now: its IPsec associations and counters, the sockets to it,
 # vsomeipd's lines about its services and a ping of it (patchd collects it
 # as root; run by root, it collects it itself),
-# patchd-logs.json: patchd's carplay, marker, AVB and audio lines and its
-# DLT reader's health, and incidents.txt: the tools' INCIDENT lines with the
+# layouts-catalogue.txt, layouts-carplay.session, layouts-carplay.active:
+# the cluster map layouts patchd compiled and what carplay's session took,
+# patchd-logs.json: patchd's carplay, marker, AVB and audio lines, its
+# DLT reader's health and its map layouts (with the refused ones and the
+# last runtime registration's outcome), and incidents.txt: the tools' INCIDENT lines with the
 # boots and this export, oldest first (logs_extra.js).
 # Everything is gathered in a folder of its own, then scrubbed into the
 # archive's (logs_extra.js scrub: VINs, MAC and IP addresses, network and
@@ -102,6 +105,11 @@ for f in /run/cluster-render/*; do
 done
 for f in status.json probe.txt; do
     copy "/run/waze-on-cluster/$f" "run-waze-on-cluster-$f"
+done
+# the map layouts: patchd's catalogue, and carplay's session and last switch
+copy "$ROOT/var/opt/waze-on-cluster/layouts" layouts-catalogue.txt
+for f in carplay.session carplay.active; do
+    copy "$ROOT/run/waze-on-cluster/layouts/$f" "layouts-$f"
 done
 
 if command -v journalctl >/dev/null 2>&1; then
