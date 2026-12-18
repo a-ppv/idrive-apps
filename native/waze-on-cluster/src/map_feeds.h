@@ -101,6 +101,10 @@ public:
      * (-1: none). */
     int64_t wake_in_ms(int64_t now_ms) const;
 
+    /* The size of the frames from now on, to each feed (MapFeed::
+     * set_frame_size: a layout's, or the texture's), and to a feed made
+     * later. */
+    void set_frame_size(uint32_t w, uint32_t h);
     void offer(std::vector<uint8_t> *atlas, uint64_t id, int64_t now_ms);
     void repeat(uint64_t id, int64_t now_ms);
     /* hosted_vpp_scale: the part the cluster's feed asks the decoder for
@@ -144,6 +148,7 @@ private:
     std::unique_ptr<MapFeed> cluster_, hud_;
     std::vector<uint8_t> copy_;   /* a picture on its way from one feed to the other */
     uint64_t id_ = 0;   /* the newest frame's */
+    uint32_t frame_w_, frame_h_;   /* the frames' size (set_frame_size) */
     bool live_ = false, frozen_ = false;
     Picture picture_ = Picture::None;
     bool card_on_ = false, card_top_ = false;

@@ -24,6 +24,22 @@ struct SourceCrop {
     bool applies(uint32_t sw, uint32_t sh) const { return enabled() && sw == seq_w && sh == seq_h; }
 };
 
+/* A layout of the phone's stream (layout_state.h): the part of a picture of
+ * crop's size (crop.seq_w x crop.seq_h) that becomes the map, made at
+ * out_w x out_h. Unset (crop unset): none. */
+struct LayoutCrop {
+    SourceCrop crop;
+    uint32_t out_w = 0, out_h = 0;
+
+    bool set() const { return crop.enabled(); }
+    bool operator==(const LayoutCrop &o) const
+    {
+        return crop.seq_w == o.crop.seq_w && crop.seq_h == o.crop.seq_h && crop.x == o.crop.x && crop.y == o.crop.y &&
+               crop.w == o.crop.w && crop.h == o.crop.h && out_w == o.out_w && out_h == o.out_h;
+    }
+    bool operator!=(const LayoutCrop &o) const { return !(*this == o); }
+};
+
 /* Parses `text` into *out. Returns null, or why it cannot be used. */
 inline const char *parse_source_crop(const std::string &text, SourceCrop *out)
 {

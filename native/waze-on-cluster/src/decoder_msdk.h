@@ -99,7 +99,28 @@
  * set up for the whole output again (a reset, else closed and set up
  * again). Unset, VPP is reset for the whole output.
  * UNVERIFIED (CAR-ONLY): the unit's VPP resetting to a smaller output with
- * opaque input, taking each picture's input rect, its picture and cost. */
+ * opaque input, taking each picture's input rect, its picture and cost.
+ *
+ * A layout (set_layout, layout_state.h; nothing of it runs without): the
+ * pictures of the layout's size (its crop's SW x SH, the phone's whole
+ * stream) from a given access unit on are its rect, made at its output
+ * size, in place of the whole picture at out_w x out_h. Taken at that
+ * access unit's picture: VPP reset (MFXVideoVPP_Reset; else, as the unit's
+ * libmfxsw64 answers a reset to an output larger than VPP was set up for,
+ * VPP alone closed and set up again) to the rect and the size, its output surfaces
+ * grown when they are too small, the same-picture comparison forgotten; the
+ * sequence's decode, its references and the session untouched, and no
+ * keyframe asked for. Each such picture's decode is waited for before VPP
+ * takes it, as src_crop's are (the decoder sets the surface's rect, which
+ * the layout's replaces): VPP's task is queued once the decode is done
+ * rather than behind it, which costs one more wait per picture and none of
+ * the decode's or VPP's own time. A picture of another size goes as
+ * without a layout. A layout VPP cannot take is logged once and not set up
+ * again until another layout is asked for or the next sequence: its
+ * pictures come whole at out_w x out_h, VPP set up so again. A part
+ * (set_part) is of the layout's output while one applies.
+ * UNVERIFIED (CAR-ONLY): the unit's hardware VPP taking the reset; checked
+ * against the unit's libmfxsw64 (test/layout_sw_test.cpp). */
 #ifndef WOC_DECODER_MSDK_H
 #define WOC_DECODER_MSDK_H
 
@@ -112,6 +133,7 @@
 
 #include "frame_clock.h"
 #include "map_rect.h"
+#include "nal_reader.h"
 #include "source_crop.h"
 
 namespace woc {
@@ -135,6 +157,8 @@ struct VideoFrame {
     /* The part of the output it is (Decoder::set_part), w x h its size;
      * unset: the whole output. */
     OutputPart part;
+    /* Made by a layout (Decoder::set_layout), w x h its output size. */
+    bool layout;
 };
 
 class Decoder {
@@ -142,6 +166,8 @@ public:
     using FrameSink = std::function<void(const VideoFrame &)>;
     /* An SPS NAL unit from its header byte, without a start code. */
     using SpsSink = std::function<void(const uint8_t *nal, size_t len)>;
+    /* Each access unit, before the decoder takes it. */
+    using AuSink = std::function<void(const AccessUnit &au)>;
     static const int kFailLimit = 30;
     /* A part's rect of VPP's input (part_rect, after src_crop) at most this
      * many times its size in each direction. */
@@ -188,6 +214,11 @@ public:
      * part". */
     void set_part(const OutputPart &p);
 
+    /* The layout from the access unit on_access_unit's sink is called with
+     * (called from it), else from the next one the decoder takes, on (unset:
+     * none); kept across init(). The header's "A layout". */
+    void set_layout(const LayoutCrop &l);
+
     /* Gives the newest frame that came out, when it came out without a
      * picture (feed's picture false), its picture now, through cb as feed()
      * would: while its surface still holds it (the decoder has not taken
@@ -220,12 +251,17 @@ public:
     /* Called with each SPS of an access unit the decoder takes, from
      * feed() and flush(). */
     void on_sps(SpsSink sink) { sps_sink_ = std::move(sink); }
+    /* Called with each access unit before the decoder takes it, from feed()
+     * and flush(); it may call set_layout. */
+    void on_access_unit(AuSink sink) { au_sink_ = std::move(sink); }
 
 private:
     struct State;
     std::unique_ptr<State> s_;
     SpsSink sps_sink_;
+    AuSink au_sink_;
     OutputPart part_;
+    LayoutCrop layout_;
 };
 
 }  // namespace woc

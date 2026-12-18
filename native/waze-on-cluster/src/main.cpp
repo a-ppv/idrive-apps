@@ -30,6 +30,8 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -45,6 +47,7 @@
 #include "head_unit.h"
 #include "keyframe_ask.h"
 #include "keys.h"
+#include "layout_state.h"
 #include "log.h"
 #include "block_pack.h"
 #include "map_feed.h"
@@ -101,6 +104,8 @@ class Server : public Control::Handler {
 public:
     Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card) : feeds_(feeds), guide_(guide), card_(card) {}
     void set_control(Control *c) { control_ = c; }
+    /* The layout a test asks for (the layout command; empty: none). */
+    const std::string &test_layout() const { return test_layout_; }
 
     /* cluster and hud turn the map on each off or on ("on"), hud also sizes
      * and places the HUD's; the map itself comes and goes with the stream.
@@ -136,6 +141,11 @@ public:
                 choice_.set_example(m, now_ms());
                 show_maneuver();
             }
+        } else if (cmd == "layout") {
+            /* a test's: the map's layout (layout_state.h), until the next
+             * layout command; an empty id gives it back to the map's host */
+            test_layout_ = msg.count("id") ? msg.at("id") : std::string();
+            log_info("layouts: a test asks for %s", test_layout_.empty() ? "nothing" : test_layout_.c_str());
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
             feeds_->set_cluster(on->second == "1");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
@@ -235,8 +245,118 @@ private:
     TurnCardSetting *card_;
     CardChoice choice_;
     Control *control_ = nullptr;
+    std::string test_layout_;
     uint64_t log_seq_ = 0;
     std::string last_;
+};
+
+/* A file's modification time (CLOCK_REALTIME ns) as monotonic ms. */
+int64_t monotonic_ms_of(int64_t mtime_ns)
+{
+    struct timespec rt;
+    clock_gettime(CLOCK_REALTIME, &rt);
+    const int64_t real_ms = (int64_t)rt.tv_sec * 1000 + rt.tv_nsec / 1000000;
+    return now_ms() - (real_ms - mtime_ns / 1000000);
+}
+
+/* The map's layout (layout_state.h): carplay's session table and the
+ * catalogue read again when they change, carplay's view notices, the select
+ * request, and what the decoder serves. */
+class Layouts {
+public:
+    Layouts(uint32_t map_w, uint32_t map_h, const std::string &group) : state_(map_w, map_h)
+    {
+        std::string err;
+        if (!make_layout_dir(kLayoutDir, group, &err))
+            log_warn("layouts: %s", err.c_str());
+        fd_ = bind_view_socket(kViewSocket, group, &err);
+        if (fd_ < 0)
+            log_warn("layouts: the view notices' socket: %s; carplay declares no layouts", err.c_str());
+    }
+    ~Layouts()
+    {
+        if (fd_ >= 0) {
+            close(fd_);
+            unlink(kViewSocket);
+        }
+    }
+    int fd() const { return fd_; }
+
+    /* Each view notice waiting on the socket. */
+    void read_notices()
+    {
+        char buf[128];
+        ssize_t n;
+        while ((n = recv(fd_, buf, sizeof buf, 0)) > 0) {
+            ViewNotice v;
+            if (!parse_notice(buf, (size_t)n, &v)) {
+                log_warn("layouts: a view notice that is not \"view <w> <h> <x> <y> <ms>\": ignored");
+                continue;
+            }
+            const char *why = state_.notice(v);
+            log_info("layouts: view notice %ux%u+%u+%u at %lld ms%s%s", v.w, v.h, v.x, v.y, (long long)v.ms,
+                     why ? ": ignored, " : "", why ? why : "");
+        }
+    }
+
+    /* Each pass of the main loop. */
+    void tick(int64_t now, const std::string &wanted, VideoProducer *producer)
+    {
+        if (now - read_ms_ >= kReadMs) {
+            read_ms_ = now;
+            std::string text;
+            const FileStamp ss = stamp_file(kSessionFile, &text);
+            if (ss != session_) {
+                session_ = ss;
+                LayoutSession s;
+                const char *why = ss.exists ? parse_session(text, &s) : nullptr;
+                if (why)
+                    log_warn("layouts: %s: %s; no layouts", kSessionFile, why);
+                /* never later than now: the wall clock may have gone back
+                 * since it was written (the time set after boot) */
+                state_.set_session(s, ss.exists ? std::min(monotonic_ms_of(ss.mtime_ns), now) : -1);
+                log_info("%s", state_.describe().c_str());
+            }
+            const FileStamp cs = stamp_file(kCatalogueFile, &text);
+            if (cs != catalogue_) {
+                catalogue_ = cs;
+                std::vector<CatalogueLayout> c;
+                const char *why = cs.exists ? parse_catalogue(text, &c) : nullptr;
+                if (why)
+                    log_warn("layouts: %s: %s; the built-in layouts only", kCatalogueFile, why);
+                state_.set_catalogue(c);
+            }
+        }
+        state_.set_desired(wanted.empty() ? kMapLayout : wanted);
+        std::string text, err;
+        if (state_.request(now, &text)) {
+            if (write_request(kLayoutRequest, text, &err))
+                log_info("layouts: asked carplay for %s", text.substr(0, text.size() - 1).c_str());
+            else
+                log_warn("layouts: the select request could not be written: %s", err.c_str());
+        }
+        const LayoutServe &s = state_.serve();
+        if (s.n != served_) {
+            served_ = s.n;
+            producer->set_layout(s);
+            log_info("%s", state_.describe().c_str());
+        }
+    }
+
+    /* The diagnostics' line. */
+    std::string report(const VideoProducer &producer) const
+    {
+        const std::string sw = producer.layout_switch();
+        return state_.describe() + (sw.empty() ? std::string() : "; last switch: " + sw) + "\n";
+    }
+
+private:
+    static const int64_t kReadMs = 250;
+    LayoutState state_;
+    int fd_ = -1;
+    int64_t read_ms_ = -kReadMs;
+    FileStamp session_, catalogue_;
+    uint64_t served_ = 0;
 };
 
 int serve(Config cfg)
@@ -384,6 +504,7 @@ int serve(Config cfg)
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
+    Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group);
     KeyframeAsk keyframe_ask;
     uint64_t keyframe_seq = 0;
     bool keyframe_said = false;   /* a request that could not be written, said once an episode */
@@ -422,6 +543,9 @@ int serve(Config cfg)
             p.push_back(pollfd{guidance.fd(), POLLIN, 0});   /* a new manoeuvre */
         if (guided && guidance.hook_fd() >= 0)
             p.push_back(pollfd{guidance.hook_fd(), POLLIN, 0});   /* the phone's own guidance */
+        const size_t view_at = p.size();
+        if (layouts.fd() >= 0)
+            p.push_back(pollfd{layouts.fd(), POLLIN, 0});   /* carplay's view notices */
         /* A decoded frame wakes it (the producer's ready fd), and so do the
          * renderer's socket and each scale worker's eventfd; otherwise poll
          * every 250 ms while active or disconnected, and every 1000 ms while
@@ -442,22 +566,28 @@ int serve(Config cfg)
             control.on_listen_readable();
             control_ev = true;
         }
+        if (view_at < p.size() && (p[view_at].revents & POLLIN))
+            layouts.read_notices();
         Maneuver next;
         if (guided && guidance.take(&next))   /* each pass: it also subscribes once due */
             server.set_guided(next);
         const int64_t now = now_ms();
         server.tick(now);
         feed.set_bmw_route(guided && guidance.bmw_route());
+        layouts.tick(now, server.test_layout(), &producer);
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
-        if (producer.take(&frame, &id, &same, &part)) {
-            if (same)
+        uint32_t frame_w = 0, frame_h = 0;
+        if (producer.take(&frame, &id, &same, &part, &frame_w, &frame_h)) {
+            if (same) {
                 feed.repeat(id, now);
-            else if (part.set())
+            } else if (part.set()) {
                 feed.offer_part(&frame, id, part, now);
-            else
+            } else {
+                feed.set_frame_size(frame_w, frame_h);   /* a layout's, or the texture's */
                 feed.offer(&frame, id, now);
+            }
         }
         if (now - alt_read_ms >= 1000) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;
@@ -596,7 +726,7 @@ int serve(Config cfg)
                 const std::string probe_txt =
                     producer.probe_report() + "stream: " + (detail.empty() ? "whole" : detail) +
                     (keyframe_ask.asks() ? "; " + std::to_string(keyframe_ask.asks()) + " keyframe requests" : std::string()) +
-                    "\n" + feed.report();
+                    "\n" + layouts.report(producer) + feed.report();
                 if (probe_txt != last_probe_txt) {
                     write_sibling_file(cfg.str("fifo_path"), "probe.txt", probe_txt);
                     last_probe_txt = probe_txt;

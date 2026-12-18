@@ -737,6 +737,67 @@ static void layers_hosting()
        r.st().state == "showing" && r.st().target == "map" && !r.st().hosted && r.drawing("map", f, &with) && with);
 }
 
+/* A layout's frames (MapFeed::set_frame_size): a layer of their size,
+ * fitted in the map's own target; hosted, the whole picture in the host's
+ * rect, no part, no worker; the texture's size again: the map as before,
+ * the host's part of it. */
+static const crs::VideoParams *map_video(Rig &r);
+
+static void layout_frames()
+{
+    const std::vector<uint8_t> f = atlas(8);
+    std::vector<uint8_t> panel((size_t)1920 * 1080);
+    for (size_t i = 0; i < panel.size(); i++)
+        panel[i] = (uint8_t)(i < (size_t)1920 * 720 ? (i / 7) & 0xff : 128);
+    Rig r;
+    r.pump(2000, &f);
+    ok("layout: the map shown on its own target", r.st().state == "showing" && r.st().target == "map");
+    r.feed->set_frame_size(1920, 720);
+    r.pump(2000, &panel);
+    bool with = false;
+    const crs::VideoParams *v = map_video(r);
+    const crs::Layer *l = r.map_layer();
+    ok("layout: its frames in a layer of their size, fitted in the map's target, drawn",
+       r.st().state == "showing" && v && v->w == 1920 && v->h == 720 && l && l->params.rect.w == 1088 &&
+           l->params.rect.h == 408 && r.drawing("map", panel, &with) && with);
+
+    std::unique_ptr<cr::Client> theme(new cr::Client("theme", r.path));
+    r.other = theme.get();
+    r.pump(100, &panel);
+    const cr::EffectOptions fx{"#version 100\nvoid main(){gl_FragColor=vec4(0.0);}", "", 0};
+    cr::LayerOptions bg;
+    bg.target = "panel";
+    theme->effect(bg, fx);
+    r.pump(1500, &panel);
+    cr::Host h;
+    h.into = "panel";
+    h.target = "map";
+    h.x = 0; h.y = 0; h.w = 1920; h.h = 720;
+    h.src_x = 264; h.src_y = 40; h.src_w = 560; h.src_h = 400;
+    theme->host(h);
+    r.pump(2500, &panel);
+    l = nullptr;
+    v = nullptr;
+    for (const crs::Layer *x : r.svc->compositor().layers())
+        if (std::string(x->kind()) == "video") {
+            l = x;
+            v = &static_cast<const crs::VideoLayer *>(x)->video();
+        }
+    ok("layout, hosted: the whole picture in the host's rect, no part, nothing scaled on the head unit",
+       r.st().hosted && r.st().target == "panel" && v && v->w == 1920 && v->h == 720 && l && l->params.rect.x == 0 &&
+           l->params.rect.w == 1920 && l->params.rect.h == 720 && r.drawing("panel", panel, &with) && with &&
+           !r.feed->part().set() && r.feed->scaled_frames() == 0);
+    r.feed->set_frame_size(1088, 480);
+    r.pump(2500, &f);
+    ok("the texture's size again, hosted: the host's part of the map",
+       r.st().hosted && r.drawing("panel", crop_of(f, 264, 40, 560, 400), &with) && with);
+    r.other = nullptr;
+    theme.reset();
+    r.pump(2500, &f);
+    ok("the texture's size again: the map on its own target as before",
+       r.st().state == "showing" && r.st().target == "map" && r.drawing("map", f, &with) && with);
+}
+
 /* The cluster's map hosted (MapFeeds, as the service runs it): its worker
  * scales the host's part, so the service's loop is woken (wake_in_ms) to
  * take the scaled frame and draws it without waiting for another frame. */
@@ -1772,6 +1833,7 @@ static void turn_card()
 
 int main()
 {
+    layout_frames();
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IONBF, 0);
     hosting();

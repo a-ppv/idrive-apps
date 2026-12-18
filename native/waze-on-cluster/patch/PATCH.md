@@ -500,6 +500,23 @@ the protocol): the app offers CarPlay's Patch button when `res` is not
 `safe` with 504x368+286+72, find nothing to update either. A high-panel
 binary with stock geometry reads as partially patched.
 
+### View areas: the render's side
+
+With view areas declared, the phone's stream is one 1920x720 picture and
+the render crops the active area from it (README "Map layouts"). The render
+provides what carplay's preload needs for that, at its start:
+
+- `/run/waze-on-cluster/view.sock`, a datagram socket, group `video`
+  (`carplay_group`), mode 0620: carplay sends the view notice to it. A
+  render that has it takes notices; the preload declares areas only when a
+  datagram to it is accepted, so an older render keeps the single 1088x480
+  stream.
+- `/run/waze-on-cluster/layouts/`, group `video`, mode 02775: carplay
+  writes `carplay.session` there, the render `request`.
+
+A render beside an older preload (no session file, no notices) decodes the
+1088x480 stream exactly as without view areas.
+
 ## Edit 5 — map URL
 
 CarPlay gives the phone the cluster display with an empty initial URL, so

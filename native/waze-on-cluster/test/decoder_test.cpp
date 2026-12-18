@@ -21,7 +21,15 @@
  * carry the bitstream's TimeStamp. A frame decoded without a picture gets it
  * late while its surface still holds it: once, the newest one's, cropped
  * as any other, and none once a later frame came out, once the decoder may
- * have taken its surface, or when its picture needs another VPP rect. */
+ * have taken its surface, or when its picture needs another VPP rect.
+ * Layouts: a 1920x720 sequence's pictures in the layout's rect at its size,
+ * VPP set up whole and reset for it, each picture waited for; a switch from
+ * the access-unit sink at that access unit's picture, in place (one
+ * session, one sequence), its first picture never the same as the one
+ * before; one asked for between access units from the next; a stream of
+ * another size as without a layout; a part of a layout's output; a layout
+ * VPP cannot take logged once, its pictures whole, tried again only when
+ * asked again. */
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -39,6 +47,7 @@ using fake_msdk::access_unit;
 using fake_msdk::calls;
 using fake_msdk::count;
 using woc::Decoder;
+using woc::LayoutCrop;
 using woc::OutputPart;
 using woc::SourceCrop;
 using woc::VideoFrame;
@@ -598,6 +607,119 @@ int main()
         expect(count("vpp-reset 0,0,1088,480 1088x480") == 1 && count("vpp-reset 24,0,1040,480 936x432") == 1,
                "a VPP run failing with a part: VPP reset whole, the part not asked again");
         expect(count("vpp-out shifted") == 0, "a VPP run failing with a part: GPU copy kept");
+    });
+    /* Layouts (decoder_msdk.h "A layout") of a 1920x720 stream. */
+    auto layout = [](uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
+        LayoutCrop l;
+        l.crop.seq_w = 1920;
+        l.crop.seq_h = 720;
+        l.crop.x = x;
+        l.crop.y = y;
+        l.crop.w = w;
+        l.crop.h = h;
+        l.out_w = ow;
+        l.out_h = oh;
+        return l;
+    };
+    const LayoutCrop map = layout(0, 0, 1088, 480, 1088, 480), panel = layout(0, 0, 1920, 720, 1920, 720);
+    {
+        /* Asked for before the stream: VPP set up whole for the sequence,
+         * then reset for the layout at its first picture; each picture
+         * waited for and given the layout's rect. */
+        Run r("");
+        r.dec.set_layout(map);
+        r.sequence("1920x720", 3, 1);
+        expect(count("init 1920x720") == 1 && count("vpp-init 0,0,1920,720") == 1 &&
+                   count("vpp-reset 0,0,1088,480 1088x480") == 1,
+               "layout: VPP set up whole, then reset for the layout");
+        expect(count("vpp 0,0,1088,480") == 3 && count("decode-sync") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),
+               "layout: each picture waited for, in the layout's rect");
+    }
+    {
+        /* Switched from the access-unit sink: from that access unit's
+         * picture on, in place (one session, one sequence, no keyframe), the
+         * first picture after it never the same as the one before. */
+        Run r("");
+        r.dec.set_layout(map);
+        int au_n = 0;
+        r.dec.on_access_unit([&](const woc::AccessUnit &) {
+            au_n++;
+            if (au_n == 3 || au_n == 5) {
+                r.dec.set_layout(au_n == 3 ? panel : map);
+                r.ow = au_n == 3 ? 1920 : 1088;
+                r.oh = au_n == 3 ? 720 : 480;
+            }
+        });
+        r.feed("1920x720", true, 7);
+        for (int i = 0; i < 5; i++)
+            r.feed(nullptr, false, 7);
+        expect(r.frames == std::vector<int>({7, 0, 7, 0, 7, 0}), "a switch: its first picture packed, the next the same");
+        expect(count_prefix("session") == 1 && count("init 1920x720") == 1, "a switch: one session, one sequence");
+        expect(count("vpp-reset 0,0,1920,720 1920x720") == 1 && count("vpp 0,0,1920,720") == 2 &&
+                   count("vpp-reset 0,0,1088,480 1088x480") == 2 && count("vpp 0,0,1088,480") == 4,
+               "a switch: VPP reset in place at the access unit's picture");
+    }
+    {
+        /* Asked for between access units: from the next one. */
+        Run r("");
+        r.dec.set_layout(map);
+        r.sequence("1920x720", 2, 1);
+        r.dec.set_layout(panel);
+        r.ow = 1920;
+        r.oh = 720;
+        r.feed(nullptr, false, 3);
+        expect(count("vpp 0,0,1088,480") == 2 && count("vpp 0,0,1920,720") == 1 && r.pictures.back() == 3,
+               "between access units: from the next one");
+    }
+    {
+        /* A stream of another size (an older preload's 1088x480): exactly as
+         * without a layout, no wait, no reset. */
+        Run r("");
+        r.dec.set_layout(map);
+        r.sequence(kCarPlay, 3, 1);
+        expect(count("decode-sync") == 0 && count_prefix("vpp-reset") == 0 && count("vpp 0,0,1088,480") == 3,
+               "a stream of another size: as without a layout");
+    }
+    {
+        /* A part asked for while a layout applies: of the layout's output. */
+        Run r("");
+        r.dec.set_layout(map);
+        r.dec.set_part(host);
+        r.part = host;
+        r.ow = 936;
+        r.oh = 432;
+        r.sequence("1920x720", 2, 1);
+        expect(count("vpp-reset 0,0,1088,480 1088x480") == 1 && count("vpp-reset 24,0,1040,480 936x432") == 1 &&
+                   count("vpp 24,0,1040,480") == 2,
+               "a part of a layout's output");
+    }
+    isolated("a layout VPP cannot take", [&] {
+        /* Its reset and VPP's set-up again both refused: one warning, whole
+         * pictures at the output size, not tried again at each picture;
+         * asked for again, tried again. */
+        fault("VPP_Init", -3, 1);
+        Run r("", 0, true);
+        r.dec.set_layout(panel);
+        fake_msdk::reset_status = -14;
+        fake_msdk::reset_faults = 1;
+        uint64_t seq = 0;
+        std::vector<std::string> lines;
+        cld::log_lines_since(&seq, &lines);
+        lines.clear();
+        r.sequence("1920x720", 3, 1);
+        cld::log_lines_since(&seq, &lines);
+        int warnings = 0;
+        for (const std::string &l : lines)
+            warnings += l.find("VPP cannot take the layout") != std::string::npos;
+        expect(warnings == 1 && count("vpp-reset 0,0,1920,720 1920x720") == 1 &&
+                   count("vpp-reset 0,0,1920,720 1088x480") == 1 &&
+                   count("vpp 0,0,1920,720") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),
+               "a layout VPP cannot take: one warning, whole pictures, no loop");
+        r.dec.set_layout(panel);
+        r.ow = 1920;
+        r.oh = 720;
+        r.feed(nullptr, false, 4);
+        expect(count("vpp-reset 0,0,1920,720 1920x720") == 2 && r.pictures.back() == 4, "a layout VPP could not take: tried again when asked again");
     });
     {
         /* A B slice switches the running sequence to display order at the next

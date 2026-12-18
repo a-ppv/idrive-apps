@@ -350,6 +350,45 @@ disk for it.
 `always_packed = 1` sends fewer bytes for the same map ("Experimental:
 hosted_vpp_scale and always_packed" below).
 
+### Map layouts
+
+When carplay's preload declares view areas, the phone's cluster stream is
+one 1920x720 picture and the phone draws its map in one area of it at a
+time. The render then serves the active area as the map (`src/layout_state.h`):
+
+- `/run/waze-on-cluster/layouts/carplay.session` (carplay writes it each
+  time it hands Cinemo the areas) lists the session's areas: index, rect of
+  the stream, safe area and the layouts each serves. `woc/map` (1088x480 at
+  0,0) is index 0 and the area the phone starts at; `woc/panel` is the whole
+  1920x720.
+- carplay sends `view <w> <h> <x> <y> <monotonic ms>` to the datagram socket
+  `/run/waze-on-cluster/view.sock` (the render binds it, writable by
+  carplay's group) the moment the phone switches areas.
+- The render asks for the area of the layout it wants by writing
+  `select <seq> <index>` to `/run/waze-on-cluster/layouts/request`: once at
+  each session's start and on each change, never repeated.
+- The decoder crops the active area in place, at the access unit the
+  notice's timing picks: the first IDR within three frame intervals of the
+  notice, else the first frame arriving a frame interval after it. No
+  decoder restart and no keyframe request.
+- `woc/map` goes out exactly as without layouts: 1088x480, the map's layer
+  and upload. Any other layout goes out at its own size, in a layer of that
+  size: in the rect of the app hosting the map, or fitted in the map slot.
+  A layout the session lacks but the catalogue
+  (`/var/opt/waze-on-cluster/layouts`) has is the largest rect of its shape
+  in the middle of `woc/panel`, made at its size.
+
+The wanted layout is `woc/map`. For a test, the control socket's
+`{"cmd":"layout","id":"woc/panel"}` asks for another until the next
+`layout` command (an empty `id` gives it back). Without a session that
+declares areas (an older preload, or none declared) nothing of this runs
+and the stream is decoded as it always was.
+
+`probe.txt` has one `layouts:` line: the session's table, the wanted layout
+and the area asked for, the active one and what is made of it, the last
+notice, and how the last switch was timed (at an IDR, or at a frame's
+arrival, and how long after the notice).
+
 ### Experimental: hosted_vpp_scale and always_packed
 
 Two settings for a head unit that is short of CPU or of upload to the
@@ -576,7 +615,14 @@ make test-preload                 # libwocpatch.so against a test program, with 
 make test-x86                     # the C++ tests with the unit's toolchain in Docker (SSE2 paths)
 make target                       # build/target/waze-on-cluster and woc-aa-relays in Docker, imports checked
 make test-firmware ROOTFS=<dir>   # DLT capture against the unit's own dlt-daemon in Docker
+make test-msdk-sw MFXSW=<dir>     # the decoder's layouts against the unit's software Media SDK in Docker
 ```
+
+`test-msdk-sw` takes `MFXSW`, a folder with the unit's `libmfxsw64.so` and
+the `libva.so.1` it needs (links to them do), and decodes
+`test/data/layout_1920x720.h264` (ffmpeg's `testsrc2`, one SPS and one
+keyframe) with layouts switched in place; each 1:1 layout's pictures must
+equal that part of the whole picture byte for byte.
 
 `CR` names cluster-render's tree, `../cluster-render` by default; it also
 gives the log, the config, the unit's ABI tools and the build image. The

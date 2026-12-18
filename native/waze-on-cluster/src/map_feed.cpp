@@ -39,7 +39,7 @@ const char *const kNotTaken = "the cluster renderer does not take it";
 }  // namespace
 
 MapFeed::MapFeed(const FeedConfig &cfg)
-    : cfg_(cfg), client_("waze-on-cluster", cfg.socket), placed_x_(cfg.hud_offset_x), placed_y_(cfg.hud_offset_y)
+    : cfg_(cfg), tex_w_(cfg.video.w), tex_h_(cfg.video.h), client_("waze-on-cluster", cfg.socket), placed_x_(cfg.hud_offset_x), placed_y_(cfg.hud_offset_y)
 {
     client_.on_ready = [this] {
         connected_ = true;
@@ -156,7 +156,11 @@ void MapFeed::make_layer()
     cr::VideoOptions vo = cfg_.video;
     scaling_ = false;
     const uint32_t sw = q.w & ~3u, sh = q.h & ~3u;
-    if (hosted()) {
+    const bool hosted_layout = hosted() && layout();
+    if (hosted_layout) {
+        /* A layout's picture, hosted: all of it in the host's rect */
+        q = crk::QuadRect{0, 0, host_.w, host_.h};
+    } else if (hosted()) {
         /* Hosted: the part of the picture the host's src covers where the
          * map would be (q), where that part lands in the host's rect,
          * scaled on the head unit to at most that size. */
@@ -237,8 +241,8 @@ void MapFeed::make_layer()
     /* marked as the hosted map, so a theme hosting it from its layers draws
      * it under them (an older renderer ignores the field) */
     lo_.hosted = hosted() ? cfg_.target : std::string();
-    lo_.x = (int)q.x;
-    lo_.y = (int)q.y;
+    lo_.x = hosted_layout ? host_.x : (int)q.x;
+    lo_.y = hosted_layout ? host_.y : (int)q.y;
     lo_.w = q.w;
     lo_.h = q.h;
     lo_.visible = live_ && !frozen_ && picture_ == Picture::Shown;
@@ -306,7 +310,7 @@ void MapFeed::sync_card()
      * only while that map is shown and its video live: not before its
      * first frame, stalled or refused. Otherwise no layer at all. */
     const bool live = lo_.visible && layer_state_ != "stalled" && layer_state_ != "error" && layer_state_ != "hidden";
-    const bool want = !card_px_.empty() && !card_refused_ && layer_ && live && !hosted() && !scaling_ &&
+    const bool want = !card_px_.empty() && !card_refused_ && layer_ && live && !hosted() && !scaling_ && !layout() &&
                       cfg_.target != "hud" && lo_.w == cfg_.video.w && lo_.h == cfg_.video.h;
     if (!want || (card_layer_ && card_lo_.target != lo_.target)) {
         if (card_layer_)
@@ -371,6 +375,26 @@ void MapFeed::set_host(const cr::Host &h)
         log_info("render: %s hosted on %s at %ux%u+%d+%d%s", cfg_.target.c_str(), h.into.c_str(), h.w, h.h,
                  h.x, h.y, h.shown ? "" : ", hidden there: nothing sent");
     remake_layer();
+}
+
+void MapFeed::set_frame_size(uint32_t w, uint32_t h)
+{
+    if (w == cfg_.video.w && h == cfg_.video.h)
+        return;
+    log_info("render: the map's frames %ux%u (%s): its layer made again for them", w, h,
+             w == tex_w_ && h == tex_h_ ? "the map's own" : "a layout's");
+    cfg_.video.w = w;
+    cfg_.video.h = h;
+    /* nothing of the size before goes to the new layer */
+    held_.clear();
+    held_new_ = elsewhere_ = in_worker_ = false;
+    held_part_ = OutputPart();
+    if (layer_) {
+        client_.drop(layer_);
+        layer_ = 0;
+    }
+    if (client_.connected())
+        make_layer();
 }
 
 void MapFeed::remake_layer()

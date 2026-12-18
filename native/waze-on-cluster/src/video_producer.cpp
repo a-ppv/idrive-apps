@@ -45,6 +45,7 @@ VideoProducer::VideoProducer(const VideoConfig &cfg)
             queue_log(false, line);
         }
     });
+    decoder_.on_access_unit([this](const AccessUnit &au) { access_unit(au); });
     if (pipe2(ready_, O_NONBLOCK | O_CLOEXEC) < 0)
         ready_[0] = ready_[1] = -1;
     decode_thread_ = std::thread(&VideoProducer::decode_loop, this);
@@ -537,6 +538,8 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
     if (pace_skip_)
         picture = false;
     auto sink = [this](const VideoFrame &f) { on_decoded(f); };
+    /* an RTP access unit arrived with its last packet; raw bytes as read */
+    au_arrival_ms_ = raw_nal && au_last_us_ >= 0 ? au_last_us_ / 1000 : now_ms;
     const bool ok = raw_nal ? decoder_.feed_nal(data, len, sink, &derr, end_of_au, picture)
                             : decoder_.feed(data, len, sink, &derr, end_of_au, picture);
     const bool decoding = decoder_.decoding();
@@ -580,6 +583,48 @@ void VideoProducer::on_decoded(const VideoFrame &f)
     on_frame(f, false, now);
 }
 
+void VideoProducer::set_layout(const LayoutServe &l)
+{
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    layout_wanted_ = l;
+    layout_due_ = true;
+}
+
+std::string VideoProducer::layout_switch() const
+{
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    return layout_switch_;
+}
+
+void VideoProducer::access_unit(const AccessUnit &au)
+{
+    if (layout_due_.exchange(false)) {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        layout_pending_ = layout_wanted_;
+        layout_waiting_ = true;
+    }
+    if (!layout_waiting_)
+        return;
+    const LayoutServe &l = layout_pending_;
+    const SwitchAt at = switch_at(au.idr, au_arrival_ms_, l.notice_ms, LayoutState::kFrameMs);
+    if (at == SwitchAt::Wait)
+        return;
+    layout_waiting_ = false;
+    decoder_.set_layout(l.crop);
+    resumed_ = true;   /* its first picture counts as a change, whatever came before */
+    char line[160];
+    if (l.notice_ms < 0)
+        std::snprintf(line, sizeof line, "%s at once", l.id.empty() ? "none" : l.id.c_str());
+    else
+        std::snprintf(line, sizeof line, "%s at %s %lld ms after its notice", l.id.empty() ? "none" : l.id.c_str(),
+                      at == SwitchAt::Idr ? "an IDR" : "a frame arriving", (long long)(au_arrival_ms_ - l.notice_ms));
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        layout_switch_ = line;
+    }
+    queue_log(false, std::string("waze: layout ") + line);
+}
+
 void VideoProducer::pass_part()
 {
     if (!part_due_.exchange(false))
@@ -604,8 +649,9 @@ void VideoProducer::set_part(const OutputPart &p)
 
 void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
 {
-    /* a part (hosted_vpp_scale) is the frame's picture as much as the whole */
-    const bool sized = f.part.set() || (f.w == cfg_.tex_width && f.h == cfg_.tex_height);
+    /* a part (hosted_vpp_scale) or a layout's is the frame's picture as much
+     * as the whole */
+    const bool sized = f.part.set() || f.layout || (f.w == cfg_.tex_width && f.h == cfg_.tex_height);
     if (!f.atlas && !f.same) {
         std::string line;
         {
@@ -621,8 +667,11 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
         queue_log(false, std::move(line));
         return;
     }
+    /* A frame of another size than the texture's (a part, hosted_vpp_scale,
+     * or a layout's) is sampled by its own sampler, made again for each new
+     * size. */
     ChangeSampler *change = &change_;
-    if (f.part.set()) {
+    if (f.part.set() || f.w != cfg_.tex_width || f.h != cfg_.tex_height) {
         if (!part_change_ || part_change_w_ != f.w || part_change_h_ != f.h) {
             part_change_.reset(new ChangeSampler(f.w, f.h));
             part_change_w_ = f.w;
@@ -661,6 +710,7 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
                 back_w_ = f.w;
                 back_h_ = f.h;
                 back_part_ = f.part;
+                back_layout_ = f.layout;
                 back_dirty_ = true;
                 repeat_ = false;
             } else {
@@ -672,14 +722,15 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
     queue_log(false, std::move(health_line));
 }
 
-bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part)
+bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part, uint32_t *w,
+                         uint32_t *h)
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     char drain[8];
     while (ready_[0] >= 0 && read(ready_[0], drain, sizeof drain) > 0) {
     }
     if (back_dirty_) {
-        if (!back_part_.set() && (back_w_ != cfg_.tex_width || back_h_ != cfg_.tex_height)) {
+        if (!back_part_.set() && !back_layout_ && (back_w_ != cfg_.tex_width || back_h_ != cfg_.tex_height)) {
             back_dirty_ = false;
             return false;
         }
@@ -692,6 +743,10 @@ bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, 
     }
     if (part)
         *part = back_part_;
+    if (w && h) {
+        *w = back_w_;
+        *h = back_h_;
+    }
     *id = back_id_;
     back_dirty_ = repeat_ = false;
     return true;

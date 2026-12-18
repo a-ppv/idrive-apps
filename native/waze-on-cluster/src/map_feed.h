@@ -75,7 +75,15 @@
  * written ahead of it, unless the target waits on the layer meanwhile
  * (cluster-render PROTOCOL.md "fresh_ms"); with a renderer that does not
  * take fresh_ms, a layer is never unseen. A layer the stream hides is not
- * unseen: its frames go nowhere, as above. */
+ * unseen: its frames go nowhere, as above.
+ *
+ * A layout (set_frame_size; layout_state.h): frames of another size than the
+ * texture's are a layout's picture. The layer is made again at their size,
+ * from their first frame (nothing of the size before goes to it): hosted,
+ * the whole picture in the host's rect; else fitted in the feed's own target
+ * as the map area is. No part, no scaling on the head unit and no turn card
+ * for it on the cluster; the HUD's layer, which scales, scales it to the
+ * size it is shown at. */
 #ifndef WOC_MAP_FEED_H
 #define WOC_MAP_FEED_H
 
@@ -239,6 +247,12 @@ public:
      * (-1: none). */
     int64_t wake_in_ms(int64_t now_ms) const;
 
+    /* The size of the frames from now on (FeedConfig::video's: the
+     * texture's; another: a layout's), the layer made again for it when it
+     * changes. The header's "A layout". */
+    void set_frame_size(uint32_t w, uint32_t h);
+    uint32_t frame_w() const { return cfg_.video.w; }
+    uint32_t frame_h() const { return cfg_.video.h; }
     /* The newest decoded frame (the whole atlas), taken without a copy;
      * replaces one not yet sent. *atlas comes back as a buffer to fill next
      * (its size and contents undefined). A layer that scales keeps it and
@@ -340,6 +354,8 @@ private:
     void sync_card();
 
     FeedConfig cfg_;
+    uint32_t tex_w_, tex_h_;   /* the texture's size: frames of another are a layout's */
+    bool layout() const { return cfg_.video.w != tex_w_ || cfg_.video.h != tex_h_; }
     cr::Client client_;
     cr::Host host_;   /* the feed's target's host, from the renderer's events */
     bool host_unusable_ = false;
