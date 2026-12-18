@@ -173,7 +173,7 @@ void Client::disconnect(int64_t now_ms)
     }
     for (auto &kv : layers_)
         kv.second.sent = false;
-    repeats_ = always_packed_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
+    repeats_ = always_packed_ = preload_ = others_fps_ = render_state_ = samplers_ = host_layers_ = host_hide_ = host_layout_ = fresh_ms_ = canvas_ = curves_ = nodes_ = draw_ = instances_ = cube_ = values_ = shm_frames_ = bin_slot_ = scene_anim_ = over_order_ = text_ = false;
     shm_.clear();
     shm_due_.clear();
     if (cur_fd_ >= 0)
@@ -269,6 +269,7 @@ void Client::read_events()
             samplers_ = j["samplers"] == "1";
             host_layers_ = j["host_layers"] == "1";
             host_hide_ = j["host_hide"] == "1";
+            host_layout_ = j["host_layout"] == "1";
             fresh_ms_ = j["fresh_ms"] == "1";
             canvas_ = j["canvas"] == "1";
             curves_ = j["curves"] == "1";
@@ -352,6 +353,7 @@ void Client::read_events()
             h.target = j["target"];
             h.into = j["into"];
             h.shown = j["shown"] == "1";
+            h.layout = j["layout"];
             int *ints[] = {&h.x, &h.y, &h.src_x, &h.src_y};
             unsigned *sizes[] = {&h.w, &h.h, &h.src_w, &h.src_h};
             const char *const ik[] = {"x", "y", "src_x", "src_y"}, *const sk[] = {"w", "h", "src_w", "src_h"};
@@ -997,6 +999,8 @@ std::string Client::host_json(const std::pair<std::string, std::string> &by, con
         {"y", num(h.y)},            {"w", num(h.w)}, {"h", num(h.h)},                  {"shown", flag(h.shown)}};
     if (h.hide)
         kv.push_back({"hide", "1"});
+    if (!h.layout.empty())
+        kv.push_back({"layout", json_quote(h.layout)});
     if (h.src_w && h.src_h)
         kv.insert(kv.end(), {{"src_x", num(h.src_x)}, {"src_y", num(h.src_y)}, {"src_w", num(h.src_w)},
                              {"src_h", num(h.src_h)}});

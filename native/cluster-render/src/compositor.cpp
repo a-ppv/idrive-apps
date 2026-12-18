@@ -1966,6 +1966,8 @@ std::string Compositor::scene_text(uint32_t id) const
                       slots_->targets()[kv.first].name.c_str(), h.rect.w, h.rect.h, h.rect.x, h.rect.y, h.src.w,
                       h.src.h, h.src.x, h.src.y, h.shown ? "" : ", not shown");
         text += b;
+        if (!h.layout.empty())
+            text += ", layout " + h.layout;
         if (h.edge.on()) {
             std::snprintf(b, sizeof b, ", its edge %u up and %u down (fade %u, dim %u, blur %u)%s", h.edge.top,
                           h.edge.bottom, h.edge.fade, h.edge.dim, h.edge.blur,

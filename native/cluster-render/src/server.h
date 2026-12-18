@@ -176,6 +176,10 @@ private:
     /* For the status and the log: owner's host from layers of target
      * hosted, and whether it is live or why not. */
     std::string layer_host_text(int hosted, uint64_t owner) const;
+public:
+    /* A host's layout: <owner>/<name> (PROTOCOL.md "host"). */
+    static bool valid_layout(const std::string &s);
+private:
     /* set, uniform, bind, part, transform, animate and stop. */
     void op_on_layer(Client &c, const std::string &op, uint32_t ref, Layer *l, const cr::Json &j);
     void op_uniform(Client &c, uint32_t ref, Layer *l, const cr::Json &j);

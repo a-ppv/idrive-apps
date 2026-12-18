@@ -234,6 +234,10 @@ struct Host {
      * from layers", hide). */
     bool hide = false;
     VideoEdge edge;
+    /* The hosting app's name for the picture it wants in the rect, carried
+     * to every client in the host event and never interpreted here
+     * (PROTOCOL.md "host", layout); empty: none. */
+    std::string layout;
 };
 
 class Compositor : public Scenes {

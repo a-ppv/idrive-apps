@@ -346,6 +346,31 @@ async function main() {
     ok('layer host: hosted again after unhost: told it is live again', await until(() =>
         hosted[hosted.length - 1] === 'map:panel:1:560' && hostingThm.length > liveBefore &&
         hostingThm[hostingThm.length - 1] === 'map:live', 2000));
+    /* The host's layout: carried to every client, replaced with the host, refused when malformed. */
+    const layouts = [];
+    waze.on('host', (t, ev) => layouts.push(ev.into ? ev.layout : '-'));
+    thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400, layout: 'my_app.v2/wide-1' });
+    ok('layer host: a layout: the hello says the service takes it, kept with the host, the other client told',
+        thm.hostLayout === true && thm.layerHosts.get('map').msg.layout === 'my_app.v2/wide-1' &&
+        await until(() => layouts[layouts.length - 1] === 'my_app.v2/wide-1', 2000));
+    thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400, layout: 'my_app/tall' });
+    ok('layer host: another layout replaces it', await until(() => layouts[layouts.length - 1] === 'my_app/tall', 2000));
+    thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400 });
+    ok('layer host: none: the event says none', !('layout' in thm.layerHosts.get('map').msg) &&
+        await until(() => layouts[layouts.length - 1] === '', 2000));
+    for (const bad of ['wide', 'My_app/wide', 'my_app/wi.de', 'my_app/', '/wide', '_app/wide', 'a/' + 'n'.repeat(33),
+        'o'.repeat(65) + '/wide']) {
+        const before = et.refused.length;
+        thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400, layout: bad });
+        ok('layer host: layout ' + bad + ' refused, the host ended', await until(() => et.refused.length > before &&
+            et.refused[et.refused.length - 1].indexOf('host: layout must be <owner>/<name>') === 0 &&
+            hosted[hosted.length - 1] === 'map:-', 2000));
+    }
+    thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400, layout: 'o'.repeat(64) + '/' + 'n'.repeat(32) });
+    ok('layer host: the longest layout taken', await until(() => hosted[hosted.length - 1] === 'map:panel:1:560' &&
+        layouts[layouts.length - 1] === 'o'.repeat(64) + '/' + 'n'.repeat(32), 2000));
+    thm.host('panel', { target: 'map', x: 700, y: 160, w: 560, h: 400 });
+    await until(() => layouts[layouts.length - 1] === '', 2000);
     /* An older service (its hello without host_layers): kept, nothing sent. */
     const n = sentByThm.length;
     thm._event({ ev: 'hello', proto: 1, backend: 'id7', targets: 'map:1088x480,panel:1920x720' });

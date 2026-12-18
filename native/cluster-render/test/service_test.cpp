@@ -3227,9 +3227,12 @@ static void hosting_from_layers()
     r.pump(1500);
     ok("layer hosts: after a restart the client sends no host it was refused", !b.hosts.count("map"));
 
-    /* Kept by the client across a restart. */
+    /* Kept by the client across a restart, its layout too (PROTOCOL.md "The host's layout"). */
+    h.layout = "my_app/wide";
     a.host(h);
     r.pump(100);
+    ok("layer hosts: the host's layout told to the producer, the hello saying the service takes it",
+       a.takes_host_layout() && b.hosts.count("map") && b.hosts["map"].layout == "my_app/wide");
     r.svc.reset();
     r.pump(100);
     ok("layer hosts: the service gone: nothing hosted", b.hosts.empty());
@@ -3238,8 +3241,17 @@ static void hosting_from_layers()
     b.frame(video, f2.data(), f2.size(), 3);
     r.pump(1000);
     ok("layer hosts: after a restart the client sends it again: hosted, the map under the theme again",
-       b.hosts.count("map") && b.hosts["map"].into == "panel" &&
+       b.hosts.count("map") && b.hosts["map"].into == "panel" && b.hosts["map"].layout == "my_app/wide" &&
            stack_of(r.gpu.graph("panel"), names) == "low mid map bg frame high");
+    h.layout = "my_app/wide.x";
+    a.host(h);
+    r.pump(100);
+    ok("layer hosts: a layout name with a dot refused, the host ended", !b.hosts.count("map"));
+    h.layout.clear();
+    a.host(h);
+    r.pump(100);
+    ok("layer hosts: hosted again with no layout: the event says none",
+       b.hosts.count("map") && b.hosts["map"].layout.empty());
 
     /* The theme's client gone (it exits). */
     a.unhost("map");

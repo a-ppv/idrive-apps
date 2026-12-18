@@ -271,11 +271,16 @@ struct Host {
     /* the edge drawn on the hosted picture (sent, all five, with edge_top or
      * edge_bottom; the event never carries it) */
     unsigned edge_top = 0, edge_bottom = 0, edge_fade = 0, edge_dim = 0, edge_blur = 0;
+    /* the host's name for the picture it wants in the rect, <owner>/<name>
+     * (sent when set; the event carries it, empty when none). Only the
+     * hosted producer reads it; a service whose hello has no host_layout
+     * (takes_host_layout()) ignores it and its events never carry it. */
+    std::string layout;
     bool operator==(const Host &o) const
     {
         return target == o.target && into == o.into && x == o.x && y == o.y && w == o.w && h == o.h &&
                src_x == o.src_x && src_y == o.src_y && src_w == o.src_w && src_h == o.src_h && shown == o.shown &&
-               hide == o.hide &&
+               hide == o.hide && layout == o.layout &&
                edge_top == o.edge_top && edge_bottom == o.edge_bottom && edge_fade == o.edge_fade &&
                edge_dim == o.edge_dim && edge_blur == o.edge_blur;
     }
@@ -517,6 +522,7 @@ public:
     bool takes_host_layers() const { return host_layers_; }
     /* The service's hello takes a host's hide (Host::hide). */
     bool takes_host_hide() const { return host_hide_; }
+    bool takes_host_layout() const { return host_layout_; }
     /* The service's hello takes a video layer's fresh_ms. */
     bool takes_fresh_ms() const { return fresh_ms_; }
     /* The service's hello takes canvases (CanvasOptions). */
@@ -668,6 +674,7 @@ private:
     bool samplers_ = false;         /* and samplers */
     bool host_layers_ = false;      /* and hosts from layers */
     bool host_hide_ = false;        /* and a host's hide */
+    bool host_layout_ = false;      /* and a host's layout */
     bool fresh_ms_ = false;         /* and a video layer's fresh_ms */
     /* Hosts from this client's layers: by hosted target, (into, message). */
     std::map<std::string, std::pair<std::string, std::string>> layer_hosts_;
