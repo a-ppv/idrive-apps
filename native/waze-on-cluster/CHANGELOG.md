@@ -12,6 +12,12 @@ within its stream, without restarting the picture.
 CarPlay can give the phone several cluster map layouts and switch between
 them without reconnecting.
 
+On Android Auto, the cluster map's layouts switch live too: the phone's
+cluster stream is 1920x1080 from the next head-unit start, with the map
+drawn exactly as before, and each layout a set of margins and insets in it
+that the phone takes without reconnecting. Builds where Cinemo's Android
+Auto library or aapd's listener is not found keep the 1280x720 stream.
+
 ## 0.17.1
 
 The CarPlay patch applies, and Maps on cluster can be removed: 0.17.0 left

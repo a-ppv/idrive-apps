@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* The cluster map's layout on CarPlay's cluster stream.
+/* The cluster map's layout on a phone's cluster stream, one LayoutState
+ * for each projection.
  *
- * With view areas declared, the phone's cluster stream is one 1920x720
- * picture and the phone draws its map in one area of it at a time, the
- * session's active one; libwocpatch.so in carplay declares the areas, switches
- * the active one when asked, and tells this render the moment the phone
- * switched. LayoutState, on the main loop, holds:
- *   - the session (set_session; kSessionFile, parse_session): the areas the
- *     phone's session has, each an index, a rect of the stream and the
- *     layouts it serves; written by carplay each time it hands Cinemo the
- *     areas. Without one declaring areas (an older preload, areas not
- *     declared, a missing or garbled file) there is no layout: nothing is
- *     served or asked for, and the stream is decoded as it always was;
+ * CarPlay: with view areas declared, the phone's cluster stream is one
+ * 1920x720 picture and the phone draws its map in one area of it at a
+ * time, the session's active one; libwocpatch.so in carplay declares the
+ * areas, switches the active one when asked, and tells this render the
+ * moment the phone switched. Android Auto: the stream is one 1920x1080
+ * picture (aapd's plan with an aa-layouts line) and each area a set of
+ * margins and insets inside it, which libwocpatch.so in aapd sends the
+ * phone; its session file names the stream (`stream 1920 1080`).
+ * LayoutState, on the main loop, holds:
+ *   - the session (set_session; kSessionFile or kAaSessionFile,
+ *     parse_session): the stream and the areas the phone's session has,
+ *     each an index, a rect of the stream and the layouts it serves;
+ *     written by carplay each time it hands Cinemo the areas, by aapd at
+ *     each session's start. Without one declaring areas (an older preload,
+ *     areas not declared, a missing or garbled file) there is no layout:
+ *     nothing is served or asked for, and the stream is decoded as it
+ *     always was. For Android Auto, without its file, aa_fallback_session:
+ *     woc/map alone, never asked for (a 1920x1080 stream whose plan's hook
+ *     is off still shows the map);
  *   - the catalogue (set_catalogue; kCatalogueFile, parse_catalogue): every
  *     installed layout's size, for a wanted one the session lacks;
  *   - the active area: the session's first (index 0, woc/map) from its
@@ -23,7 +32,8 @@
  *   - the wanted layout (set_desired), its one input: woc/map unless the map's
  *     host asks for another.
  * And gives:
- *   - the select request (request(); kLayoutRequest): the index of the area
+ *   - the select request (request(); kLayoutRequest or kAaRequest): the
+ *     index of the area
  *     the wanted layout needs (its own, woc/panel's for one only the
  *     catalogue has, else woc/map's), when it differs from the last one
  *     asked in this session, and once at each session's start: the latest
@@ -50,13 +60,19 @@
 
 namespace woc {
 
-/* The view-area notices from carplay: a datagram socket this render binds. */
+/* The view-area notices from carplay and aapd: a datagram socket this
+ * render binds. */
 extern const char *const kViewSocket;
 /* The folder of the session table and the select request (group-writable by
  * carplay's group: carplay writes the session, this render the request). */
 extern const char *const kLayoutDir;
 extern const char *const kSessionFile;
 extern const char *const kLayoutRequest;
+/* aapd's session table and the select request it acts on. */
+extern const char *const kAaSessionFile;
+extern const char *const kAaRequest;
+/* The user aapd runs as: its notices are Android Auto's. */
+extern const char *const kAapdUser;
 /* The installed layouts. */
 extern const char *const kCatalogueFile;
 /* The built-in layouts. */
@@ -79,17 +95,27 @@ struct LayoutArea {
 
 struct LayoutSession {
     bool declared = false;   /* areas declared; else off (why) */
+    bool asks = true;        /* select requests are written for it */
+    uint32_t stream_w = 0, stream_h = 0;   /* its `stream` line; 0: none */
     std::string gen, off;
     std::vector<LayoutArea> areas;
 };
 
-/* carplay.session's text into *out:
- *   woclayoutsession 1 / gen <gen> / area <index> <w> <h> <x> <y> <safe w>
- *   <safe h> <safe x> <safe y> <id>[,<id>...] ... / end
+/* A session table's text into *out:
+ *   woclayoutsession 1 / [stream <w> <h>] / gen <gen> / area <index> <w>
+ *   <h> <x> <y> <safe w> <safe h> <safe x> <safe y> <id>[,<id>...] ... /
+ *   end
  * or woclayoutsession 1 / off <why> / end. Null, or why it is garbled (then
- * *out declares nothing). Every area of the stream (x + w at most 1920, y + h
- * at most 720), its numbers even, at least 64x32, its index its own. */
+ * *out declares nothing). The stream even, 64x32 to 4096x4096, 1920x720
+ * without the line; every area inside it, its numbers even, at least
+ * 64x32, its index its own. */
 const char *parse_session(const std::string &text, LayoutSession *out);
+
+/* Android Auto's session without aapd's file: a 1920x1080 stream with
+ * woc/map alone, src_crop's rect when it is one of a 1280x720 picture
+ * (the UI is at the same place in both), else 1280x564 at (0,0); asks
+ * nothing. */
+LayoutSession aa_fallback_session(const SourceCrop &src_crop);
 
 struct CatalogueLayout {
     std::string id;
@@ -139,8 +165,11 @@ public:
     /* map_w x map_h: woc/map's output size, the map's texture. */
     LayoutState(uint32_t map_w, uint32_t map_h) : map_w_(map_w), map_h_(map_h) {}
 
-    /* A session table written at written_ms (monotonic): a new session. */
+    /* A session table written at written_ms (monotonic): a new session,
+     * at its first area, or at the area of a notice taken since it was
+     * written (the notice came before the table was read). */
     void set_session(const LayoutSession &s, int64_t written_ms);
+    const LayoutSession &session() const { return session_; }
     void set_catalogue(const std::vector<CatalogueLayout> &c);
     void set_desired(const std::string &id);
     /* A view notice: null when taken, else why it is not. */

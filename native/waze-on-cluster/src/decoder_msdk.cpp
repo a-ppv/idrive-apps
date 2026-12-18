@@ -279,14 +279,21 @@ struct Decoder::State {
      * there is one. */
     OutputPart part_wanted, part, part_refused;
     uint32_t full_w = 0, full_h = 0;
-    /* Decoder::set_layout: the layout of the pictures from access unit
-     * layout_from on (layout_next, while layout_due), the one before it
-     * (layout), the one VPP is set up for (layout_vpp; unset: start()'s
-     * whole output), and one VPP could not take, not set up again until
-     * another is asked for or the next sequence. */
-    LayoutCrop layout, layout_next, layout_vpp, layout_refused;
-    bool layout_due = false;
-    mfxU64 layout_from = 0;
+    /* Decoder::set_layout, each stream's: the layout of the pictures from
+     * access unit layout_from on (layout_next, while layout_due), the one
+     * before it (layout); the one VPP is set up for (layout_vpp; unset:
+     * start()'s whole output), and one VPP could not take, not set up again
+     * until another is asked for or the next sequence. */
+    LayoutCrop layout[kLayouts], layout_next[kLayouts], layout_vpp, layout_refused;
+    bool layout_due[kLayouts] = {false, false};
+    mfxU64 layout_from[kLayouts] = {0, 0};
+    bool any_layout() const
+    {
+        for (int k = 0; k < kLayouts; k++)
+            if (layout[k].set() || layout_due[k])
+                return true;
+        return false;
+    }
     const AuSink *au_sink = nullptr;
     /* VPP as start() set it up (vpp_base, base_w x base_h): the whole
      * output, without a layout. */
@@ -327,7 +334,7 @@ struct Decoder::State {
     bool run_vpp(mfxFrameSurface1 *in, const FrameSink &cb);
     bool skip(mfxFrameSurface1 *out, mfxSyncPoint sync, const FrameSink &cb);
     void use_part();
-    void ask_layout(const LayoutCrop &l);
+    void ask_layout(const LayoutCrop &l, int k);
     void use_layout(const mfxFrameSurface1 *in);
     void set_vpp_layout(const LayoutCrop &want);
     bool ensure_vout(const mfxFrameInfo &out);
@@ -482,7 +489,7 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
         stop(true);
     }
     /* A compatible SPS keeps the sequence going at its own size. */
-    if (running && au.sps && (crop.enabled() || layout.set() || layout_due)) {
+    if (running && au.sps && (crop.enabled() || any_layout())) {
         mfxVideoParam par;
         const bool read = read_header(au, &par) >= MFX_ERR_NONE;
         seq_w = read ? par.mfx.FrameInfo.CropW : 0;
@@ -527,6 +534,21 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
     fail("decoder rejected the new sequence after reinitialising");
 }
 
+/* VPP's parameters for a layout: its rect in, its size out. */
+static void vpp_for_layout(mfxVideoParam *par, const LayoutCrop &l)
+{
+    mfxFrameInfo &i = par->vpp.In, &o = par->vpp.Out;
+    i.CropX = (mfxU16)l.crop.x;
+    i.CropY = (mfxU16)l.crop.y;
+    i.CropW = (mfxU16)l.crop.w;
+    i.CropH = (mfxU16)l.crop.h;
+    o.Width = align16(l.out_w);
+    o.Height = align16(l.out_h);
+    o.CropX = o.CropY = 0;
+    o.CropW = (mfxU16)l.out_w;
+    o.CropH = (mfxU16)l.out_h;
+}
+
 /* Every sequence gets a fresh session. Reinitialising decode and VPP with a
  * new opaque pool in the same session makes MSDK hand out output surfaces
  * from the closed pool (seen with the unit's libmfxsw64, the same MSDK
@@ -558,10 +580,11 @@ bool Decoder::State::start(const AccessUnit &au)
     }
     given = 0;
     /* a layout asked for before this access unit is its */
-    if (layout_due) {
-        layout = layout_next;
-        layout_due = false;
-    }
+    for (int k = 0; k < kLayouts; k++)
+        if (layout_due[k]) {
+            layout[k] = layout_next[k];
+            layout_due[k] = false;
+        }
     layout_vpp = layout_refused = LayoutCrop();
 
     const mfxFrameInfo &in = dec.mfx.FrameInfo;
@@ -600,6 +623,16 @@ bool Decoder::State::start(const AccessUnit &au)
         vpp.vpp.In.FrameRateExtD = out.FrameRateExtD = 1;
     }
 
+    /* A layout of this sequence's size already asked for: VPP set up for it
+     * from the start (its whole-output set-up kept for the rest) */
+    mfxVideoParam whole = vpp;
+    LayoutCrop first;
+    for (int k = 0; k < kLayouts && !first.set(); k++)
+        if (layout[k].set() && layout[k].crop.applies(in.CropW, in.CropH))
+            first = layout[k];
+    if (first.set())
+        vpp_for_layout(&vpp, first);
+
     /* Decoder output surfaces are VPP input surfaces, so one pool serves both
      * and has to cover both components' suggested counts. */
     mfxFrameAllocRequest dec_req, vpp_req[2];
@@ -635,14 +668,25 @@ bool Decoder::State::start(const AccessUnit &au)
     vpp_ext[0] = &vpp_opaque.Header;
     dec.ExtParam = dec_ext;
     dec.NumExtParam = 1;
-    vpp.ExtParam = vpp_ext;
-    vpp.NumExtParam = 1;
+    vpp.ExtParam = whole.ExtParam = vpp_ext;
+    vpp.NumExtParam = whole.NumExtParam = 1;
 
     const char *call = "MFXVideoDECODE_Init";
     sts = MFXVideoDECODE_Init(session, &dec);
     if (sts >= MFX_ERR_NONE) {
         call = "MFXVideoVPP_Init";
         sts = MFXVideoVPP_Init(session, &vpp);
+        if (sts < MFX_ERR_NONE && first.set()) {
+            /* the layout refused: the whole output, the layout not asked
+             * of this sequence again */
+            log_warn("decoder: VPP cannot take the layout %ux%u at %u,%u made at %ux%u (%s): whole pictures at %ux%u until "
+                     "another layout or sequence", first.crop.w, first.crop.h, first.crop.x, first.crop.y, first.out_w,
+                     first.out_h, mfx_error("MFXVideoVPP_Init", sts).c_str(), w, h);
+            layout_refused = first;
+            first = LayoutCrop();
+            vpp = whole;
+            sts = MFXVideoVPP_Init(session, &vpp);
+        }
         if (sts < MFX_ERR_NONE)
             MFXVideoDECODE_Close(session);
     }
@@ -668,9 +712,16 @@ bool Decoder::State::start(const AccessUnit &au)
         vout[k].Data.Pitch = (mfxU16)pitch;
     }
     vout_bytes = bytes;
-    vpp_base = vpp;
+    vpp_base = whole;
     base_w = w;
     base_h = h;
+    layout_vpp = first;
+    if (first.set()) {
+        full_w = w = first.out_w;
+        full_h = h = first.out_h;
+        log_info("decoder: layout: the picture's %ux%u at %u,%u made at %ux%u (VPP set up for it)", first.crop.w,
+                 first.crop.h, first.crop.x, first.crop.y, first.out_w, first.out_h);
+    }
     cpu_layout = false;
     vpp_fails = 0;
     place_vout();
@@ -915,31 +966,35 @@ bool Decoder::State::convert_layout(mfxFrameSurface1 *in, mfxSyncPoint decoded, 
     return run_vpp(in, cb);
 }
 
-void Decoder::State::ask_layout(const LayoutCrop &l)
+void Decoder::State::ask_layout(const LayoutCrop &l, int k)
 {
     layout_refused = LayoutCrop();   /* asked again: tried again */
     if (!running) {
-        layout = l;   /* the next sequence's from its start */
-        layout_due = false;
+        layout[k] = l;   /* the next sequence's from its start */
+        layout_due[k] = false;
         return;
     }
     /* each access unit goes in with ++given as its number */
-    layout_next = l;
-    layout_from = (mfxU64)given + 1;
-    layout_due = true;
+    layout_next[k] = l;
+    layout_from[k] = (mfxU64)given + 1;
+    layout_due[k] = true;
 }
 
-/* At a picture: the layout of its access unit, and VPP set up for it when
- * it is not (none when the picture's sequence is not of its size, or VPP
- * could not take it). */
+/* At a picture: the layout of its access unit of the stream whose size
+ * its sequence is, and VPP set up for it when it is not (none when no
+ * stream's is of its size, or VPP could not take it). */
 void Decoder::State::use_layout(const mfxFrameSurface1 *in)
 {
-    /* a library that does not carry the TimeStamp: at once */
-    if (layout_due && (in->Data.TimeStamp == 0 || in->Data.TimeStamp >= layout_from)) {
-        layout = layout_next;
-        layout_due = false;
+    LayoutCrop want;
+    for (int k = 0; k < kLayouts; k++) {
+        /* a library that does not carry the TimeStamp: at once */
+        if (layout_due[k] && (in->Data.TimeStamp == 0 || in->Data.TimeStamp >= layout_from[k])) {
+            layout[k] = layout_next[k];
+            layout_due[k] = false;
+        }
+        if (!want.set() && layout[k].set() && layout[k].crop.applies(seq_w, seq_h))
+            want = layout[k];
     }
-    LayoutCrop want = layout.set() && layout.crop.applies(seq_w, seq_h) ? layout : LayoutCrop();
     if (want.set() && want == layout_refused)
         want = LayoutCrop();
     if (want != layout_vpp)
@@ -975,18 +1030,8 @@ bool Decoder::State::ensure_vout(const mfxFrameInfo &out)
 void Decoder::State::set_vpp_layout(const LayoutCrop &want)
 {
     mfxVideoParam par = vpp_base;
-    if (want.set()) {
-        mfxFrameInfo &i = par.vpp.In, &o = par.vpp.Out;
-        i.CropX = (mfxU16)want.crop.x;
-        i.CropY = (mfxU16)want.crop.y;
-        i.CropW = (mfxU16)want.crop.w;
-        i.CropH = (mfxU16)want.crop.h;
-        o.Width = align16(want.out_w);
-        o.Height = align16(want.out_h);
-        o.CropX = o.CropY = 0;
-        o.CropW = (mfxU16)want.out_w;
-        o.CropH = (mfxU16)want.out_h;
-    }
+    if (want.set())
+        vpp_for_layout(&par, want);
     std::string why = "no memory for VPP's output";
     const bool room = ensure_vout(par.vpp.Out);
     if (room) {
@@ -1145,7 +1190,8 @@ bool Decoder::init(const char *dev, uint32_t out_w, uint32_t out_h, unsigned lev
     s->gpu_copy = gpu_copy;
     s->crop = crop;
     s->part_wanted = part_;
-    s->layout = layout_;
+    for (int k = 0; k < kLayouts; k++)
+        s->layout[k] = layout_[k];
     s->sps_sink = &sps_sink_;
     s->au_sink = &au_sink_;
 
@@ -1242,11 +1288,13 @@ void Decoder::set_part(const OutputPart &p)
         s_->part_wanted = p;
 }
 
-void Decoder::set_layout(const LayoutCrop &l)
+void Decoder::set_layout(const LayoutCrop &l, int stream)
 {
-    layout_ = l;
+    if (stream < 0 || stream >= kLayouts)
+        return;
+    layout_[stream] = l;
     if (s_)
-        s_->ask_layout(l);
+        s_->ask_layout(l, stream);
 }
 
 bool Decoder::picture_skipped(const FrameSink &cb, std::string *err)

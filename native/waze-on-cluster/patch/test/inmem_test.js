@@ -360,6 +360,22 @@ test('the boot step leaves a file holding our earlier patch and another change a
     try { fs.unlinkSync(T + '.woc-orig'); fs.unlinkSync(T + '.woc-orig.json'); fs.unlinkSync(T + '.woc-patch.json'); } catch (e) {}
 }, true);
 
+test('an aa-layouts line: read with its numbers, once; malformed ones refuse the plan; record v 6 read', async () => {
+    const head = 'wocplan 1\nbuild-id 01\nedit e 10 00 01\n', nums = Array(inmem.AA_LAYOUTS_NUMS).fill('1f').join(' ');
+    const line = 'aa-layouts /var/opt/l /run/l /run/v.sock 523deb44 ' + nums + '\n';
+    const p = inmem.parsePlan(head + line + 'end 1\n');
+    assert(!p.err && p.aaLayouts && p.aaLayouts.run === '/run/l' && p.aaLayouts.build === '523deb44' && p.aaLayouts.nums.length === 26 && p.aaLayouts.nums[0] === 31, JSON.stringify(p));
+    assert.strictEqual(inmem.parsePlan(head + 'end 1\n').aaLayouts, null);
+    [line.replace(' 1f\n', '\n'), line.replace('/run/l ', 'run/l '), line.replace('523deb44', '523XX'), line + line].forEach((l) => {
+        assert(inmem.parsePlan(head + l + 'end 1\n').err, l);
+    });
+    const r = inmem.paths('aapd').record;
+    fs.mkdirSync(path.dirname(r), { recursive: true });
+    fs.writeFileSync(r, JSON.stringify({ v: 6, enabled: true }));
+    assert.strictEqual(inmem.readRecord('aapd').v, 6);
+    fs.unlinkSync(r);
+});
+
 (async () => {
     let failed = 0, n = 0;
     for (const t of tests) {

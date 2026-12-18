@@ -59,7 +59,10 @@
  * loop, so a frame decoded before it got here keeps the layout before. Its
  * frames come at the layout's size (take()), the first after a switch
  * counted as a change, sampled as a part's are. No keyframe is asked for.
- * Without set_layout nothing of it runs.
+ * Each projection's stream (CarPlay's, Android Auto's) has its layout, each
+ * switched so; a picture takes the one whose crop is of its sequence's
+ * size (Decoder::set_layout), from the first picture of a stream of the
+ * other's size on. Without set_layout nothing of it runs.
  *
  * Losses (stream_health.h). A lost packet costs only the NAL unit it was in
  * (rtp_h264.h); the decoder decodes through it and the frames it flags
@@ -142,9 +145,10 @@ public:
      * the part of the frame it is (set_part; unset: the whole frame). */
     bool take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part = nullptr, uint32_t *w = nullptr,
               uint32_t *h = nullptr, HudPart *hud = nullptr);
-    /* The layout the decoder serves from the access unit switch_at picks
-     * (the header's "Layouts"). Main thread. */
-    void set_layout(const LayoutServe &l);
+    /* The layout of projection `stream` (Decoder::kLayouts of them) the
+     * decoder serves from the access unit switch_at picks (the header's
+     * "Layouts"). Main thread. */
+    void set_layout(const LayoutServe &l, int stream = 0);
     /* How the last layout switch was timed, for the diagnostics ("" before
      * the first). */
     std::string layout_switch() const;
@@ -360,10 +364,10 @@ private:
     std::unique_ptr<ChangeSampler> part_change_;
     uint32_t part_change_w_ = 0, part_change_h_ = 0;
     OutputPart part_asked_;          /* main thread */
-    LayoutServe layout_wanted_;      /* set_layout's (frame_mutex_) */
+    LayoutServe layout_wanted_[Decoder::kLayouts];   /* set_layout's (frame_mutex_) */
     std::atomic<bool> layout_due_{false};   /* layout_wanted_ not taken by the decode side yet */
-    LayoutServe layout_pending_;     /* waiting for switch_at (decode_mutex_) */
-    bool layout_waiting_ = false;    /* decode_mutex_ */
+    LayoutServe layout_pending_[Decoder::kLayouts];  /* each projection's, its switch_at awaited while waiting (decode_mutex_) */
+    bool layout_waiting_[Decoder::kLayouts] = {false, false};   /* decode_mutex_ */
     int64_t au_arrival_ms_ = 0;      /* the access unit being fed's arrival (decode_mutex_) */
     std::string layout_switch_;      /* frame_mutex_ */
     OutputPart part_wanted_;         /* frame_mutex_ */

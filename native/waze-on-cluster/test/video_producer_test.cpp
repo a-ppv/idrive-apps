@@ -370,13 +370,14 @@ static void unsized()
        poll(&pfd, 1, 50) == 0 && !p.take(&frame, &id, &same));
 }
 
-static woc::LayoutServe layout(const char *id, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int64_t notice_ms)
+static woc::LayoutServe layout(const char *id, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int64_t notice_ms,
+                               uint32_t sh = 720)
 {
     static uint64_t n = 0;
     woc::LayoutServe l;
     l.id = id;
     l.crop.crop.seq_w = 1920;
-    l.crop.crop.seq_h = 720;
+    l.crop.crop.seq_h = sh;
     l.crop.crop.w = w;
     l.crop.crop.h = h;
     l.crop.out_w = ow;
@@ -422,6 +423,37 @@ static void layouts()
     ok("layouts: none: the whole picture at the texture's size", r.got && r.content == 14 && r.w == 1088 && r.h == 480);
 }
 
+/* CarPlay's layout and Android Auto's: the one of the stream's size served,
+ * from the first access unit of a stream of the other's size. */
+static void two_projections()
+{
+    VideoConfig c = config(0);
+    c.udp_port = free_udp_port();
+    VideoProducer p(c);
+    Rtp rtp(c.udp_port);
+    p.set_layout(layout("woc/panel", 1920, 720, 1920, 720, -1), 0);
+    p.set_layout(layout("woc/map", 1280, 564, 1088, 480, -1, 1080), 1);
+    rtp.send("1920x1080", true, 20);
+    Picture r = next_picture(p, 1000);
+    ok("projections: Android Auto's 1920x1080 stream: its woc/map at the texture's size, from its first picture",
+       r.got && r.content == 20 && r.w == 1088 && r.h == 480);
+    rtp.send("1920x720", true, 21);
+    r = next_picture(p, 1000);
+    ok("projections: CarPlay's 1920x720 stream: its layout from its first picture", r.got && r.content == 21 && r.w == 1920 && r.h == 720);
+    /* Android Auto's switch, notified: taken while its stream is the one */
+    rtp.send("1920x1080", true, 22);
+    r = next_picture(p, 1000);
+    ok("projections: back to Android Auto's", r.got && r.content == 22 && r.w == 1088);
+    p.set_layout(layout("woc/panel", 1920, 720, 1920, 720, now_ms() - 100, 1080), 1);
+    rtp.send(nullptr, false, 23);
+    r = next_picture(p, 1000);
+    ok("projections: Android Auto's panel, notified", r.got && r.content == 23 && r.w == 1920 && r.h == 720);
+    /* a 1280x720 stream (no layout of its size): as without layouts */
+    rtp.send("1280x720", true, 24);
+    r = next_picture(p, 1000);
+    ok("projections: a stream of neither's size goes whole at the texture's size", r.got && r.content == 24 && r.w == 1088 && r.h == 480);
+}
+
 int main()
 {
     off();
@@ -432,5 +464,6 @@ int main()
     rtp_idle_flush();
     unsized();
     layouts();
+    two_projections();
     return failures ? 1 : 0;
 }

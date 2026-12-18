@@ -120,6 +120,19 @@ var REDIRECT = [CONF_STOCK, CONF_RUN];
  * version's libwocpatch.so, so releases that read only versions 1 and 2
  * arm nothing of it (inmem.js). */
 var RECORD = 3;
+/* The record version of a plan with an aa-layouts line: releases before
+ * 0.18.0, whose library refuses the line and with it the plan, arm nothing
+ * of it (v 5 is carplay's plan with a cp-layouts line). */
+var RECORD_LAYOUTS = 6;
+/* Cinemo's Android Auto library, which the plan's aa-layouts line is
+ * located in (PATCH.md "Android Auto's cluster map layouts"), and the files
+ * that line names: the catalogue patchd writes, the folder of the select
+ * request and of the state aapd writes, and the render's view notice
+ * socket. */
+var CINEMO_AA = process.env.WOC_CINEMO_AA || '/usr/lib/cinemo/libNmeAndroidAuto.so';
+var LAYOUTS_CATALOGUE = '/var/opt/waze-on-cluster/layouts';
+var LAYOUTS_RUN = '/run/waze-on-cluster/layouts';
+var VIEW_SOCKET = '/run/waze-on-cluster/view.sock';
 /* A site's name on the status lines and in the plan. */
 function siteName(e) { return e[1].replace(' ', '-'); }
 /* The most bytes aapd may differ in from its backup and still be its build:
@@ -321,7 +334,8 @@ function confNotOriginal(text) {
 
 /* An edit of aapd.conf (aapd_conf.js edited) as the status shows it. */
 function geometryOf(g) {
-    return g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ', ' + (g.fps ? g.fps + ' fps' : 'frame rate as shipped');
+    return g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ', ' + (g.fps ? g.fps + ' fps' : 'frame rate as shipped') +
+        (g.wide ? ', in a ' + conf.WIDE.w + 'x' + conf.WIDE.h + ' stream' : '');
 }
 
 function geometryText(cur, b) {
@@ -353,9 +367,9 @@ function reportOf(c, u) {
 /* What the plan does to the copy of aapd.conf, `u` its undo (undos): the
  * edit of its original (our trusted backup, else the file) at the default
  * density and card, as aapd_conf.js edited reads it back. conf-geometry,
- * the cluster geometry, is required; every other field edited gives is
- * one more edit, conf-<field>, applied when it is set, else skipped with
- * aapd_conf.js unset's reason. */
+ * the cluster geometry, is required; every other field edited gives but
+ * the stream (wide) is one more edit, conf-<field>, applied when it is
+ * set, else skipped with aapd_conf.js unset's reason. */
 function confReport(u) {
     if (!u.cur && !(u.b && !u.b.err)) return [['conf-geometry', 'other', 'aapd.conf cannot be read']];
     var orig = (u.b && !u.b.err ? u.b.buf : u.cur).toString('utf8');
@@ -364,7 +378,7 @@ function confReport(u) {
     var g;
     try { g = conf.edited(orig, conf.transform(orig, conf.DEFAULT_DPI, conf.DEFAULT_CARD)); } catch (e) { return [['conf-geometry', 'refused', 'aapd.conf: ' + e.message]]; }
     if (!g) return [['conf-geometry', 'refused', 'aapd.conf: the edit does not read back as ours']];
-    return [['conf-geometry', 'applied']].concat(Object.keys(g).filter(function (k) { return k !== 'dpi' && k !== 'card'; }).map(function (k) {
+    return [['conf-geometry', 'applied']].concat(Object.keys(g).filter(function (k) { return k !== 'dpi' && k !== 'card' && k !== 'wide'; }).map(function (k) {
         return g[k] !== null && g[k] !== undefined ? ['conf-' + k, 'applied'] : ['conf-' + k, 'skipped', 'aapd.conf: ' + conf.unset(orig)[k]];
     }));
 }
@@ -535,13 +549,45 @@ function cmdPlan(t, dpi, card, outFile, confOut) {
     if (p.err) die('refusing: ' + p.err);
     var o = plans().overlay(buf, p.text);
     if (o.err || !o.buf.equals(out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
+    var lay = layoutsLine(buf, dpi, card);
+    if (lay.line) {
+        p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + lay.line + '\nend $1\n');
+        var o2 = plans().overlay(buf, p.text);
+        if (o2.err || !o2.buf.equals(out)) die('refusing: the plan with its aa-layouts line does not reproduce the edited image (' + (o2.err || 'bytes differ') + ')');
+    }
     var copy;
-    try { copy = Buffer.from(conf.transform(text.toString('utf8'), dpi, card), 'utf8'); } catch (e) { die('refusing: ' + t.conf + ': ' + e.message); }
+    try { copy = Buffer.from(conf.transform(text.toString('utf8'), dpi, card, false, !!lay.line), 'utf8'); } catch (e) { die('refusing: ' + t.conf + ': ' + e.message); }
     writeFileWhole(confOut, copy);
     writeFileWhole(outFile, p.text);
     process.stdout.write(JSON.stringify({ build: c.loc.buildId, version: c.loc.version ? 'aapd ' + c.loc.version : label(c), sha256: c.sha256, size: buf.length, edits: p.edits,
         coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : coding.NUMBER[cd.kombi], writes: { dpi: dpi, card: card, crop: conf.srcCrop(card, dpi) },
-        planSha256: sha256(Buffer.from(p.text)), rev: readyStart(c) ? PATCH_REV : 2, record: RECORD, copies: { conf: sha256(copy) }, inputs: { conf: sha256(text) } }) + '\n');
+        planSha256: sha256(Buffer.from(p.text)), rev: readyStart(c) ? PATCH_REV : 2, record: lay.line ? RECORD_LAYOUTS : RECORD, copies: { conf: sha256(copy) },
+        inputs: { conf: sha256(text) }, layouts: lay.line ? 'located' : lay.why }) + '\n');
+}
+
+/* The plan's aa-layouts line (PATCH.md "Android Auto's cluster map
+ * layouts"): the cluster map's layouts' files, the map's geometry in the
+ * 1920x1080 stream the copy of aapd.conf then asks for, and what
+ * libwocpatch.so relies on in Cinemo's Android Auto library and in aapd,
+ * each located in the file on disk (cinemo_aa_layouts_locate.js):
+ *   aa-layouts <catalogue> <run folder> <view socket> <build-id> <stream w>
+ *              <stream h> <ui x y w h> <safe x y w h> <crop x y w h>
+ *              <LIB_FACTS> <AAPD_FACTS>
+ * (numbers hex). { line } or { why } when the library is missing or either
+ * file is not located: the plan is then made without it, and the copy asks
+ * for the 1280x720 stream. */
+function layoutsLine(buf, dpi, card) {
+    var L = require('./cinemo_aa_layouts_locate.js'), lib, r, a;
+    try { lib = fs.readFileSync(CINEMO_AA); } catch (e) { return { why: CINEMO_AA + ': ' + e.code }; }
+    try { r = L.lib(lib); } catch (e) { return { why: 'locating ' + CINEMO_AA + ': ' + e.message }; }
+    if (!r.ok) return { why: CINEMO_AA + ': ' + r.reason };
+    if (!/^[0-9a-f]{2,128}$/.test(r.buildId || '')) return { why: CINEMO_AA + ': no build-id' };
+    try { a = L.aapd(buf, r.facts.getdisplay); } catch (e) { return { why: 'locating aapd\'s listener: ' + e.message }; }
+    if (!a.ok) return { why: 'aapd: ' + a.reason };
+    var m = conf.mapLayout(card, dpi), g = [m.stream.w, m.stream.h];
+    [m.ui, m.safe, m.crop].forEach(function (q) { g.push(q.x, q.y, q.w, q.h); });
+    var nums = g.concat(L.LIB_FACTS.map(function (k) { return r.facts[k]; }), L.AAPD_FACTS.map(function (k) { return a.facts[k]; }));
+    return { line: ['aa-layouts', LAYOUTS_CATALOGUE, LAYOUTS_RUN, VIEW_SOCKET, r.buildId].concat(nums.map(function (n) { return n.toString(16); })).join(' ') };
 }
 
 /* `overlay`: the edit lines of `status` for aapd with the plan laid over it
@@ -632,7 +678,7 @@ function main() {
     else { process.stderr.write('usage: aapd_patch.js status|probe [<file>]|plan|overlay|revert [--target <aapd>] [--conf <aapd.conf>] [--kombi <dir> | --coding-from <file>] [--dpi <n>] [--card shown|hidden] [--out <plan>] [--conf-out <copy>] [--plan <plan>] [--conf-copy <copy>] [--yes] [--force] [--drop-backup]\n'); process.exit(2); }
 }
 
-module.exports = { SHIPPED: SHIPPED, PATCH_REV: PATCH_REV, REDIRECT: REDIRECT, RECORD: RECORD, trusted: trusted, binOther: binOther, codingRefusal: codingRefusal,
+module.exports = { SHIPPED: SHIPPED, PATCH_REV: PATCH_REV, REDIRECT: REDIRECT, RECORD: RECORD, RECORD_LAYOUTS: RECORD_LAYOUTS, trusted: trusted, binOther: binOther, codingRefusal: codingRefusal,
     foreignIn: foreignIn };
 
 if (require.main === module) main();

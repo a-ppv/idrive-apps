@@ -264,8 +264,8 @@ of that setting, and the status line does not name it.
 Without a saved choice the card is at the top over CarPlay's map and off
 over Android Auto's, which draws a turn card of its own: the map is the
 phone's whose guidance the navigation shows (guidingProvider), or while
-none does, Android Auto's while its stream is 1280x720 and CarPlay's
-alternate screen is not connected. While the app sends a
+none does, Android Auto's while its stream is 1280x720 or 1920x1080 and
+CarPlay's alternate screen is not connected. While the app sends a
 manoeuvre (its **Show an example**), the card shows the app's until the
 app sends `none`, or for 12 s at most (`src/card_choice.h`): the app's own
 end does not come while its page is in the background.
@@ -488,13 +488,39 @@ map (`src/layout_state.h`):
   and upload. Any other layout goes out at its own size, in a layer of that
   size: in the rect of the app hosting the map, or fitted in the map slot.
 
+On Android Auto (aapd's plan with an `aa-layouts` line, PATCH.md
+"Android Auto's cluster map layouts") the phone's cluster stream is one
+1920x1080 picture, each layout a set of margins and insets in it:
+
+- `/run/waze-on-cluster/layouts/aa.session` (aapd writes it at each
+  session's start) has the same lines after `stream 1920 1080`. `woc/map`'s
+  rect is the part of the phone's 1280x564 (or, with the turn card hidden,
+  1280x720) UI the map is cut from, made at 1088x480 as from the 1280x720
+  stream; the panel is the stream's top 1920x720.
+- aapd sends the same view notice when the phone answers a change with
+  the area's margins and insets; the render tells aapd's notices from
+  carplay's by their sender (aapd's user, `cia_13006`).
+- The render asks with `select <seq> <index>` in
+  `/run/waze-on-cluster/layouts/aa.request`, once at each session's start
+  (aapd starts each session at `woc/map` and tells the render so) and on
+  each change. A notice that comes after a session's file was written but
+  before the render read it counts for that session.
+- Without `aa.session` (aapd's hook off, or before its first session) a
+  1920x1080 stream is still served as `woc/map`, at `src_crop`'s rect.
+
+CarPlay's and Android Auto's layouts are kept apart: each picture takes the
+layout of the projection whose stream is its sequence's size (1920x720 or
+1920x1080); a stream of another size (1088x480, 1280x720) is decoded as it
+always was.
+
 The control socket's `{"cmd":"layout","id":"woc/panel"}` asks for a layout
 over the host's until the next `layout` command (an empty `id` gives it
 back), for tests and diagnostics. Without a session that declares areas
 (an older preload, or none declared) nothing of this runs and the stream is
 decoded as it always was.
 
-`probe.txt` has one `layouts:` line: the session's table, the wanted layout
+`probe.txt` has a `layouts:` line (CarPlay's) and an `aa layouts:` line
+(Android Auto's): the session's table, the wanted layout
 and the area asked for, the active one and what is made of it, the last
 notice, and how the last switch was timed (at an IDR, or at a frame's
 arrival, and how long after the notice). Save logs adds the catalogue
@@ -751,7 +777,8 @@ of the unit's libmfx, libva, libva-drm and IAS AVB bridge
 The repository carries no BMW binary. The patch tests take copies of the
 unit's files: `CARPLAY_BIN` (carplay 22.28.3), `CARPLAY_BINS` (other
 carplay builds, separated by `:`), `AAPD_BIN` (aapd 22.39.3),
-`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`); tests
+`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`),
+`CINEMO_AA_LIB` and `CINEMO_AA_LIBS` (Cinemo's Android Auto library); tests
 that need one are skipped without it. `test-firmware` takes `ROOTFS`, an
 extracted root file system of the unit.
 

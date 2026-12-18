@@ -1529,6 +1529,11 @@ redirect /etc/aapd.conf /run/aapd.conf
 end 5
 ```
 
+With Cinemo's Android Auto library and aapd's listener located, one more
+line comes before `end`, `aa-layouts …`, the copy of aapd.conf asks for a
+1920x1080 stream, and the record is v 6 ("Android Auto's cluster map
+layouts" below).
+
 **aapd.conf in memory too.** aapd reads its cluster geometry from
 `/etc/aapd.conf`, which earlier releases edited in place. Boot recovery
 writes, for a start it arms, a copy of aapd.conf with the geometry to
@@ -2048,6 +2053,21 @@ in `waze-on-cluster.conf`, which applies to a 1280x720 sequence only; CarPlay's
 1088x480 is used whole) and scales it 0.85x into the 1088x480 map area. The
 `10.25` entry and `MID_1080P` are left stock.
 
+**The 1920x1080 stream.** A plan with an `aa-layouts` line ("Android Auto's
+cluster map layouts") has the copy ask for the same UI, safe area, density
+and frame rate in a 1920x1080 stream: `CODEC_WIDTH` 1920, `CODEC_HEIGHT`
+1080, `HORIZONTAL_MARGIN_SIZE` 640 and `VERTICAL_MARGIN_SIZE` 516 (360 with
+the card hidden), the viewport, offsets and `SA_*` as above. aapd gives the
+phone the margins as the codec size less the viewport and its offset, and
+the content and stable insets from the safe area less the offset, against
+the viewport (`WIDTH/HEIGHT_TARGET_VIEWPORT`, `0x11c5c0` in 22.39.3), so
+the phone's display is the one it gets from the 1280x720 stream: the
+emulator's Android Auto 18.1 reports `dispWidth=1280, dispHeight=564,
+dispLeft=0, dispTop=0, dpi=180` and the same insets for both, with
+`codecWidth` 1280 or 1920. The decoder takes the map's rect from aapd's
+session file (or the same rect of `src_crop` without it), so `woc/map` is
+the same picture at 1088x480.
+
 **Turn card hidden** (`/var/opt/waze-on-cluster/aa-card`). This aapd has no
 setting for Android Auto's own flag to hide the card, so the UI is the whole
 picture with the safe area from its top (592x672 at 336,0), where Maps pins
@@ -2065,6 +2085,114 @@ removes the file. A render
 that restarts before that start (an update of the tool, a crash) reads the
 new crop early, while the phone still draws the old geometry: the map is
 cropped wrongly until the head-unit start.
+
+### Android Auto's cluster map layouts
+
+The cluster map's layouts (`woc/map`, `woc/panel` and those apps and tools
+register in the catalogue, `/var/opt/waze-on-cluster/layouts`: `woclayouts
+1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h> <safe w> <safe h>
+<safe x> <safe y>`, `end`; a file missing or not whole means the built-ins
+alone) are, on Android Auto, sets of margins and insets inside one 1920x1080
+cluster stream: the phone draws its UI in the stream less the margins, and
+keeps its own UI (the turn card) inside the content insets. The stream's
+size is fixed for a session; Cinemo's display can change the margins and
+insets during it, which the phone takes without a reconnect (it redraws in
+the new area, with its own loading screen for 1–5 s).
+
+**The plan's line.** Where Cinemo's Android Auto library and aapd's
+listener are located, aapd's plan holds one more line before `end`:
+
+```
+aa-layouts /var/opt/waze-on-cluster/layouts /run/waze-on-cluster/layouts /run/waze-on-cluster/view.sock 523deb44ffc333af0ee3cdd15f741548cc3bd0eb 780 438 0 0 500 234 150 54 250 1b0 0 0 500 234 6 12 1 f 10 11 1 9011c8 5 9012a0 4 5
+```
+
+The catalogue, the folder of the select request and of aapd's state, the
+render's view notice socket, the library's GNU build-id, then (hex) the
+stream (1920x1080), `woc/map`'s UI, safe area and crop in it (`x y w h`
+each; aapd_conf.js `mapLayout`, by the density and card), and the facts
+`aapd_patch.js plan` locates in `/usr/lib/cinemo/libNmeAndroidAuto.so`
+(`WOC_CINEMO_AA`) and in aapd (`cinemo_aa_layouts_locate.js`), no list of
+builds deciding them:
+
+| | libNmeAndroidAuto `523deb44…` / aapd 22.39.3 |
+|---|---|
+| `SetCallbacks` | slot 6 of `CinemoAndroidAuto` (vtable `0x3c5608`, RTTI `17CinemoAndroidAuto`, `ICinemoAndroidAuto` at 0): of the two slots logging `[0x%p]->SetCallbacks()`, the one forwarding to `0x67100`, which refuses `Mandatory core, audio or video callbacks are missing!` and keeps its three listeners |
+| `GetDisplay` | slot 18 (`0x3f8a0`), its log text |
+| the display | `CinemoAndroidAutoDisplay` (vtable `0x3c3bd8`): `Release` slot 1 (`add rdi,0x10 ; jmp NmeUnknown::Release`); `SetMargins`, `SetContentInsets`, `SetStableContentInsets` slots 15, 16, 17, right after `SetVideoFocus`, each by its log text, each forwarding to a function (`0x75950`, `0x75a10`, `0x75ad0`) that takes the display's lock and returns `0xd` with `Unable to <name>() without active player or correct configuration!` |
+| the cluster display | index 1: `Application::initAlternateDisplays()` calls `GetDisplay` (`[rax+0x90]`) with `mov edx,1` (`0x9a0bd`) |
+| aapd's listeners | `CinemoAndroidAutoEvents` (RTTI `N4aapd5utils6cinemo23CinemoAndroidAutoEventsE`): its base at `+0x18` (vtable `0x9011c8`) has the thunk to `OnEndSession` (`0x2c5e30`) in slot 5; its base at `+0x30` (vtable `0x9012a0`) the thunks to `OnVideoReady(uint32)` (`0x2c7eb0`) in slot 4 and to `OnVideoUiConfigChange(uint32, int, const CinemoAndroidAutoInsets&, int, const CinemoAndroidAutoInsets&, int, const CinemoAndroidAutoInsets&, int, CINEMO_ANDROIDAUTO_UI_THEME)` (`0x2c8030`) in slot 5; each function by the name its logging loads, with that argument list, each thunk adjusting `this` by its base's offset |
+
+`cinemo_aa_layouts_locate_test.js` locates both and refuses copies of them
+changed where a fact is anchored; iDrive 8's library (`945c30d1…`) is
+refused. Without the line (the library missing or not located, aapd's
+listener not located: why in the plan's summary, `layouts`, and the
+record's) the plan and the copy are as above: the 1280x720 stream and one
+layout. A plan with the line is record v 6, which releases before 0.18.0
+do not read: their library would refuse the line, and with it the whole
+plan. The library is not one of the record's inputs: a firmware update that
+replaced it but not aapd leaves a line naming the old build, which the hook
+then leaves alone; the stream stays 1920x1080 with `woc/map` in it.
+
+**The hook** (`preload/wocpatch.c`, "Android Auto's cluster map layouts").
+None of the library's facts is used unless the library loaded is the build
+the line names, and none of aapd's unless aapd's listeners are the vtables
+the line names.
+
+- `CinemoCreateAndroidAuto`, which the library exports: the object, of
+  class `CinemoAndroidAuto` with `ICinemoAndroidAuto` at 0 and its vtable in
+  the line's library, gets a copy of its vtable whose `SetCallbacks` is
+  ours.
+- `SetCallbacks(a, b, c)`: aapd's `CinemoAndroidAutoEvents` constructor
+  calls it with its bases at `+0x10`, `+0x18` and `+0x30` (`0x2c5a35`). The
+  two whose vtables are the line's core and video listeners get a copy each,
+  whose `OnEndSession`, `OnVideoReady` and `OnVideoUiConfigChange` write a
+  byte to a pipe the main loop reads and then call aapd's. For the cluster
+  display (index 1), `OnVideoUiConfigChange` also sends the render `view
+  <w> <h> <x> <y> <monotonic ms>` when the phone's margins and content
+  insets become another area's. Nothing of Cinemo's is called on Cinemo's
+  threads (Cinemo calls the listeners holding the display's lock, which
+  is not recursive).
+- On aapd's main thread (glib's default main context, which aapd's Qt
+  iterates; the first callback checks it): at the cluster display's first
+  `OnVideoReady` of a session, the areas are written to
+  `/run/waze-on-cluster/layouts/aa.session` and the phone is taken to be at
+  `woc/map`'s margins and insets, the ones aapd registered. Each `select
+  <seq> <index>` written to `layouts/aa.request` calls `GetDisplay(1)`,
+  then `SetMargins`, `SetContentInsets` and `SetStableContentInsets` with
+  the parts that differ from the phone's (none: nothing is sent), then
+  `Release`, and writes `active <seq> <index> <result>` to
+  `layouts/aa.active` (`-1` no such area, `0xd` no session, `-2`
+  refused). One change is in flight at a time; a request meanwhile waits
+  for its answers and the latest is taken. Each session starts at
+  `woc/map`, which the render is told with a view notice, and takes the
+  area the render asks for once it has read the session's file (the render
+  asks again at each session); a request written before is another
+  session's.
+- A refusal: the phone answers with other margins or insets, or not within
+  3 s. The session is sent all of `woc/map`'s margins and insets once and
+  takes no other area; after two such sessions the layouts are off for the
+  rest of aapd's run. Nothing is retried in a loop.
+
+The areas: `woc/map` (index 0) the line's UI and safe area, its rect for
+the render the line's crop; `woc/panel` (1) the stream's top 1920x720, all
+of it safe; each catalogue layout its size at (0,0) with its safe area,
+sorted by id. Margins are the stream less the area, content and stable
+insets the area less its safe area. Layouts with the same margins and
+insets share an area. The session file is carplay.session's with a
+`stream 1920 1080` line after its first line.
+
+The phone takes each of the three requests on its own (one RESIZE each;
+the emulator's Android Auto 18.1 answers each with `0x800A` within
+0.01–0.25 s), so the notice waits for the answer in which both the margins
+and the content insets are the area's.
+
+Each line on stderr (aapd's journal) starts `wocpatch: aa layouts:`: the
+stream and display, the object and listeners hooked, each session's areas,
+each change sent and its result, refusals, and why the layouts are off.
+`make test-preload` runs the hook against stand-ins of aapd (its listeners
+handed as aapd hands them), Cinemo's Android Auto library (`CinemoAndroidAuto`
+with its ten bases, its display, and a phone answering each change, or not,
+or with other margins) and glib's main loop.
 
 ### Backups and undo
 
@@ -2674,7 +2802,9 @@ tool in the Store, or over SSH with `woc-patch.sh` as above.
 (the repository carries no BMW binary) and are skipped without them:
 `CARPLAY_BIN` (carplay 22.28.3, the SHA above), `CARPLAY_BINS` (other
 carplay builds, separated by `:`), `AAPD_BIN` (aapd 22.39.3),
-`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`).
+`AAPD_CONF` and `AAPD_BINS` (other aapd builds, separated by `:`),
+`CINEMO_AA_LIB` (`/usr/lib/cinemo/libNmeAndroidAuto.so` of aapd 22.39.3's
+firmware) and `CINEMO_AA_LIBS` (other builds of it, separated by `:`).
 `TEST_ONLY=<part of a name>` runs only the `recovery_test.js` and
 `recovery_watcher_test.js` tests it names. The tests that run the watcher as
 a process run the native one, built for the host (`WOC_WATCHER`);

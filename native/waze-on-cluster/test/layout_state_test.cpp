@@ -225,6 +225,62 @@ int main()
         expect(r.w == 800 && r.h == 352 && r.x == 0 && r.y == 124, "hud part: a catalogue layout's, around its safe area");
     }
     {
+        /* Android Auto's: a stream line, areas inside it, the crop of a
+         * picture of its size. */
+        LayoutSession s;
+        expect(parse_session("woclayoutsession 1\nstream 1920 1080\ngen builtin\narea 0 1280 564 0 0 592 432 336 84 woc/map\n"
+                             "area 1 1920 720 0 0 1920 720 0 0 woc/panel\narea 2 1632 1080 0 0 1000 560 316 80 a/tall\nend\n",
+                             &s) == nullptr &&
+                   s.stream_w == 1920 && s.stream_h == 1080 && s.areas.size() == 3 && s.asks,
+               "a session with its stream parses, an area as tall as the stream");
+        expect(parse_session("woclayoutsession 1\nstream 1920 1080\narea 0 1280 1082 0 0 8 16 0 0 woc/map\nend\n", &s) != nullptr,
+               "an area taller than the stream refused");
+        expect(parse_session("woclayoutsession 1\narea 0 1920 722 0 0 8 16 0 0 woc/map\nend\n", &s) != nullptr,
+               "without a stream line, 1920x720");
+        expect(parse_session("woclayoutsession 1\narea 0 1280 564 0 0 8 16 0 0 woc/map\nstream 1920 1080\nend\n", &s) != nullptr,
+               "a stream line after an area refused");
+        expect(parse_session("woclayoutsession 1\nstream 1921 1080\narea 0 1280 564 0 0 8 16 0 0 woc/map\nend\n", &s) != nullptr,
+               "an odd stream refused");
+        LayoutState st(1088, 480);
+        st.set_session(session("woclayoutsession 1\nstream 1920 1080\ngen builtin\narea 0 1280 564 0 0 592 432 336 84 woc/map\n"
+                               "area 1 1920 720 0 0 1920 720 0 0 woc/panel\nend\n"),
+                       10);
+        const LayoutCrop &c = st.serve().crop;
+        expect(st.serve().id == "woc/map" && c.crop.seq_w == 1920 && c.crop.seq_h == 1080 && c.crop.w == 1280 && c.crop.h == 564 &&
+                   c.out_w == 1088 && c.out_h == 480,
+               "Android Auto's woc/map: its rect of the 1920x1080 picture, at the map's size");
+        std::string req;
+        st.set_desired("woc/panel");
+        expect(st.request(20, &req) && req == "select 20 1\n", "its panel asked for");
+        expect(st.notice(notice(1920, 720, 30)) == nullptr && st.serve().crop.crop.seq_h == 1080 && st.serve().crop.out_w == 1920,
+               "its panel's notice: the panel's rect of the 1920x1080 picture");
+        /* a notice that came after the next session's table was written,
+         * before the table was read: that session's */
+        LayoutState rc(1088, 480);
+        const char *aa = "woclayoutsession 1\nstream 1920 1080\ngen builtin\narea 0 1280 564 0 0 592 432 336 84 woc/map\n"
+                         "area 1 1920 720 0 0 1920 720 0 0 woc/panel\nend\n";
+        rc.set_session(session(aa), 100);
+        expect(rc.notice(notice(1920, 720, 500)) == nullptr, "the panel noticed on the old table");
+        rc.set_session(session(aa), 450);
+        expect(rc.serve().id == "woc/panel" && rc.serve().crop.crop.w == 1920, "a notice newer than the table: the session at its area");
+        rc.set_session(session(aa), 600);
+        expect(rc.serve().id == "woc/map", "a notice older than the table: the session at its first area");
+        /* without aapd's file */
+        SourceCrop src;
+        expect(parse_source_crop("1280x720:0,156,1280,564", &src) == nullptr, "src_crop parses");
+        LayoutState fb(1088, 480);
+        fb.set_session(aa_fallback_session(src), -1);
+        const LayoutCrop &f = fb.serve().crop;
+        expect(fb.serve().id == "woc/map" && f.crop.seq_w == 1920 && f.crop.seq_h == 1080 && f.crop.y == 156 && f.crop.w == 1280 &&
+                   f.crop.h == 564 && f.out_w == 1088,
+               "the fallback: woc/map at src_crop's rect of the 1920x1080 picture");
+        fb.set_desired("woc/panel");
+        expect(!fb.request(5, &req), "the fallback asks nothing");
+        fb.set_session(aa_fallback_session(SourceCrop()), -1);
+        expect(fb.serve().crop.crop.x == 0 && fb.serve().crop.crop.y == 0 && fb.serve().crop.crop.w == 1280 && fb.serve().crop.crop.h == 564,
+               "the fallback without src_crop: 1280x564 at (0,0)");
+    }
+    {
         /* A file's stamp changes with its contents. */
         char path[] = "/tmp/layout_state_test.XXXXXX";
         const int fd = mkstemp(path);

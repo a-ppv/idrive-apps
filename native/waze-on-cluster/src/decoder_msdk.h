@@ -104,8 +104,11 @@
  * A layout (set_layout, layout_state.h; nothing of it runs without): the
  * pictures of the layout's size (its crop's SW x SH, the phone's whole
  * stream) from a given access unit on are its rect, made at its output
- * size, in place of the whole picture at out_w x out_h. Taken at that
- * access unit's picture: VPP reset (MFXVideoVPP_Reset; else, as the unit's
+ * size, in place of the whole picture at out_w x out_h. One asked for
+ * before a sequence of its size starts: VPP set up for it with the
+ * sequence (one MFXVideoVPP_Init, as src_crop's), and set up whole when it
+ * refuses that, the layout then not asked of the sequence again. Taken at
+ * an access unit's picture mid-sequence: VPP reset (MFXVideoVPP_Reset; else, as the unit's
  * libmfxsw64 answers a reset to an output larger than VPP was set up for,
  * VPP alone closed and set up again) to the rect and the size, its output surfaces
  * grown when they are too small, the same-picture comparison forgotten; the
@@ -217,10 +220,13 @@ public:
      * part". */
     void set_part(const OutputPart &p);
 
-    /* The layout from the access unit on_access_unit's sink is called with
-     * (called from it), else from the next one the decoder takes, on (unset:
-     * none); kept across init(). The header's "A layout". */
-    void set_layout(const LayoutCrop &l);
+    /* Stream `stream`'s layout (one per projection, kLayouts of them) from
+     * the access unit on_access_unit's sink is called with (called from
+     * it), else from the next one the decoder takes, on (unset: none); kept
+     * across init(). A picture takes the layout of the first stream whose
+     * crop is of its sequence's size. The header's "A layout". */
+    static const int kLayouts = 2;
+    void set_layout(const LayoutCrop &l, int stream = 0);
 
     /* Gives the newest frame that came out, when it came out without a
      * picture (feed's picture false), its picture now, through cb as feed()
@@ -264,7 +270,7 @@ private:
     SpsSink sps_sink_;
     AuSink au_sink_;
     OutputPart part_;
-    LayoutCrop layout_;
+    LayoutCrop layout_[kLayouts];
 };
 
 }  // namespace woc

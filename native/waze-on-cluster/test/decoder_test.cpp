@@ -23,7 +23,7 @@
  * as any other, and none once a later frame came out, once the decoder may
  * have taken its surface, or when its picture needs another VPP rect.
  * Layouts: a 1920x720 sequence's pictures in the layout's rect at its size,
- * VPP set up whole and reset for it, each picture waited for; a switch from
+ * VPP set up for it from the sequence's start, each picture waited for; a switch from
  * the access-unit sink at that access unit's picture, in place (one
  * session, one sequence), its first picture never the same as the one
  * before; one asked for between access units from the next; a stream of
@@ -623,15 +623,14 @@ int main()
     };
     const LayoutCrop map = layout(0, 0, 1088, 480, 1088, 480), panel = layout(0, 0, 1920, 720, 1920, 720);
     {
-        /* Asked for before the stream: VPP set up whole for the sequence,
-         * then reset for the layout at its first picture; each picture
-         * waited for and given the layout's rect. */
+        /* Asked for before the stream: VPP set up for the layout from the
+         * sequence's start, no reset; each picture waited for and given the
+         * layout's rect. */
         Run r("");
         r.dec.set_layout(map);
         r.sequence("1920x720", 3, 1);
-        expect(count("init 1920x720") == 1 && count("vpp-init 0,0,1920,720") == 1 &&
-                   count("vpp-reset 0,0,1088,480 1088x480") == 1,
-               "layout: VPP set up whole, then reset for the layout");
+        expect(count("init 1920x720") == 1 && count("vpp-init 0,0,1088,480") == 1 && count_prefix("vpp-reset") == 0,
+               "layout: VPP set up for the layout from the sequence's start");
         expect(count("vpp 0,0,1088,480") == 3 && count("decode-sync") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),
                "layout: each picture waited for, in the layout's rect");
     }
@@ -655,8 +654,9 @@ int main()
             r.feed(nullptr, false, 7);
         expect(r.frames == std::vector<int>({7, 0, 7, 0, 7, 0}), "a switch: its first picture packed, the next the same");
         expect(count_prefix("session") == 1 && count("init 1920x720") == 1, "a switch: one session, one sequence");
-        expect(count("vpp-reset 0,0,1920,720 1920x720") == 1 && count("vpp 0,0,1920,720") == 2 &&
-                   count("vpp-reset 0,0,1088,480 1088x480") == 2 && count("vpp 0,0,1088,480") == 4,
+        expect(count("vpp-init 0,0,1088,480") == 1 && count("vpp-reset 0,0,1920,720 1920x720") == 1 &&
+                   count("vpp 0,0,1920,720") == 2 && count("vpp-reset 0,0,1088,480 1088x480") == 1 &&
+                   count("vpp 0,0,1088,480") == 4,
                "a switch: VPP reset in place at the access unit's picture");
     }
     {
@@ -668,8 +668,7 @@ int main()
         r.ow = 1920;
         r.oh = 720;
         r.sequence("1920x720", 2, 1);
-        expect(count("vpp-reset 0,0,1920,720 1920x720") == 1 && count_prefix("vpp-reset 24,") == 0 &&
-                   count("vpp 0,0,1920,720") == 2,
+        expect(count("vpp-init 0,0,1920,720") == 1 && count_prefix("vpp-reset 24,") == 0 && count("vpp 0,0,1920,720") == 2,
                "a part while a layout makes another size: none");
         r.dec.set_layout(map);
         r.part = host;
@@ -709,16 +708,45 @@ int main()
         r.ow = 936;
         r.oh = 432;
         r.sequence("1920x720", 2, 1);
-        expect(count("vpp-reset 0,0,1088,480 1088x480") == 1 && count("vpp-reset 24,0,1040,480 936x432") == 1 &&
+        expect(count("vpp-init 0,0,1088,480") == 1 && count("vpp-reset 24,0,1040,480 936x432") == 1 &&
                    count("vpp 24,0,1040,480") == 2,
                "a part of a layout's output");
     }
+    auto warnings_in = [](const std::vector<std::string> &lines) {
+        int n = 0;
+        for (const std::string &l : lines)
+            n += l.find("VPP cannot take the layout") != std::string::npos;
+        return n;
+    };
+    isolated("a layout VPP cannot take at the sequence's start", [&] {
+        /* VPP's set-up for it refused: set up whole; one warning, whole
+         * pictures at the output size; asked for again, tried again. */
+        fault("VPP_Init", -3, 0, 1);
+        Run r("", 0, true);
+        r.dec.set_layout(panel);
+        uint64_t seq = 0;
+        std::vector<std::string> lines;
+        cld::log_lines_since(&seq, &lines);
+        lines.clear();
+        r.sequence("1920x720", 3, 1);
+        cld::log_lines_since(&seq, &lines);
+        expect(warnings_in(lines) == 1 && count("vpp-init 0,0,1920,720") == 2 && count_prefix("vpp-reset") == 0 &&
+                   count("vpp 0,0,1920,720") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),
+               "a layout VPP cannot take at the start: one warning, VPP set up whole, whole pictures");
+        r.dec.set_layout(panel);
+        r.ow = 1920;
+        r.oh = 720;
+        r.feed(nullptr, false, 4);
+        expect(count("vpp-reset 0,0,1920,720 1920x720") == 1 && r.pictures.back() == 4,
+               "a layout VPP could not take at the start: tried again when asked again");
+    });
     isolated("a layout VPP cannot take", [&] {
-        /* Its reset and VPP's set-up again both refused: one warning, whole
-         * pictures at the output size, not tried again at each picture;
-         * asked for again, tried again. */
+        /* Mid-sequence, its reset and VPP's set-up again both refused: one
+         * warning, whole pictures at the output size, not tried again at
+         * each picture; asked for again, tried again. */
         fault("VPP_Init", -3, 1);
         Run r("", 0, true);
+        r.sequence("1920x720", 1, 1);
         r.dec.set_layout(panel);
         fake_msdk::reset_status = -14;
         fake_msdk::reset_faults = 1;
@@ -726,12 +754,10 @@ int main()
         std::vector<std::string> lines;
         cld::log_lines_since(&seq, &lines);
         lines.clear();
-        r.sequence("1920x720", 3, 1);
+        r.feed(nullptr, false, 2);
+        r.feed(nullptr, false, 3);
         cld::log_lines_since(&seq, &lines);
-        int warnings = 0;
-        for (const std::string &l : lines)
-            warnings += l.find("VPP cannot take the layout") != std::string::npos;
-        expect(warnings == 1 && count("vpp-reset 0,0,1920,720 1920x720") == 1 &&
+        expect(warnings_in(lines) == 1 && count("vpp-reset 0,0,1920,720 1920x720") == 1 &&
                    count("vpp-reset 0,0,1920,720 1088x480") == 1 &&
                    count("vpp 0,0,1920,720") == 3 && r.pictures == std::vector<uint8_t>({1, 2, 3}),
                "a layout VPP cannot take: one warning, whole pictures, no loop");

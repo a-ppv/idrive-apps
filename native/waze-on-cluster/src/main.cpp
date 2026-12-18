@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -260,12 +261,16 @@ int64_t monotonic_ms_of(int64_t mtime_ns)
     return now_ms() - (real_ms - mtime_ns / 1000000);
 }
 
-/* The map's layout (layout_state.h): carplay's session table and the
- * catalogue read again when they change, carplay's view notices, the select
- * request, and what the decoder serves. */
+/* The map's layout (layout_state.h), for CarPlay's stream and Android
+ * Auto's: carplay's and aapd's session tables and the catalogue read again
+ * when they change, their view notices (aapd's by its sender, the user
+ * aapd runs as), each one's select request, and what the decoder serves. */
 class Layouts {
 public:
-    Layouts(uint32_t map_w, uint32_t map_h, const std::string &group) : state_(map_w, map_h)
+    Layouts(uint32_t map_w, uint32_t map_h, const std::string &group, const SourceCrop &src_crop)
+        : p_{Projection("layouts", "carplay", kSessionFile, kLayoutRequest, map_w, map_h),
+             Projection("aa layouts", "aapd", kAaSessionFile, kAaRequest, map_w, map_h)},
+          src_crop_(src_crop)
     {
         std::string err;
         if (!make_layout_dir(kLayoutDir, group, &err))
@@ -273,6 +278,9 @@ public:
         fd_ = bind_view_socket(kViewSocket, group, &err);
         if (fd_ < 0)
             log_warn("layouts: the view notices' socket: %s; carplay declares no layouts", err.c_str());
+        if (const passwd *pw = getpwnam(kAapdUser))
+            aapd_uid_ = pw->pw_uid;
+        p_[kAa].state.set_session(aa_fallback_session(src_crop_), -1);
     }
     ~Layouts()
     {
@@ -283,19 +291,41 @@ public:
     }
     int fd() const { return fd_; }
 
-    /* Each view notice waiting on the socket. */
+    /* Each view notice waiting on the socket, to the state of its sender's
+     * projection. */
     void read_notices()
     {
         char buf[128];
-        ssize_t n;
-        while ((n = recv(fd_, buf, sizeof buf, 0)) > 0) {
+        union {
+            cmsghdr h;
+            char b[CMSG_SPACE(sizeof(ucred))];
+        } c;
+        for (;;) {
+            iovec iov = {buf, sizeof buf};
+            msghdr m;
+            memset(&m, 0, sizeof m);
+            m.msg_iov = &iov;
+            m.msg_iovlen = 1;
+            m.msg_control = c.b;
+            m.msg_controllen = sizeof c.b;
+            const ssize_t n = recvmsg(fd_, &m, MSG_DONTWAIT);
+            if (n <= 0)
+                break;
+            const cmsghdr *h = CMSG_FIRSTHDR(&m);
+            uid_t uid = (uid_t)-1;
+            if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_CREDENTIALS) {
+                ucred cr;
+                memcpy(&cr, CMSG_DATA(h), sizeof cr);
+                uid = cr.uid;
+            }
+            Projection &p = p_[uid == aapd_uid_ ? kAa : kCarPlay];
             ViewNotice v;
             if (!parse_notice(buf, (size_t)n, &v)) {
-                log_warn("layouts: a view notice that is not \"view <w> <h> <x> <y> <ms>\": ignored");
+                log_warn("%s: a view notice that is not \"view <w> <h> <x> <y> <ms>\": ignored", p.name);
                 continue;
             }
-            const char *why = state_.notice(v);
-            log_info("layouts: view notice %ux%u+%u+%u at %lld ms%s%s", v.w, v.h, v.x, v.y, (long long)v.ms,
+            const char *why = p.state.notice(v);
+            log_info("%s: view notice %ux%u+%u+%u at %lld ms%s%s", p.name, v.w, v.h, v.x, v.y, (long long)v.ms,
                      why ? ": ignored, " : "", why ? why : "");
         }
     }
@@ -306,58 +336,90 @@ public:
         if (now - read_ms_ >= kReadMs) {
             read_ms_ = now;
             std::string text;
-            const FileStamp ss = stamp_file(kSessionFile, &text);
-            if (ss != session_) {
-                session_ = ss;
+            for (int k = 0; k < kProjections; k++) {
+                Projection &p = p_[k];
+                /* read only when its stamp changed */
+                FileStamp ss = stamp_file(p.session_file);
+                if (ss == p.session)
+                    continue;
+                ss = stamp_file(p.session_file, &text);
+                p.session = ss;
                 LayoutSession s;
                 const char *why = ss.exists ? parse_session(text, &s) : nullptr;
                 if (why)
-                    log_warn("layouts: %s: %s; no layouts", kSessionFile, why);
+                    log_warn("%s: %s: %s; no layouts", p.name, p.session_file, why);
+                /* Android Auto's stream without aapd's areas: the map alone */
+                if (k == kAa && !s.declared)
+                    s = aa_fallback_session(src_crop_);
                 /* never later than now: the wall clock may have gone back
                  * since it was written (the time set after boot) */
-                state_.set_session(s, ss.exists ? std::min(monotonic_ms_of(ss.mtime_ns), now) : -1);
-                log_info("%s", state_.describe().c_str());
+                p.state.set_session(s, ss.exists ? std::min(monotonic_ms_of(ss.mtime_ns), now) : -1);
+                log_info("%s", describe(k).c_str());
             }
-            const FileStamp cs = stamp_file(kCatalogueFile, &text);
+            FileStamp cs = stamp_file(kCatalogueFile);
+            if (cs != catalogue_)
+                cs = stamp_file(kCatalogueFile, &text);
             if (cs != catalogue_) {
                 catalogue_ = cs;
                 std::vector<CatalogueLayout> c;
                 const char *why = cs.exists ? parse_catalogue(text, &c) : nullptr;
                 if (why)
                     log_warn("layouts: %s: %s; the built-in layouts only", kCatalogueFile, why);
-                state_.set_catalogue(c);
+                for (Projection &p : p_)
+                    p.state.set_catalogue(c);
             }
         }
-        state_.set_desired(wanted.empty() ? kMapLayout : wanted);
-        std::string text, err;
-        if (state_.request(now, &text)) {
-            if (write_request(kLayoutRequest, text, &err))
-                log_info("layouts: asked carplay for %s", text.substr(0, text.size() - 1).c_str());
-            else
-                log_warn("layouts: the select request could not be written: %s", err.c_str());
-        }
-        const LayoutServe &s = state_.serve();
-        if (s.n != served_) {
-            served_ = s.n;
-            producer->set_layout(s);
-            log_info("%s", state_.describe().c_str());
+        for (int k = 0; k < kProjections; k++) {
+            Projection &p = p_[k];
+            p.state.set_desired(wanted.empty() ? kMapLayout : wanted);
+            std::string text, err;
+            if (p.state.request(now, &text)) {
+                if (write_request(p.request_file, text, &err))
+                    log_info("%s: asked %s for %s", p.name, p.who, text.substr(0, text.size() - 1).c_str());
+                else
+                    log_warn("%s: the select request could not be written: %s", p.name, err.c_str());
+            }
+            const LayoutServe &s = p.state.serve();
+            if (s.n != p.served) {
+                p.served = s.n;
+                producer->set_layout(s, k);
+                log_info("%s", describe(k).c_str());
+            }
         }
     }
 
-    /* The diagnostics' line. */
+    /* The diagnostics' lines. */
     std::string report(const VideoProducer &producer) const
     {
         const std::string sw = producer.layout_switch();
-        return state_.describe() + (sw.empty() ? std::string() : "; last switch: " + sw) + "\n";
+        return describe(kCarPlay) + "\n" + describe(kAa) + (sw.empty() ? std::string() : "; last switch: " + sw) + "\n";
     }
 
 private:
     static const int64_t kReadMs = 250;
-    LayoutState state_;
+    /* the producer's layout streams */
+    static const int kCarPlay = 0, kAa = 1, kProjections = 2;
+    struct Projection {
+        Projection(const char *n, const char *w, const char *sf, const char *rf, uint32_t map_w, uint32_t map_h)
+            : name(n), who(w), session_file(sf), request_file(rf), state(map_w, map_h)
+        {
+        }
+        const char *name, *who, *session_file, *request_file;
+        LayoutState state;
+        FileStamp session;
+        uint64_t served = 0;
+    };
+    std::string describe(int k) const
+    {
+        std::string d = p_[k].state.describe();
+        return k == kAa ? "aa " + d : d;
+    }
+    Projection p_[kProjections];
+    SourceCrop src_crop_;
+    uid_t aapd_uid_ = (uid_t)-1;
     int fd_ = -1;
     int64_t read_ms_ = -kReadMs;
-    FileStamp session_, catalogue_;
-    uint64_t served_ = 0;
+    FileStamp catalogue_;
 };
 
 int serve(Config cfg)
@@ -505,7 +567,7 @@ int serve(Config cfg)
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
-    Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group);
+    Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group, vc.src_crop);
     KeyframeAsk keyframe_ask;
     uint64_t keyframe_seq = 0;
     bool keyframe_said = false;   /* a request that could not be written, said once an episode */
@@ -546,7 +608,7 @@ int serve(Config cfg)
             p.push_back(pollfd{guidance.hook_fd(), POLLIN, 0});   /* the phone's own guidance */
         const size_t view_at = p.size();
         if (layouts.fd() >= 0)
-            p.push_back(pollfd{layouts.fd(), POLLIN, 0});   /* carplay's view notices */
+            p.push_back(pollfd{layouts.fd(), POLLIN, 0});   /* carplay's and aapd's view notices */
         /* A decoded frame wakes it (the producer's ready fd), and so do the
          * renderer's socket and each scale worker's eventfd; otherwise poll
          * every 250 ms while active or disconnected, and every 1000 ms while
@@ -603,16 +665,16 @@ int serve(Config cfg)
         const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
         /* Whose map it is: the phone whose guidance the navigation shows
          * (guidingProvider: 1 CarPlay, 2 Android Auto); while none or not
-         * known, Android Auto's while its stream is the 1280x720 that
-         * aapd_conf.js plans and CarPlay's alternate screen is not
-         * connected, CarPlay's otherwise. Without a saved choice the card
+         * known, Android Auto's while its stream is the 1280x720 or
+         * 1920x1080 that aapd_conf.js plans and CarPlay's alternate screen
+         * is not connected, CarPlay's otherwise. Without a saved choice the card
          * follows it (turn_card_setting.h). */
         const int provider = guided ? guidance.provider() : -1;
         uint32_t seq_w = 0, seq_h = 0;
         if (provider > 0)
             map_aa = provider == 2;
         else if (producer.sequence(&seq_w, &seq_h))
-            map_aa = alt_state != AltScreen::Connected && seq_w == 1280 && seq_h == 720;
+            map_aa = alt_state != AltScreen::Connected && ((seq_w == 1280 && seq_h == 720) || (seq_w == 1920 && seq_h == 1080));
         if (card.set_android_auto(map_aa)) {
             log_info("turn card: %s, the map %s's and no choice saved", card.name(), map_aa ? "Android Auto" : "CarPlay");
             feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);

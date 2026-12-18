@@ -583,10 +583,12 @@ void VideoProducer::on_decoded(const VideoFrame &f)
     on_frame(f, false, now);
 }
 
-void VideoProducer::set_layout(const LayoutServe &l)
+void VideoProducer::set_layout(const LayoutServe &l, int stream)
 {
+    if (stream < 0 || stream >= Decoder::kLayouts)
+        return;
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    layout_wanted_ = l;
+    layout_wanted_[stream] = l;
     layout_due_ = true;
 }
 
@@ -600,29 +602,34 @@ void VideoProducer::access_unit(const AccessUnit &au)
 {
     if (layout_due_.exchange(false)) {
         std::lock_guard<std::mutex> lock(frame_mutex_);
-        layout_pending_ = layout_wanted_;
-        layout_waiting_ = true;
+        for (int k = 0; k < Decoder::kLayouts; k++)
+            if (layout_wanted_[k].n != layout_pending_[k].n || layout_wanted_[k].crop != layout_pending_[k].crop) {
+                layout_pending_[k] = layout_wanted_[k];
+                layout_waiting_[k] = true;
+            }
     }
-    if (!layout_waiting_)
-        return;
-    const LayoutServe &l = layout_pending_;
-    const SwitchAt at = switch_at(au.idr, au_arrival_ms_, l.notice_ms, LayoutState::kFrameMs);
-    if (at == SwitchAt::Wait)
-        return;
-    layout_waiting_ = false;
-    decoder_.set_layout(l.crop);
-    resumed_ = true;   /* its first picture counts as a change, whatever came before */
-    char line[160];
-    if (l.notice_ms < 0)
-        std::snprintf(line, sizeof line, "%s at once", l.id.empty() ? "none" : l.id.c_str());
-    else
-        std::snprintf(line, sizeof line, "%s at %s %lld ms after its notice", l.id.empty() ? "none" : l.id.c_str(),
-                      at == SwitchAt::Idr ? "an IDR" : "a frame arriving", (long long)(au_arrival_ms_ - l.notice_ms));
-    {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        layout_switch_ = line;
+    for (int k = 0; k < Decoder::kLayouts; k++) {
+        if (!layout_waiting_[k])
+            continue;
+        const LayoutServe &l = layout_pending_[k];
+        const SwitchAt at = switch_at(au.idr, au_arrival_ms_, l.notice_ms, LayoutState::kFrameMs);
+        if (at == SwitchAt::Wait)
+            continue;
+        layout_waiting_[k] = false;
+        decoder_.set_layout(l.crop, k);
+        resumed_ = true;   /* its first picture counts as a change, whatever came before */
+        char line[160];
+        if (l.notice_ms < 0)
+            std::snprintf(line, sizeof line, "%s at once", l.id.empty() ? "none" : l.id.c_str());
+        else
+            std::snprintf(line, sizeof line, "%s at %s %lld ms after its notice", l.id.empty() ? "none" : l.id.c_str(),
+                          at == SwitchAt::Idr ? "an IDR" : "a frame arriving", (long long)(au_arrival_ms_ - l.notice_ms));
+        {
+            std::lock_guard<std::mutex> lock(frame_mutex_);
+            layout_switch_ = line;
+        }
+        queue_log(false, std::string("waze: layout ") + line);
     }
-    queue_log(false, std::string("waze: layout ") + line);
 }
 
 void VideoProducer::pass_part()

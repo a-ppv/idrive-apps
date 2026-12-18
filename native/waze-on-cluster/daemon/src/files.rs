@@ -308,10 +308,10 @@ pub fn inmem_target(name: &str) -> InmemTarget {
     }
 }
 
-/// readRecord: v 1, 2, 3, 4 or 5
+/// readRecord: v 1, 2, 3, 4, 5 or 6
 pub fn inmem_read_record(name: &str) -> Option<Json> {
     let r = Json::parse(&utf8(&read_file(&inmem_target(name).record).ok()?))?;
-    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0) || r.get("v").num_is(5.0)) {
+    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0) || r.get("v").num_is(5.0) || r.get("v").num_is(6.0)) {
         return None;
     }
     Some(r)
@@ -634,7 +634,7 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
     if lines.pop() != Some("") || lines.first() != Some(&"wocplan 1") {
         return None;
     }
-    let (mut ended, mut id, mut edits, mut view, mut lay) = (false, false, Vec::new(), false, false);
+    let (mut ended, mut id, mut edits, mut view, mut lay, mut aa) = (false, false, Vec::new(), false, false, false);
     let hex = |s: &str| !s.is_empty() && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
     for l in &lines[1..] {
         let f: Vec<&str> = l.split(' ').collect();
@@ -651,6 +651,9 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
             // inmem.js parsePlan: one cp-layouts line, its three paths, the
             // library's build-id and LAYOUTS_NUMS numbers in hex
             ("cp-layouts", 32) if !lay && f[1..4].iter().all(|x| x.starts_with('/')) && f[4..].iter().all(|x| hex(x)) => lay = true,
+            // inmem.js parsePlan: one aa-layouts line, its three paths, the
+            // library's build-id and AA_LAYOUTS_NUMS numbers of 1 to 40 hex digits
+            ("aa-layouts", 31) if !aa && f[1..4].iter().all(|x| x.starts_with('/')) && f[4..].iter().all(|x| x.len() <= 40 && hex(x)) => aa = true,
             ("end", 2) => {
                 if js_number_of(f[1]) != edits.len() as f64 {
                     return None;
@@ -765,6 +768,23 @@ mod tests {
             format!("{}{}{}end 1\n", head, lay, lay),
             format!("{}{}end 1\n", head, lay.replace("/run/l ", "run/l ")),
             format!("{}{}end 1\n", head, lay.replace("7eaabb0f", "7eXX")),
+            format!("{}{}end 1\n", head, lay.replace(" 1f\n", "\n")),
+        ] {
+            assert!(plan_edits(&bad).is_none(), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn a_plan_with_an_aa_layouts_line_reads_as_its_edits() {
+        let head = "wocplan 1\nbuild-id 01\nedit e 10 00 01\n";
+        let nums = std::iter::repeat("1f").take(26).collect::<Vec<_>>().join(" ");
+        let lay = format!("aa-layouts /var/opt/l /run/l /run/v.sock 523deb44 {}\n", nums);
+        let edits = plan_edits(&format!("{}{}end 1\n", head, lay)).expect("a plan with the line");
+        assert_eq!(edits.len(), 1);
+        for bad in [
+            format!("{}{}{}end 1\n", head, lay, lay),
+            format!("{}{}end 1\n", head, lay.replace("/run/l ", "run/l ")),
+            format!("{}{}end 1\n", head, lay.replace("523deb44", "52XX")),
             format!("{}{}end 1\n", head, lay.replace(" 1f\n", "\n")),
         ] {
             assert!(plan_edits(&bad).is_none(), "{}", bad);
