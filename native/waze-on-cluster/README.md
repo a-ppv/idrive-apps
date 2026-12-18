@@ -358,8 +358,9 @@ its map for that shape, not a cut-out of the 1088x480 one.
 
 **Declaring layouts.** An installed app or tool declares its layouts in
 `cluster-map-layouts.json`: an app beside its `package.json` (in its package
-tree, `apps/<id>/package/`), a tool in its installed version folder (a
-`files` entry of its `component.json` with `"path":
+tree, `apps/<id>/package/`, and listed in that `package.json`'s `files`,
+which is all its OAP package holds), a tool in its installed version folder
+(a `files` entry of its `component.json` with `"path":
 "cluster-map-layouts.json"`):
 
 ```json

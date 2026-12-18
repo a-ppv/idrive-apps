@@ -443,6 +443,22 @@ test('an app\'s staged tree has no version in its folder name', () => {
     assert.throws(() => components(root), /without a version in its name/);
 });
 
+test('an app\'s cluster-map-layouts.json must be in its package.json files', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const dir = path.join(root, 'apps', 'robertn_x');
+    fs.mkdirSync(path.join(dir, 'package'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'native'));
+    fs.writeFileSync(path.join(dir, 'release.json'), '{ "build": "true" }');
+    fs.writeFileSync(path.join(dir, 'package', 'cluster-map-layouts.json'), '{ "version": 1, "layouts": [] }');
+    const pkg = (files) => fs.writeFileSync(path.join(dir, 'package', 'package.json'),
+        JSON.stringify({ name: 'robertn_x', version: '1.0.0', mguLocalOnly: true, files: files }));
+    pkg(['package.json']);
+    assert.throws(() => components(root), /"files" lacks cluster-map-layouts.json/);
+    pkg(['package.json', 'cluster-map-layouts.json']);
+    /* past the check: the next one wants the app's RHMI title */
+    assert.throws(() => components(root), (e) => !/cluster-map-layouts/.test(e.message));
+});
+
 test('unmetRequires: same-repo requirements must be met; external catalog components like mgu-deploy are allowed', () => {
     const known = ['robertn_waze_cluster', 'waze-on-cluster', 'cluster-render'];
     const current = new Map([

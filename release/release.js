@@ -183,6 +183,12 @@ function components(root = REPO) {
         if (pkg.mguLocalOnly !== true) {
             throw new Error(`apps/${id}: ${tree}/package.json lacks "mguLocalOnly": true`);
         }
+        // the OAP package holds only files[]: a map layouts file left out of
+        // it never reaches the head unit (waze-on-cluster README.md, "Map layouts")
+        if (fs.existsSync(path.join(stagedDir, 'cluster-map-layouts.json')) &&
+            !(Array.isArray(pkg.files) && pkg.files.indexOf('cluster-map-layouts.json') >= 0)) {
+            throw new Error(`apps/${id}: ${tree}/package.json "files" lacks cluster-map-layouts.json`);
+        }
         if (!id.startsWith(APP_ID_PREFIX) && UNPREFIXED_APP_IDS.indexOf(id) < 0) {
             throw new Error(`apps/${id}: a new app id starts with ${APP_ID_PREFIX} (release/README.md)`);
         }
