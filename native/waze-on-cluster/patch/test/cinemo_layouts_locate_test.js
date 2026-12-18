@@ -47,7 +47,6 @@ function hexFacts(f) { var o = {}; L.FACTS.forEach(function (k) { if (f && k in 
 function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 
 ok('a file that is not an ELF is refused', !L.lib(Buffer.from('not an elf')).ok);
-ok('an unknown check name throws', (function () { try { L.lib(Buffer.alloc(0), { off: ['nope'] }); return false; } catch (e) { return true; } })());
 ok('the facts are the plan line\'s 19', L.FACTS.length === 19);
 
 var SRC = process.env.CINEMO_CP_LIB || '';

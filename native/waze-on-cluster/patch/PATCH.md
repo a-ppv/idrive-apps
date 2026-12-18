@@ -1410,13 +1410,14 @@ code that copies the structs, no list of builds deciding it:
 | `UpdateViewArea` (slot 31, `0x1c180`) | `(uuid, durationMs, index, adjacent, count)`; `0` done, `0xd` no session (`0xa8950`) |
 
 The library of carplay 23.12.3 (`92b581bb…`) has the same structs; carplay
-23.12.3 itself has no plan. Each check has a name, and
-`cinemo_layouts_locate_test.js` shows a changed library each one refuses.
-Without the line (another size, the mid panel, the library missing or not
-located: why in the plan's summary, `layouts`) the plan is the one before and
-the cluster keeps its one area. A plan with the line is record v 5 (with or
-without a `cp-view` line), which releases before 0.18.0 do not read: their
-library would refuse the line, and with it the whole plan. The library is not one of the record's inputs:
+23.12.3 itself has no plan. `cinemo_layouts_locate_test.js` locates both
+libraries and shows copies of 22.28.3's changed where a fact is read
+refused. Without the line (another size, the mid panel, the library missing
+or not located: why in the plan's summary, `layouts`) the plan has no
+`cp-layouts` line, and the cluster keeps its one area. A plan with the line
+is record v 5 (with or without a `cp-view` line), which releases before
+0.18.0 do not read: their library would refuse the line, and with it the
+whole plan. The library is not one of the record's inputs:
 a firmware update that replaced it but not carplay leaves a line naming the
 old build, which the hook then leaves alone.
 
@@ -1454,12 +1455,23 @@ is used unless the library loaded is the build the line names.
   <result>` to `layouts/carplay.active` (`-1`: no such area declared). `0xd`
   is tried once more when the next session starts. With no session, the
   areas go to Cinemo again (carplay's last info) when what is wanted
-  changes: the catalogue, the render's socket, a refusal.
+  changes: the catalogue, the render's socket, a refusal. Cinemo calls
+  fnFinalize before it sets the session's state back, so a `0xd` then is
+  tried again every 250 ms, 20 times at most. carplay handing Cinemo its
+  info while a session runs keeps that session's areas.
 - A refusal: a session that ends within 30 s with no cluster view notice,
   twice within 2 minutes. Refused with the catalogue's layouts, the next
   sessions get the built-ins until the catalogue changes; refused with the
   built-ins, carplay's one area for the rest of its run. Nothing is retried
   in a loop.
+
+`woc/panel`'s safe area is the whole panel on every build. With the map
+alone (Edit 6) the safe area only places the car arrow, which a whole-frame
+safe area puts in the frame's middle in Apple Maps, Google Maps and Waze,
+where an app showing the whole cluster wants it; without Edit 6 the phone
+keeps its cluster page's UI inside the safe area, which such an app shows
+uncovered. `woc/map` keeps Edit 4's safe area ("Safe area" above), fitted
+to the part of the map the cluster leaves visible.
 
 **The catalogue** (`/var/opt/waze-on-cluster/layouts`, patchd's):
 `woclayouts 1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h>
@@ -1486,10 +1498,10 @@ connects with stay the limit.
 Each line on stderr (carplay's journal) starts `wocpatch: layouts:`: `on:`
 with the three slots, the areas declared and for which cluster uuid, each
 `UpdateViewArea` (its first three, a change of result, then every 20th),
-refusals, and why the layouts are off. The hook has not run with a phone
-yet: `make test-preload` runs it against stand-ins of carplay, Cinemo's
-CarPlay library (22.28.3's structs) and glib's main loop, and mgu-emulator
-runs it in the car's carplay with no phone.
+refusals, why the layouts are off and, when no display has the plan's
+geometry, each display carplay describes. `make test-preload` runs the hook
+against stand-ins of carplay, Cinemo's CarPlay library (22.28.3's structs,
+its session callbacks in Cinemo's order) and glib's main loop.
 
 ### Android Auto in memory
 

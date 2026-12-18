@@ -490,6 +490,15 @@ case "$out" in *"sir 1 areas 2"*) ! grep -q 'no cluster picture' "$W/err" && ok 
 out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:cat=$CAT" "400:ev=f")
 case "$out" in *"sir 2 areas 4"*) ok "layouts: a catalogue written during a session declared when it ends";; *) bad "layouts during session: '$out' $(cat "$W/err")";; esac
 
+out=$(lrun "$W/pl" 1200 "100:ev=i" "200:cat=$CAT" "300:ev=F")
+case "$out" in *"sir 2 areas 4"*) grep -q 'Cinemo is busy with a session (0xd): the areas again in 250 ms' "$W/err" \
+    && ok "layouts: a session ending before it started, Cinemo still busy (0xd) at its end: the areas again a moment later" || bad "layouts busy stderr: $(cat "$W/err")";;
+    *) bad "layouts busy: '$out' $(cat "$W/err")";; esac
+out=$(export WOC_TEST_LAY=nouva; lrun "$W/pl" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480"*) grep -q 'layouts: off: carplay.s ICinemoCarPlay does not check (not one slot each for SetInitialInfoResponse' "$W/err" \
+    && grep -q 'keyframe: on:' "$W/err" && grep -q '^off carplay' "$LW/run/carplay.session" \
+    && ok "layouts: no UpdateViewArea slot: off, said, the keyframe request on" || bad "layouts nouva stderr: $(cat "$W/err" "$LW/run/carplay.session")";;
+    *) bad "layouts nouva: '$out' $(cat "$W/err")";; esac
 lplan "$W/plx" 0000000000000000000000000000000000000000
 out=$(lrun "$W/plx" 300)
 case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480"*) grep -q 'layouts: off: libNmeCarPlay is not the build the plan was made for' "$W/err" \

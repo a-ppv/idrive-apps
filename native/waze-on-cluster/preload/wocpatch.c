@@ -1435,7 +1435,7 @@ static int kf_force = -1, kf_show = -1;   /* the slots, set by kf_obj_ok */
 /* the layouts' (below), which kf_obj_ok and woc_create_cp share */
 static int lay_on;                /* set once by the constructor */
 static void __attribute__((format(printf, 1, 2))) lay_off_once(const char *fmt, ...);
-static int lay_take(void **vt);
+static int lay_take(void);
 static void lay_hooked(void *obj);
 static int lay_sir_call(void *self, void *info);
 static int lay_cb_call(void *self, void *ctx, const void *cb);
@@ -1453,20 +1453,24 @@ static unsigned kf_calls;
 static int kf_lock;
 static char kf_show_url[KF_STR], kf_show_uuid[KF_STR], kf_uuid[KF_STR], kf_url[KF_STR];
 
-static void __attribute__((format(printf, 1, 2))) kf_say(const char *fmt, ...) {
+/* One line on stderr: "wocpatch: <what>: " and the text. */
+static void vsay(const char *what, const char *fmt, va_list ap) {
     char line[400];
-    const int l = snprintf(line, sizeof line, "wocpatch: keyframe: ");
+    const int l = snprintf(line, sizeof line, "wocpatch: %s: ", what);
     const size_t cap = sizeof line - (size_t)l - 1;   /* one byte kept for the newline */
-    va_list ap;
-    va_start(ap, fmt);
     int m = vsnprintf(line + l, cap, fmt, ap);
-    va_end(ap);
     if (m < 0) return;
     size_t n = (size_t)l + ((size_t)m < cap ? (size_t)m : cap - 1);
     line[n++] = '\n';
     int saved = errno;
     (void)!write(2, line, n);
     errno = saved;
+}
+static void __attribute__((format(printf, 1, 2))) kf_say(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsay("keyframe", fmt, ap);
+    va_end(ap);
 }
 
 static long kf_now(void) {
@@ -1629,7 +1633,7 @@ static const char *lay_slot_why = "";
 static struct kf_lib cp_lib;      /* the library of the object's class */
 
 /* The slot loading the log text `text` (len bytes) once, in lib, among the n
- * slots s: its index, or -1 (why in *why), -2 when code cannot be read. */
+ * slots s: its index, or -1, or -2 when code cannot be read. */
 static int cp_slot(void *const *s, int n, const struct kf_lib *lib, const char *text, size_t len) {
     uintptr_t t = kf_text_in(lib, text, len);
     return t ? kf_slot_of(s, n, lib, t) : -1;
@@ -1835,7 +1839,11 @@ static void kf_watch_start(void) {
  *     <run>/carplay.active (-1: not called, no such area). A result of 0xd
  *     (no session) is tried once more when a session starts. With no
  *     session, the areas are handed Cinemo again (carplay's last info) when
- *     what is wanted changes: the catalogue file, the gate, or a refusal;
+ *     what is wanted changes: the catalogue file, the gate, or a refusal
+ *     (Cinemo still busy, 0xd, as it calls fnFinalize before it sets the
+ *     session's state back: again every LAY_BUSY_MS, LAY_BUSY_TRIES times at
+ *     most). carplay handing Cinemo its info during a session keeps the
+ *     session's areas;
  *   - a refusal: a session that ends within LAY_SHORT_MS of its start with
  *     no cluster view notice, twice within LAY_WINDOW_MS. Refused with the
  *     catalogue's layouts, the next sessions get the built-ins only until the
@@ -1863,11 +1871,13 @@ enum { LG_W, LG_H, LG_MMW, LG_MMH, LG_SW, LG_SH, LG_SX, LG_SY };
 #define LAY_SHORT_MS 30000
 #define LAY_WINDOW_MS 120000
 #define LAY_RETRY_MS 2000
-#define LAY_ID_MAX 96
+#define LAY_BUSY_MS 250
+#define LAY_BUSY_TRIES 20
+#define LAY_ID_MAX 100        /* an id: 63 + 1 + 32 characters and its NUL */
 
 typedef int (*lay_sir_fn)(void *, void *);
 typedef int (*lay_cbs_fn)(void *, void *, const void *);
-typedef int (*lay_uva_fn)(void *, const char *, unsigned, unsigned, const uint32_t *, unsigned);
+typedef int (*lay_uva_fn)(void *, const char *, unsigned, unsigned, const uint32_t *, size_t);
 typedef long (*lay_fn6)(long, long, long, long, long, long);
 
 static struct layouts_plan lp;            /* set once by the constructor */
@@ -1905,19 +1915,10 @@ static unsigned lay_calls;
 static int lay_last_r, said_lay_write;
 
 static void __attribute__((format(printf, 1, 2))) lay_say(const char *fmt, ...) {
-    char line[400];
-    const int l = snprintf(line, sizeof line, "wocpatch: layouts: ");
-    const size_t cap = sizeof line - (size_t)l - 1;
     va_list ap;
     va_start(ap, fmt);
-    int m = vsnprintf(line + l, cap, fmt, ap);
+    vsay("layouts", fmt, ap);
     va_end(ap);
-    if (m < 0) return;
-    size_t n = (size_t)l + ((size_t)m < cap ? (size_t)m : cap - 1);
-    line[n++] = '\n';
-    int saved = errno;
-    (void)!write(2, line, n);
-    errno = saved;
 }
 
 /* A cp-layouts line's fields after its kind: 0, or -1 when one is missing,
@@ -2031,8 +2032,6 @@ static void lay_off_once(const char *fmt, ...) {
     lay_say("off: %s%s", why, lay_n ? " (the areas declared stay until carplay hands Cinemo its info again)" : "");
     if (!lay_n) lay_session_file(why);
 }
-
-static long lay_now(void) { return kf_now(); }
 
 /* ---- the catalogue -------------------------------------------------------- */
 
@@ -2172,6 +2171,20 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     return t;
 }
 
+/* The areas declared, copied (carplay handing Cinemo its info again while a
+ * session runs keeps the session's areas). */
+static struct lay_area *lay_copy(int *n, int *kind, char *gen, size_t gcap) {
+    struct lay_area *t = calloc((size_t)lay_n, sizeof *t);
+    for (int i = 0; t && i < lay_n; i++) {
+        t[i] = lay_tab[i];
+        if (!(t[i].ids = strdup(lay_tab[i].ids))) { lay_free(t, i); return NULL; }
+    }
+    *n = lay_n;
+    *kind = lay_kind;
+    snprintf(gen, gcap, "%s", lay_gen);
+    return t;
+}
+
 /* ---- the cluster display ---------------------------------------------------- */
 
 static uint32_t lay_u32(const unsigned char *b, uint32_t at) { uint32_t v; memcpy(&v, b + at, sizeof v); return v; }
@@ -2213,7 +2226,7 @@ static int lay_cluster(void *info, unsigned char **out, int *n, int *at, char *u
         if (area) sp = lay_u64(head, f[LF_ASAFE]);
         int safe = area && sp && !(sp & 3) && safe_copy(sa, (const void *)(uintptr_t)sp, sizeof sa) == 0;
         int named = kf_take(u, (const char *)(uintptr_t)lay_u64(e, f[LF_UUID])) == 0 && kf_uuid_shaped(u);
-        snprintf(seen[i], sizeof seen[i], "%s %ux%u %ux%u mm, %lu areas%s, safe %ux%u+%u+%u, %lu adjacent", named ? u : "(no uuid)",
+        snprintf(seen[i], sizeof seen[i], "%.40s %ux%u %ux%u mm, %lu areas%s, safe %ux%u+%u+%u, %lu adjacent", named ? u : "(no uuid)",
                  lay_u32(e, f[LF_PX] + 4), lay_u32(e, f[LF_PX]), lay_u32(e, f[LF_MM] + 4), lay_u32(e, f[LF_MM]), (unsigned long)an,
                  area && (lay_u32(head, 0) != g[LG_W] || lay_u32(head, 4) != g[LG_H] || lay_u32(head, 8) || lay_u32(head, 12)) ? " (another size)" : "",
                  sa[0], sa[1], sa[2], sa[3], (unsigned long)jn);
@@ -2267,7 +2280,7 @@ static int lay_writable(const void *a) {
 /* Whether the render's view notice socket takes a datagram (the gate). */
 static int lay_gate(char *why, size_t wcap) {
     char m[40];
-    int l = snprintf(m, sizeof m, "probe %ld", lay_now()), saved = errno;
+    int l = snprintf(m, sizeof m, "probe %ld", kf_now()), saved = errno;
     ssize_t r = sendto(lay_view_fd, m, (size_t)l, MSG_DONTWAIT | MSG_NOSIGNAL, (const struct sockaddr *)&lay_view_addr, lay_view_len);
     int ok = r == l || (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS));
     if (!ok) snprintf(why, wcap, "%s takes no view notice (%s): the render is older or not running", lp.view, strerror(errno));
@@ -2279,6 +2292,25 @@ static void lay_set_uuid(const char *u) {
     lock(&lay_lock);
     snprintf(lay_uuid, sizeof lay_uuid, "%s", u);
     unlock(&lay_lock);
+}
+
+/* Cinemo still busy with a session that ended (it calls fnFinalize before
+ * it sets the session state back): the areas again in LAY_BUSY_MS, at most
+ * LAY_BUSY_TRIES times in a row. */
+static int lay_busy_tries, lay_busy_armed;
+static void lay_settle(void);
+static int lay_busy_again(void *data) {
+    (void)data;
+    lay_busy_armed = 0;
+    lay_settle();
+    return 0;
+}
+static void lay_busy(void) {
+    if (lay_busy_armed) return;
+    if (lay_busy_tries > LAY_BUSY_TRIES) return;
+    if (++lay_busy_tries > LAY_BUSY_TRIES) { lay_say("Cinemo stayed busy (0xd): the areas wait for the next session's end"); return; }
+    if (lay_busy_tries == 1) lay_say("Cinemo is busy with a session (0xd): the areas again in %d ms", LAY_BUSY_MS);
+    lay_busy_armed = kf_g_timeout(LAY_BUSY_MS, lay_busy_again, NULL) != 0;
 }
 
 /* Hands Cinemo carplay's info, with the layouts' areas where they are on
@@ -2296,7 +2328,8 @@ static int lay_declare(void *self, void *info, int ours) {
     else if (lay_builtins_refused) snprintf(why, sizeof why, "the phone refused the built-in layouts: carplay's one area");
     else if (!__atomic_load_n(&lay_cb_hooked, __ATOMIC_ACQUIRE)) snprintf(why, sizeof why, "the session callbacks are not hooked");
     else if (!lay_writable((char *)info + lp.f[LF_DISPLAYS])) snprintf(why, sizeof why, "carplay's info is not writable memory");
-    else if (lay_gate(why, sizeof why) && lay_cluster(info, &disp, &nd, &at, uuid, why, sizeof why) == 0 && !(t = lay_build(&n, &kind, gen, sizeof gen)))
+    else if (lay_gate(why, sizeof why) && lay_cluster(info, &disp, &nd, &at, uuid, why, sizeof why) == 0 &&
+             !(t = lay_session && lay_n ? lay_copy(&n, &kind, gen, sizeof gen) : lay_build(&n, &kind, gen, sizeof gen)))
         snprintf(why, sizeof why, "no memory for the areas");
     if (!t) {
         static char said[240];
@@ -2357,7 +2390,7 @@ static int lay_declare(void *self, void *info, int ours) {
         lay_free(t, n);
         /* busy with a session (0xd): Cinemo keeps what it had; ours wait
          * for the session's end, carplay's own call gets carplay's info */
-        if (r == 0xd && ours) { lay_say("Cinemo is busy with a session (0xd): the areas wait for its end"); return r; }
+        if (r == 0xd && ours) { lay_busy(); return r; }
         int rr = sir(self, info);
         if (r == 0xd && rr != 0) { lay_say("Cinemo is busy with a session (0xd): carplay's info gave 0x%x", (unsigned)rr); return rr; }
         if (r != 0xd) lay_cinemo_refused = 1;
@@ -2378,13 +2411,19 @@ static int lay_declare(void *self, void *info, int ours) {
     lay_kind = kind;
     snprintf(lay_gen, sizeof lay_gen, "%s", gen);
     lay_set_uuid(uuid);
+    lay_busy_tries = 0;
     lay_say("%d areas declared for the cluster %s (%s), 1920x720", n, uuid, kind == 2 ? gen : "the built-ins");
     lay_session_file("");
     return 0;
 }
 
-/* SetInitialInfoResponse, as carplay calls it. */
+/* SetInitialInfoResponse, as carplay calls it (on its main thread, where
+ * the main loop's work runs too). */
 static int lay_sir_call(void *self, void *info) {
+    if (syscall(SYS_gettid) != (long)getpid()) {
+        lay_off_once("carplay hands Cinemo its info off its main thread");
+        return ((lay_sir_fn)orig_of(*(void ***)self)[lay_slot_sir])(self, info);
+    }
     lay_self = self;
     lay_info = info;
     return lay_declare(self, info, 0);
@@ -2416,7 +2455,7 @@ static long lay_on_view(long a, long b, long c, long d, long e, long f) {
         unlock(&lay_lock);
         if (mine) {
             char m[96];
-            int l = snprintf(m, sizeof m, "view %u %u %u %u %ld", (unsigned)c, (unsigned)d, (unsigned)e, (unsigned)f, lay_now()), saved = errno;
+            int l = snprintf(m, sizeof m, "view %u %u %u %u %ld", (unsigned)c, (unsigned)d, (unsigned)e, (unsigned)f, kf_now()), saved = errno;
             (void)sendto(lay_view_fd, m, (size_t)l, MSG_DONTWAIT | MSG_NOSIGNAL, (const struct sockaddr *)&lay_view_addr, lay_view_len);
             errno = saved;
             lay_event('v');
@@ -2527,10 +2566,10 @@ static void lay_settle(void) {
 static void lay_events(const char *b, ssize_t n) {
     int settle = 0;
     for (ssize_t i = 0; i < n; i++) {
-        long now = lay_now();
+        long now = kf_now();
         switch (b[i]) {
         case 'c': settle = 1; break;
-        case 'i': lay_session = 1; lay_t0 = now; lay_saw = 0; break;
+        case 'i': lay_session = 1; lay_t0 = now; lay_saw = 0; lay_busy_tries = 0; break;
         case 's':
             if (!lay_session) { lay_session = 1; lay_t0 = now; lay_saw = 0; }
             if (lay_pending) lay_select(lay_pend_seq, lay_pend_index);
@@ -2654,8 +2693,7 @@ static int lay_ev_io(void *chan, int cond, void *data) {
 }
 
 /* The object's library is the plan line's build. */
-static int lay_take(void **vt) {
-    (void)vt;
+static int lay_take(void) {
     const unsigned char *id;
     size_t idlen;
     struct image img = { cp_lib.base, cp_lib.phdr, cp_lib.phnum, cp_lib.phdr != NULL };
@@ -2668,7 +2706,9 @@ static int lay_take(void **vt) {
 
 /* The object hooked: its main-loop watches. */
 static void lay_hooked(void *obj) {
+    static int once;
     __atomic_store_n(&lay_obj, obj, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&once, 1, __ATOMIC_ACQ_REL)) return;   /* the watches are the first object's */
     lay_ino = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     void *c1 = lay_ino >= 0 ? kf_g_chan(lay_ino) : NULL, *c2 = kf_g_chan(lay_ev[0]);
     if (!c1 || !c2 || !kf_g_watch(c1, KF_IO_IN | KF_IO_ERR | KF_IO_HUP, lay_io, NULL) || !kf_g_watch(c2, KF_IO_IN | KF_IO_ERR | KF_IO_HUP, lay_ev_io, NULL)) {
@@ -2695,7 +2735,7 @@ static void lay_init(const struct layouts_plan *v) {
     else if (len >= sizeof lay_view_addr.sun_path) off = "the view socket's path does not fit";
     else if (pipe2(lay_ev, O_CLOEXEC | O_NONBLOCK) != 0) off = "no pipe for the session events";
     else if ((lay_view_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0)) < 0) off = "no socket";
-    if (off) { lay_say("off: %s", off); return; }
+    if (off) { lay_say("off: %s", off); lay_session_file(off); return; }
     lay_view_addr.sun_family = AF_UNIX;
     memcpy(lay_view_addr.sun_path, lp.view, len + 1);
     lay_view_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1);
@@ -2715,9 +2755,10 @@ static void cp_hook(void *obj) {
         return;
     }
     /* each hook's slots, where it is on and found; one copy of the vtable */
-    int repl[4], nrepl = 0, kf_hook = kf && kf_force >= 0 && kf_show >= 0, lay_hook = lay && lay_slot_sir >= 0 && lay_take(vt);
+    int repl[4], nrepl = 0, kf_hook = kf && kf_force >= 0 && kf_show >= 0, lay_hook = lay && lay_slot_sir >= 0 && lay_take();
     void *fns[4];
     if (kf && !kf_hook && !__atomic_exchange_n(&said_kf_obj, 1, __ATOMIC_ACQ_REL)) kf_say("carplay's ICinemoCarPlay does not check (%s): off", kf_why);
+    if (lay && lay_slot_sir < 0) lay_off_once("carplay's ICinemoCarPlay does not check (%s)", lay_slot_why);
     if (kf_hook) { repl[nrepl] = kf_force; fns[nrepl++] = (void *)kf_force_call; repl[nrepl] = kf_show; fns[nrepl++] = (void *)kf_show_call; }
     if (lay_hook) {
         repl[nrepl] = lay_slot_sir; fns[nrepl++] = (void *)lay_sir_call;

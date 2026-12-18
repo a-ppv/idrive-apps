@@ -23,16 +23,19 @@
  *                                     has started
  *
  * every other slot returning -1. WOC_TEST_LAY=other: another class with
- * the same vtable. test_lay_event plays Cinemo's session on a thread of its
+ * the same vtable; nouva: no UpdateViewArea. test_lay_event plays Cinemo's session on a thread of its
  * own, calling the callbacks it was given: 'i' fnInitialize, 's'
  * fnSessionStarted, 'v' fnVideoSetViewArea(ctx, uuid, 1920, 720, 0, 0)
- * with the cluster's uuid ('o': another uuid), 'f' fnFinalize.
+ * with the cluster's uuid ('o': another uuid), 'f' fnFinalize and then
+ * the session's state back, as Cinemo orders them ('F': the state back
+ * 400 ms after, not waited for).
  * test_lay_got reads what it was handed. */
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "rtti.h"
 
@@ -114,7 +117,7 @@ static int set_info(void *self, void *info) {
     return 0;
 }
 
-static int update_view_area(void *self, const char *uuid, unsigned ms, unsigned index, const uint32_t *adj, unsigned n) {
+static int update_view_area(void *self, const char *uuid, unsigned ms, unsigned index, const uint32_t *adj, size_t n) {
     (void)self;
     (void)ms;
     note("[0x%p]->UpdateViewArea()");
@@ -139,7 +142,7 @@ EXPORT int CinemoCreateCarPlay(void **out) {
         vtable[2 + 11] = (void *)show;
         vtable[2 + 21] = (void *)set_callbacks;
         vtable[2 + 22] = (void *)set_info;
-        vtable[2 + 31] = (void *)update_view_area;
+        vtable[2 + 31] = kind && strcmp(kind, "nouva") == 0 ? (void *)slot_n : (void *)update_view_area;
     }
     void **obj = calloc(1, 0x80);
     if (!obj) return -1;
@@ -159,14 +162,19 @@ static void *session(void *arg) {
     if (ev == 'v' || ev == 'o') {
         if ((f = cb_at(0xa8))) f((long)cb_ctx, (long)(ev == 'v' ? UUID : "13997179-6b5c-4b0c-b182-4de0b4b3ff43"), 1920, 720, 0, 0);
     }
-    if (ev == 'f') { state = 0; if ((f = cb_at(8))) f((long)cb_ctx, 0, 0, 0, 0, 0); }
+    /* as Cinemo: fnFinalize, then the state back ('F': 400 ms later) */
+    if (ev == 'f' || ev == 'F') { if ((f = cb_at(8))) f((long)cb_ctx, 0, 0, 0, 0, 0); }
+    if (ev == 'F') usleep(400000);
+    if (ev == 'f' || ev == 'F') state = 0;
     return NULL;
 }
 
-/* One session event, on a thread of Cinemo's. */
+/* One session event, on a thread of Cinemo's ('F' not waited for). */
 EXPORT void test_lay_event(char ev) {
     pthread_t t;
-    if (pthread_create(&t, NULL, session, (void *)(intptr_t)ev) == 0) pthread_join(t, NULL);
+    if (pthread_create(&t, NULL, session, (void *)(intptr_t)ev) != 0) return;
+    if (ev == 'F') pthread_detach(t);
+    else pthread_join(t, NULL);
 }
 
 /* What SetInitialInfoResponse and UpdateViewArea got, as one line. */

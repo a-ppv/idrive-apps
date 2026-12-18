@@ -52,18 +52,11 @@
  *             finds the slot by it, as it finds SetInitialInfoResponse's and
  *             SetCallbacks').
  *
- * lib(buf, { off: [check names] }) -> { ok, reason, buildId, facts };
- * each check has a name (CHECKS), and `off` skips those for the mutation
- * test. Node 8 on the unit, no dependencies. */
+ * lib(buf) -> { ok, reason, buildId, facts }. Node 8 on the unit, no dependencies. */
 'use strict';
 
 var E = require('./carplay_locate.js').elf;
 var X86 = require('./x86_flow.js');
-
-var CHECKS = ['texts', 'sir-impl', 'copy-once', 'copy-info', 'copy-displays', 'copy-stride', 'copy-areas', 'copy-area', 'copy-safe',
-    'copy-adj', 'copy-init', 'copy-uuid', 'copy-sizes', 'cb-impl', 'cb-names', 'cb-copy'];
-var off = {};
-function on(name) { return !off[name]; }
 
 /* The order the plan line carries the facts in (carplay_patch.js, wocpatch.c). */
 var FACTS = ['displays', 'ndisplays', 'dstride', 'uuid', 'px', 'mm', 'areas', 'nareas', 'astride', 'asafe', 'atrans', 'init', 'adj', 'nadj',
@@ -150,7 +143,7 @@ function fail(out, why) { out.reason = why; return out; }
 /* The implementation a public method calls: the one call target right
  * after `add rdi,imm8` in the one function loading the method's log text.
  * { pub, impl } (file offsets) or { err }. */
-function implOf(im, name, check) {
+function implOf(im, name) {
     var t = texts(im.buf, '[0x%p]->' + name + '(');
     if (t.length !== 1) return { err: name + ': its log text found ' + t.length + ' times' };
     var fs = funcsLoading(im, t);
@@ -164,7 +157,7 @@ function implOf(im, name, check) {
             if (f && f.off === c.to && to.indexOf(c.to) < 0) to.push(c.to);
         }
     });
-    if (to.length !== 1 && (on(check) || !to.length)) return { err: name + ': ' + to.length + ' implementations called after add rdi' };
+    if (to.length !== 1) return { err: name + ': ' + to.length + ' implementations called after add rdi' };
     return { pub: fs[0].off, impl: to[0] };
 }
 
@@ -194,7 +187,7 @@ function copyFacts(im, fn) {
         var r = displayLoop(ins, k, info);
         if (r.facts) found.push(r.facts); else if (r.near) why = why || r.err;
     });
-    if (found.length !== 1 && (on('copy-displays') || !found.length))
+    if (found.length !== 1)
         return { err: found.length ? 'the info\'s copy: ' + found.length + ' display loops' : why || 'the info\'s copy: no display loop' };
     return { facts: found[0] };
 }
@@ -214,7 +207,7 @@ function displayLoop(ins, k0, info) {
     }
     if (stride === null || ndisplays === null || stride <= 0) return { err: 'no stride and count closing its loop' };
     var body = ins.slice(k0, endAt), f = { displays: a.disp, ndisplays: ndisplays, dstride: stride };
-    if (ndisplays !== a.disp + 8 && on('copy-stride')) return { err: 'the info\'s copy: the display count not after the displays', near: true };
+    if (ndisplays !== a.disp + 8) return { err: 'the display count not after the displays' };
     function reads(base, w) { return body.filter(function (x) { return x.op === 0x8b && x.W === w && mem(x, base); }); }
 
     /* the areas: mov rA,rI ; shl rA,k ; add rA,[rD+areas] ; cmp [rD+nareas],rI */
@@ -225,22 +218,22 @@ function displayLoop(ins, k0, info) {
             m && m.op === 0x89 && m.W && m.mod === 3 && m.rm === x.reg) ar.push({ at: k, A: x.reg, I: m.reg, areas: x.disp, astride: 1 << s.imm });
     });
     if (!ar.length) return { err: 'no area lookup' };
-    if (ar.length !== 1 && on('copy-areas')) return { err: 'the info\'s copy: ' + ar.length + ' area lookups', near: true };
+    if (ar.length !== 1) return { err: 'the info\'s copy: ' + ar.length + ' area lookups', near: true };
     var A = ar[0];
     var nareas = body.filter(function (x) { return x.op === 0x39 && x.W && mem(x, D) && x.reg === A.I; });
-    if (nareas.length !== 1 && (on('copy-areas') || !nareas.length)) return { err: 'the info\'s copy: the area count compared ' + nareas.length + ' times', near: true };
+    if (nareas.length !== 1) return { err: 'the info\'s copy: the area count compared ' + nareas.length + ' times', near: true };
     f.areas = A.areas; f.nareas = nareas[0].disp; f.astride = A.astride;
     /* the area's safe area pointer, right after; its own fields and transition byte */
     var near = body.filter(function (x) { return Math.abs(x.at - body[A.at].at) <= AREA_NEAR; });
     var sp = body.slice(A.at + 1, A.at + 4).filter(function (x) { return x.op === 0x8b && x.W && mem(x, A.A); });
     var own = [0, 4, 8, 12].every(function (o) { return near.some(function (x) { return x.op === 0x8b && !x.W && mem(x, A.A) && x.disp === o; }); });
     var tr = near.filter(function (x) { return x.op === 0x0fb6 && mem(x, A.A) && x.disp > 12; });
-    if ((sp.length !== 1 || !own || tr.length !== 1) && (on('copy-area') || !sp.length || !tr.length))
+    if (sp.length !== 1 || !own || tr.length !== 1)
         return { err: 'the info\'s copy: the area\'s safe area, fields and transition not read as one area', near: true };
     f.asafe = sp[0].disp; f.atrans = tr[0].disp;
     var S = sp[0].reg;
     var safe = [0, 4, 8, 12, 16].every(function (o) { return near.some(function (x) { return x.op === 0x8b && !x.W && mem(x, S) && x.disp === o; }); });
-    if (!safe && on('copy-safe')) return { err: 'the info\'s copy: the safe area\'s five fields not read', near: true };
+    if (!safe) return { err: 'the info\'s copy: the safe area\'s five fields not read', near: true };
     /* the adjacent areas: mov rJ,[rD+adj] ; (up to two others) ; lea rJ,[rJ+rK*4] ;
      * cmp [rD+nadj],rK */
     var adj = [];
@@ -252,15 +245,15 @@ function displayLoop(ins, k0, info) {
             if (l.reg === x.reg && l.op !== 0x39 && l.op !== 0x3b) return;
         }
     });
-    if (adj.length !== 1 && (on('copy-adj') || !adj.length)) return { err: 'the info\'s copy: ' + adj.length + ' adjacency lists', near: true };
+    if (adj.length !== 1) return { err: 'the info\'s copy: ' + adj.length + ' adjacency lists', near: true };
     var nadj = body.filter(function (x) { return x.op === 0x39 && x.W && mem(x, D) && x.reg === adj[0].K; }).map(function (x) { return x.disp; })
         .filter(function (v, i, all) { return all.indexOf(v) === i; });
-    if (nadj.length !== 1 && (on('copy-adj') || !nadj.length)) return { err: 'the info\'s copy: the adjacency count read at ' + nadj.length + ' places', near: true };
+    if (nadj.length !== 1) return { err: 'the info\'s copy: the adjacency count read at ' + nadj.length + ' places', near: true };
     f.adj = adj[0].adj; f.nadj = nadj[0];
     /* the initial area: the one dword between the area count and the adjacency list */
     var dw = reads(D, false).map(function (x) { return x.disp; });
     var init = dw.filter(function (o, i) { return o > f.nareas && o < f.adj && dw.indexOf(o) === i; });
-    if (init.length !== 1 && (on('copy-init') || !init.length)) return { err: 'the info\'s copy: ' + init.length + ' initial area fields', near: true };
+    if (init.length !== 1) return { err: 'the info\'s copy: ' + init.length + ' initial area fields', near: true };
     f.init = init[0];
     /* the uuid: the first of the two strings handed to a call (mov rsi,[rD+x],
      * rsi kept until a call) */
@@ -272,11 +265,11 @@ function displayLoop(ins, k0, info) {
             if (body[n].reg === 6 && [0x8b, 0x8d, 0x89].indexOf(body[n].op) >= 0 && (body[n].op !== 0x89 || body[n].mod === 3 && body[n].rm === 6)) return;
         }
     });
-    if (strs.length !== 2 && (on('copy-uuid') || !strs.length)) return { err: 'the info\'s copy: ' + strs.length + ' strings of the display', near: true };
+    if (strs.length !== 2) return { err: 'the info\'s copy: ' + strs.length + ' strings of the display', near: true };
     f.uuid = Math.min.apply(null, strs);
     /* the sizes: six dwords in a row */
     var hdr = dw.filter(function (o, i) { return dw.indexOf(o) === i && [0, 4, 8, 12, 16, 20].every(function (d) { return dw.indexOf(o + d) >= 0; }); });
-    if (hdr.length !== 1 && (on('copy-sizes') || !hdr.length)) return { err: 'the info\'s copy: ' + hdr.length + ' runs of six dwords', near: true };
+    if (hdr.length !== 1) return { err: 'the info\'s copy: ' + hdr.length + ' runs of six dwords', near: true };
     f.px = hdr[0] + 8; f.mm = hdr[0] + 16;
     return { facts: f };
 }
@@ -284,7 +277,7 @@ function displayLoop(ins, k0, info) {
 /* ---- the callbacks ------------------------------------------------------------ */
 
 function callbackFacts(im) {
-    var c = implOf(im, 'SetCallbacks', 'cb-impl');
+    var c = implOf(im, 'SetCallbacks');
     if (c.err) return c;
     var buf = im.buf, fn = im.func(c.impl), ins = linear(buf, { off: fn.off, end: fn.end + 0x2000 > im.exec.end ? im.exec.end : fn.end + 0x2000 });
     if (!ins) ins = linear(buf, fn);
@@ -310,7 +303,7 @@ function callbackFacts(im) {
         if (u.length !== 1) { bad = bad || CALLBACKS[k] + ': ' + u.length + ' fields logged'; return; }
         got[k] = u[0];
     });
-    if (bad && (on('cb-names') || Object.keys(got).length < 4)) return { err: 'SetCallbacks: ' + bad };
+    if (bad) return { err: 'SetCallbacks: ' + bad };
     /* the struct's size: the 64-bit fields copied from [base] in a row from
      * its start (movdqu 16 bytes, mov 8); every callback the implementation
      * logs lies inside it */
@@ -325,24 +318,22 @@ function callbackFacts(im) {
     var logged = [];
     ins.forEach(function (x) { if (x.op === 0xff && (x.reg & 7) === 6 && x.mod !== 3 && x.base === base && x.index < 0) logged.push(x.disp); });
     var past = logged.filter(function (o) { return o < 0 || o >= size; });
-    if ((past.length || !logged.length) && on('cb-copy')) return { err: 'SetCallbacks: its callbacks not copied whole (' + size + ' bytes copied)' };
+    if (past.length || !logged.length) return { err: 'SetCallbacks: its callbacks not copied whole (' + size + ' bytes copied)' };
     if (Object.keys(got).some(function (k) { return got[k] >= size; })) return { err: 'SetCallbacks: a callback past what it copies' };
     got.cbsize = size;
     return { facts: got };
 }
 
-/* { ok, reason, buildId, facts }. opts.off: the CHECKS not to make. */
-function lib(buf, opts) {
-    off = {};
-    ((opts && opts.off) || []).forEach(function (c) { if (CHECKS.indexOf(c) < 0) throw new Error('no check ' + c); off[c] = true; });
+/* { ok, reason, buildId, facts }. */
+function lib(buf) {
     var elf = E.parseElf(buf), out = { ok: false, buildId: null };
     if (!elf.load) return fail(out, elf.reason);
     out.buildId = E.noteBuildId(buf, elf.notes);
     var im = new E.Image(buf, elf);
     if (!im.starts.length) return fail(out, 'no function table');
     var u = texts(buf, '[0x%p]->UpdateViewArea(');
-    if (u.length !== 1 && (on('texts') || !u.length)) return fail(out, 'UpdateViewArea: its log text found ' + u.length + ' times');
-    var s = implOf(im, 'SetInitialInfoResponse', 'sir-impl');
+    if (u.length !== 1) return fail(out, 'UpdateViewArea: its log text found ' + u.length + ' times');
+    var s = implOf(im, 'SetInitialInfoResponse');
     if (s.err) return fail(out, s.err);
     var fi = im.func(s.impl), insI = linear(buf, fi);
     if (!insI) return fail(out, 'SetInitialInfoResponse: its implementation does not decode');
@@ -355,7 +346,7 @@ function lib(buf, opts) {
         if (r && r.facts) hits.push({ at: x.to, facts: r.facts });
         else if (r && r.err) why = why || r.err;
     });
-    if (hits.length !== 1 && (on('copy-once') || !hits.length))
+    if (hits.length !== 1)
         return fail(out, why && !hits.length ? why : 'SetInitialInfoResponse: ' + hits.length + ' functions copy the info');
     var cb = callbackFacts(im);
     if (cb.err) return fail(out, cb.err);
@@ -367,4 +358,4 @@ function lib(buf, opts) {
     return out;
 }
 
-module.exports = { lib: lib, CHECKS: CHECKS, FACTS: FACTS };
+module.exports = { lib: lib, FACTS: FACTS };
