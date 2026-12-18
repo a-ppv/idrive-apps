@@ -6,7 +6,7 @@
   "title": "Cluster layouts demo",
   "description": "An example custom cluster that hosts the phone's map in layouts of its own",
   "requires": {
-    "waze-on-cluster": "0.17.0",
+    "waze-on-cluster": "0.18.0",
     "cluster-render": "0.10.0"
   },
   "uninstallable": true,

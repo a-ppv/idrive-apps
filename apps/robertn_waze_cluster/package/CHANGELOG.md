@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+While a map layout an app installed waits for your phone to connect again,
+the CarPlay section shows **Map layouts: Applies at next phone connection**.
+
 ## 0.8.0
 
 **Turn card** is a drop-down of **Off**, **Below the arrow** and **At the
