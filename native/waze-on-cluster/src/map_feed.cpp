@@ -436,10 +436,6 @@ void MapFeed::remake_layer()
         make_layer();
 }
 
-/* Where the map goes on a target of tw x th: the kit's fitted rect, or on
- * the HUD with a size set (or the F Series HUD's 480x240), that width (the
- * picture's shape kept, at most the HUD's height), centred; on the HUD then
- * moved by the offset, held inside the scene. */
 /* The HUD's quad of sw x sh (multiples of 4) takes the frame scaled: the
  * whole frame when it is smaller than it, or always a layout's part. */
 bool MapFeed::hud_scales(uint32_t sw, uint32_t sh) const
@@ -451,6 +447,10 @@ bool MapFeed::hud_scales(uint32_t sw, uint32_t sh) const
     return (sw < cfg_.video.w || sh < cfg_.video.h) && sw <= cfg_.video.w && sh <= cfg_.video.h;
 }
 
+/* Where the map goes on a target of tw x th: the kit's fitted rect, or on
+ * the HUD with a size set (or the F Series HUD's 480x240), that width (the
+ * picture's shape kept, at most the HUD's height), centred; on the HUD then
+ * moved by the offset, held inside the scene. */
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)

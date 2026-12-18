@@ -128,7 +128,9 @@
  *                                   and sends {"cmd":"layout-claimed","code"};
  *                                   taken only when the file is the owner's
  *                                   (layout_claims.js), then layout-set-reply
- *                                   or layout-clear-reply with ok and reason
+ *                                   or layout-clear-reply with ok and reason;
+ *                                   a claim that does not hold:
+ *                                   layout-claimed-reply, ok false, reason
  *                  {"cmd":"capture-start"|"capture-stop"|"capture-status"}
  *                                   (capture-reply to the asker; every client gets
  *                                   ev capture, also once a second)
@@ -1305,7 +1307,11 @@ function status(extra, aaExtra, opts) {
         ensureViewFiles();
         var vs = readViewState(), dropped = viewDrop(vs);
         msg.carplay_view = viewMsg(vs);
-        if (layouts) msg.layouts_pending = layoutsPendingNow = layoutsList().pending;
+        if (layouts) {
+            msg.layouts_pending = layoutsList().pending;
+            /* what every client was told: a status to one new client tells the others nothing */
+            if (!sock || dropped) layoutsPendingNow = msg.layouts_pending;
+        }
         if (sock && !dropped) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);

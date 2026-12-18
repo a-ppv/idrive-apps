@@ -41,7 +41,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const cp = require('child_process');
-const { buildArtifact } = require('../tool_artifact.js');
+const { buildArtifact, writeCatalog } = require('../tool_artifact.js');
 const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, releaseChangelog, plan, writePlan,
     prLabels, highWater, regression, setHighest, sourceCommit, gateProblem } = require('../release.js');
 const catalog = require('../catalog.js');
@@ -441,6 +441,17 @@ test('an app\'s staged tree has no version in its folder name', () => {
     fs.writeFileSync(path.join(dir, 'robertn_x@1.0.0', 'package.json'), '{ "name": "robertn_x", "version": "1.0.0", "mguLocalOnly": true }');
     fs.writeFileSync(path.join(dir, 'mgu-app.json'), '{ "schema": 1, "id": "robertn_x", "version": "1.0.0", "tree": "robertn_x@1.0.0" }');
     assert.throws(() => components(root), /without a version in its name/);
+});
+
+test('a kit\'s own catalog carries its requires, mguHmi and uninstallable (the example tool)', () => {
+    const dir = path.join(__dirname, '..', '..', 'native', 'waze-on-cluster', 'examples', 'cluster-layouts-demo');
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const file = buildArtifact(dir, out);
+    const parsed = catalog.parse(fs.readFileSync(writeCatalog(dir, file, out), 'utf8'));
+    const c = JSON.parse(fs.readFileSync(path.join(dir, 'component.json'), 'utf8'));
+    const e = parsed.components[0];
+    assert.deepStrictEqual([e.id, e.version, e.requires, e.mguHmi, e.uninstallable, e.artifact.name, e.artifact.size],
+        [c.id, c.version, c.requires, c.mguHmi, true, path.basename(file), fs.statSync(file).size]);
 });
 
 test('an app\'s cluster-map-layouts.json must be in its package.json files', () => {

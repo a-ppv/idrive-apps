@@ -421,7 +421,8 @@ reuse a name of the app's file.
   only when that file is a plain file owned by the app's uid (the `userId`
   of its registry entry; each OAP app runs as its own user), or by root for
   an installed tool, then removes it; the answer is `layout-set-reply` or
-  `layout-clear-reply` with `ok` and `reason`. A code is good once, for 60
+  `layout-clear-reply` with `ok` and `reason`, or `layout-claimed-reply`
+  with `ok` false and `reason` when the claim does not hold. A code is good once, for 60
   s. One message is at most 64 KB.
 
 **Which components count, and for how long.** patchd keeps its own copy of

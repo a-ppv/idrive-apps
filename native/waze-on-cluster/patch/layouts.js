@@ -365,7 +365,7 @@ Layouts.prototype.check = function () {
     if (this.waiting) this.log('layouts: checking the installed apps and tools again');
     this.waiting = null;
     var state = readJson(p.state).value || null, now = this.now();
-    var found = survey(p), changed = false;
+    var found = survey(p);
     Object.keys(found).forEach(function (id) {
         var f = found[id], text = readText(path.join(f.dir, FILE_NAME));
         var parsed = text === null ? { layouts: [], refusals: [] } : parseFile(id, text);
@@ -373,15 +373,9 @@ Layouts.prototype.check = function () {
         delete self.goneAt[id];
         var r = self.owners[id];
         if (!parsed.layouts.length && !r) return;
-        if (!r) {
-            r = self.owners[id] = { kind: f.kind, declared: [], runtime: [] };
-            changed = true;
-        }
-        if (r.kind !== f.kind || JSON.stringify(r.declared) !== JSON.stringify(parsed.layouts)) {
-            r.kind = f.kind;
-            r.declared = parsed.layouts;
-            changed = true;
-        }
+        if (!r) r = self.owners[id] = { kind: f.kind, declared: [], runtime: [] };
+        r.kind = f.kind;
+        r.declared = parsed.layouts;
     });
     var retry = false;
     Object.keys(this.owners).forEach(function (id) {
@@ -405,11 +399,10 @@ Layouts.prototype.check = function () {
         delete self.owners[id];
         delete self.goneAt[id];
         delete self.fileRefusals[id];
-        changed = true;
     });
     Object.keys(this.fileRefusals).forEach(function (id) { if (!found[id]) delete self.fileRefusals[id]; });
     this.retryDue = retry;
-    this.apply(changed);
+    this.apply();
     return true;
 };
 

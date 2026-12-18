@@ -11,16 +11,17 @@ own (waze-on-cluster README.md, "Map layouts"):
   by sending its host again with another `layout`.
 
 It is a tool (`component.json`) that requires the Maps on cluster tool and
-cluster-render releases with map layouts. Pack it as a tool kit and install
-it from a USB stick through the Store:
+cluster-render releases with map layouts. Pack it as a tool kit with a
+catalog beside it (which carries its requirements and lets the Store remove
+it), and install it from a USB stick through the Store:
 
 ```sh
-node release/tool_artifact.js native/waze-on-cluster/examples/cluster-layouts-demo --out /tmp/kits
+node release/tool_artifact.js native/waze-on-cluster/examples/cluster-layouts-demo --out /tmp/demo --catalog
 # with an mgu-store checkout:
-node deploy/mgu-install.js usb-repo /Volumes/STICK /tmp/kits/cluster-layouts-demo@0.1.0.tgz
+node deploy/mgu-install.js usb-repo /Volumes/STICK /tmp/demo
 ```
 
-The Store lists it under the stick's packages; installing it brings its two
+The Store lists it from the stick; installing it (its requirements first) brings its two
 layouts into Maps on cluster's catalogue, and removing it takes them away.
 To run it on a test unit, as root:
 

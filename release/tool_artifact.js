@@ -12,7 +12,12 @@
  * command runs in the folder first. A tool whose shipped script requires a
  * local module the artifact does not ship is refused.
  *
- *   node release/tool_artifact.js <dir> --out <dir>
+ *   node release/tool_artifact.js <dir> --out <dir> [--catalog]
+ *
+ * With --catalog it also writes <out>/catalog.json (schema 2) listing the
+ * kit with its component.json's requires, mguHmi and uninstallable, for a
+ * tool this repository does not release (an example): mgu-store's
+ * `mgu-install.js usb-repo <stick> <out>` takes the folder as a catalog.
  */
 const fs = require('fs');
 const path = require('path');
@@ -162,14 +167,39 @@ function buildArtifact(compDir, outDir) {
     return out;
 }
 
+/* <outDir>/catalog.json listing the kit at file, built from compDir. */
+function writeCatalog(compDir, file, outDir) {
+    const c = JSON.parse(fs.readFileSync(path.join(compDir, 'component.json'), 'utf8'));
+    const data = fs.readFileSync(file);
+    const entry = { id: c.id, kind: 'tool', title: c.title || c.id, description: c.description || '', version: c.version,
+        artifact: { name: path.basename(file), size: data.length, sha256: sha256(data) } };
+    if (c.requires) {
+        entry.requires = c.requires;
+    }
+    if (c.mguHmi) {
+        entry.mguHmi = c.mguHmi;
+    }
+    if (c.uninstallable === true) {
+        entry.uninstallable = true;
+    }
+    const out = path.join(outDir, 'catalog.json');
+    fs.writeFileSync(out, JSON.stringify({ schema: 2, components: [entry] }, null, 2) + '\n');
+    return out;
+}
+
 if (require.main === module) {
     const args = process.argv.slice(2);
-    if (args.length !== 3 || args[1] !== '--out') {
-        console.error('usage: node release/tool_artifact.js <dir> --out <dir>');
+    const catalog = args[3] === '--catalog';
+    if (args.length !== (catalog ? 4 : 3) || args[1] !== '--out') {
+        console.error('usage: node release/tool_artifact.js <dir> --out <dir> [--catalog]');
         process.exitCode = 2;
     } else {
         try {
-            console.log(buildArtifact(args[0], args[2]));
+            const file = buildArtifact(args[0], args[2]);
+            console.log(file);
+            if (catalog) {
+                console.log(writeCatalog(args[0], file, args[2]));
+            }
         } catch (e) {
             console.error(`tool_artifact: ${e.message}`);
             process.exitCode = 1;
@@ -177,4 +207,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { buildArtifact };
+module.exports = { buildArtifact, writeCatalog };
