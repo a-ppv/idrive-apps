@@ -114,6 +114,8 @@
     "Dark": "Sötét",
     "Same Apple Maps view on both screens": "Azonos Apple Maps-nézet a két kijelzőn",
     "(from next connection)": "(következő csatlakozáskor)",
-    "Turned off: CarPlay kept disconnecting": "Kikapcsolva: a CarPlay folyamatosan bontotta a kapcsolatot"
+    "Turned off: CarPlay kept disconnecting": "Kikapcsolva: a CarPlay folyamatosan bontotta a kapcsolatot",
+    "Map layouts: {0}": "Térképelrendezések: {0}",
+    "Applies at next phone connection": "A telefon következő csatlakozásakor lépnek életbe"
   }
 }

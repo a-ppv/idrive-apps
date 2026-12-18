@@ -107,6 +107,7 @@ const WIFI_HINT_NAME = 'wocWifiHint';
 const CP_COLOURS_NAME = 'wocCpColours';
 const CP_SAME_VIEW_NAME = 'wocCpSameView';
 const CP_SAME_VIEW_OFF_NAME = 'wocCpSameViewOff';
+const LAYOUTS_PENDING_NAME = 'wocLayoutsPending';
 const AA_STATUS_NAME = 'wocAaStatus';
 const AA_ENABLE_NAME = 'wocAaEnable';
 const AA_DISABLE_NAME = 'wocAaDisable';
@@ -244,7 +245,7 @@ class WazeClusterApp extends OnlineApp {
         if (!this._state || !this._logsState) {
             return Promise.reject(new Error(`uiDescription has no ${STATE_NAME} or ${LOGS_STATE}`));
         }
-        const names = [STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, ENABLE_NAME, DISABLE_NAME, WIFI_NAME, WIFI_HINT_NAME, AA_STATUS_NAME,
+        const names = [STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, ENABLE_NAME, DISABLE_NAME, WIFI_NAME, WIFI_HINT_NAME, LAYOUTS_PENDING_NAME, AA_STATUS_NAME,
             AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, CP_SAME_VIEW_OFF_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
@@ -637,6 +638,9 @@ class WazeClusterApp extends OnlineApp {
         this._setVisibleComp(WIFI_NAME, wifi !== '');
         this._write(WIFI_HINT_NAME, hint);
         this._setVisibleComp(WIFI_HINT_NAME, hint !== '');
+        const layoutsPending = c.layoutsPendingText();
+        this._write(LAYOUTS_PENDING_NAME, layoutsPending);
+        this._setVisibleComp(LAYOUTS_PENDING_NAME, layoutsPending !== '');
         const hide = c.hideGuidance();
         const unavailable = c.guidanceUnavailable();
         this._writeDropDown(SHOW_ON_NAME, t('Show on'), [t('Cluster'), t('HUD (experimental)'), t('Cluster and HUD (experimental)'), t('Off')],

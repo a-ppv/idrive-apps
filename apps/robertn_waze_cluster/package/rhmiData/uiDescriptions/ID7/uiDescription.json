@@ -769,6 +769,28 @@
             }
           ]
         },
+        "98": {
+          "type": "label",
+          "name": "wocLayoutsPending",
+          "properties": {
+            "Visible": {
+              "value": 0,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "91": {
           "type": "label",
           "name": "wocHeadAa",

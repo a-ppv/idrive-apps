@@ -352,9 +352,120 @@ hosted_vpp_scale and always_packed" below).
 
 ### Map layouts
 
-When carplay's preload declares view areas, the phone's cluster stream is
-one 1920x720 picture and the phone draws its map in one area of it at a
-time. The render then serves the active area as the map (`src/layout_state.h`):
+An app that hosts the map (cluster-render PROTOCOL.md "host") can have it
+at a size and safe area of its own: a **map layout**. The phone then draws
+its map for that shape, not a cut-out of the 1088x480 one.
+
+**Declaring layouts.** An installed app or tool declares its layouts in
+`cluster-map-layouts.json`: an app beside its `package.json` (in its package
+tree, `apps/<id>/package/`), a tool in its installed version folder (a
+`files` entry of its `component.json` with `"path":
+"cluster-map-layouts.json"`):
+
+```json
+{ "version": 1,
+  "layouts": [{ "name": "wide", "w": 1632, "h": 720,
+                "safe": { "w": 1000, "h": 560, "x": 316, "y": 80 } }] }
+```
+
+- The layout's id is `<component id>/<name>`; `name` matches
+  `^[a-z0-9][a-z0-9_-]{0,31}$`. `woc/map` and `woc/panel` are the built-in
+  ones, always there.
+- A layout is a `w` x `h` area at (0,0) of the phone's 1920x720 cluster
+  stream: `w` an even 64-1920, `h` an even 32-720. `safe` is where the phone
+  keeps what matters (the car arrow, the route), in the layout's own pixels,
+  inside it and at least 8x16.
+- A layout that breaks a rule is refused (with the reason in `layouts` and
+  Save logs); the component's other layouts are taken.
+
+**Hosting the map in a layout.** The app sends its host with `layout`, for
+example `cr.host('panel', { target: 'map', x: 144, y: 0, w: 1632, h: 720,
+layout: 'my_app/wide' })`, and sends it again with another `layout` to
+switch. The render serves the host's layout: one the phone's session has
+at its own size, switched in place; one only the catalogue has (installed
+after the phone connected) as the largest rect of its shape in the middle
+of `woc/panel`, made at its size, until the next phone connection; none,
+an unknown one, or the map not hosted or hidden: `woc/map`. While another
+layout than `woc/map` is shown, the HUD shows the 1088x480 part of it
+around its safe area's centre (or the largest part of that shape it has),
+scaled as `woc/map` is, so the HUD looks the same.
+
+**Registering at runtime.** Layouts that depend on the app's settings go
+through `cluster_map_layouts.js` (shipped in this tool's folder; copy it
+into the app, MPL-2.0):
+
+```js
+const layouts = require('./cluster_map_layouts.js');
+layouts.register('my_app', [{ name: 'split', w: 1280, h: 720,
+    safe: { w: 800, h: 560, x: 240, y: 80 } }], (err) => { ... });
+layouts.clear('my_app', (err) => { ... });
+```
+
+`register` replaces the app's runtime layouts; they stay while the app is
+installed (also across restarts) and go with it. A runtime layout may not
+reuse a name of the app's file.
+
+**`patch.sock` commands** (newline-delimited JSON):
+
+- `{"cmd":"layouts"}` → `layouts-reply`: `catalogue` (`gen`, `layouts`),
+  `session` (carplay's: `gen`, `declared`, `off`, `layouts`), `active`
+  (`carplay.active`), `pending`, `waiting_for_connection`, `refusals`
+  (`id`, `reason`), `waiting` (why owners are not being checked now) and
+  `owners`.
+- `{"cmd":"layout-set","owner":"<id>","layouts":[...]}` and
+  `{"cmd":"layout-clear","owner":"<id>"}` → `{"ev":"layout-claim","code",
+  "path"}`. The sender proves it is the owner: it creates the empty file
+  `path` (in `/dev/shm/waze-on-cluster/claims`, `root:tm_oap_app`, mode
+  1770) and sends `{"cmd":"layout-claimed","code"}`. patchd takes the change
+  only when that file is a plain file owned by the app's uid (the `userId`
+  of its registry entry; each OAP app runs as its own user), or by root for
+  an installed tool, then removes it; the answer is `layout-set-reply` or
+  `layout-clear-reply` with `ok` and `reason`. A code is good once, for 60
+  s. One message is at most 64 KB.
+
+**Which components count, and for how long.** patchd keeps its own copy of
+each owner's layouts (`/var/opt/waze-on-cluster/layout-owners.json`). An
+app counts as installed when its registry entry
+(`/var/opt/public/oap/oap_12201/data/apps/<id>.json`) has a `userId` whose
+home has `source/package.json` named `<id>`; a tool when
+`/var/opt/<id>/current/component.json` has its id. A component that is
+not installed keeps its layouts while the deploy tool expects it back (an
+app in `state.json`'s `apps`, `held`, `inflight` or `data_stash`; a tool
+with what an interrupted install leaves in its folder), so an update
+never drops them. Otherwise they go once two checks at least 30 s apart
+found it gone. patchd decides nothing while `/var/opt/public` is not
+mounted, the registry folder is missing, the deploy tool's lock is live or
+its `state.json` does not parse. It checks at its start, on changes of the
+registry folder, `/var/opt` and `/var/opt/mgu-deploy` (2 s later), 30 s
+after a check that could not decide or found a component gone, and every
+12 minutes.
+
+**The catalogue.** patchd compiles every kept layout into
+`/var/opt/waze-on-cluster/layouts`, written only when its content changes:
+
+```
+woclayouts 1
+gen <16 hex: the SHA-256 of the layout lines>
+layout <id> <w> <h> <safe w> <safe h> <safe x> <safe y>
+end
+```
+
+Layouts with the same size and safe area share one area of the phone's
+stream. The phone takes at most 2000 areas, the two built-ins included: the
+areas of the catalogue already written are kept, then the others in id
+order, and the rest are refused ("the phone takes at most 2000 layouts").
+The areas are listed in order of their first layout's id. With no layout
+there is no file.
+
+**Applies at next phone connection.** carplay hands the phone the catalogue
+when the phone connects, never during a session. While a CarPlay session
+runs without a layout of the catalogue, the status has `layouts_pending`
+true and the app shows `Map layouts: Applies at next phone connection`.
+
+**The render's side.** When carplay's preload declares view areas, the
+phone's cluster stream is one 1920x720 picture and the phone draws its map
+in one area of it at a time. The render then serves the active area as the
+map (`src/layout_state.h`):
 
 - `/run/waze-on-cluster/layouts/carplay.session` (carplay writes it each
   time it hands Cinemo the areas) lists the session's areas: index, rect of
@@ -374,20 +485,25 @@ time. The render then serves the active area as the map (`src/layout_state.h`):
 - `woc/map` goes out exactly as without layouts: 1088x480, the map's layer
   and upload. Any other layout goes out at its own size, in a layer of that
   size: in the rect of the app hosting the map, or fitted in the map slot.
-  A layout the session lacks but the catalogue
-  (`/var/opt/waze-on-cluster/layouts`) has is the largest rect of its shape
-  in the middle of `woc/panel`, made at its size.
 
-The wanted layout is `woc/map`. For a test, the control socket's
-`{"cmd":"layout","id":"woc/panel"}` asks for another until the next
-`layout` command (an empty `id` gives it back). Without a session that
-declares areas (an older preload, or none declared) nothing of this runs
-and the stream is decoded as it always was.
+The control socket's `{"cmd":"layout","id":"woc/panel"}` asks for a layout
+over the host's until the next `layout` command (an empty `id` gives it
+back), for tests and diagnostics. Without a session that declares areas
+(an older preload, or none declared) nothing of this runs and the stream is
+decoded as it always was.
 
 `probe.txt` has one `layouts:` line: the session's table, the wanted layout
 and the area asked for, the active one and what is made of it, the last
 notice, and how the last switch was timed (at an IDR, or at a frame's
-arrival, and how long after the notice).
+arrival, and how long after the notice). Save logs adds the catalogue
+(`layouts-catalogue.txt`), carplay's session and last switch
+(`layouts-carplay.session`, `layouts-carplay.active`), and in
+`patchd-logs.json` the refused layouts and the last runtime registration's
+outcome.
+
+**Example.** `examples/cluster-layouts-demo/` is a tool that declares two
+layouts, registers a third at runtime and hosts the map in each in turn
+(its `demo.js`).
 
 ### Experimental: hosted_vpp_scale and always_packed
 
@@ -639,6 +755,8 @@ extracted root file system of the unit.
 
 ### License
 
-GPL-3.0-or-later (`LICENSE`). `abi/include/mfx/` is a subset of the Intel
+GPL-3.0-or-later (`LICENSE`); `js/cluster_map_layouts.js` and
+`examples/cluster-layouts-demo/` are MPL-2.0 (`LICENSES/MPL-2.0.txt`), so
+apps may copy them. `abi/include/mfx/` is a subset of the Intel
 Media SDK headers under the MIT license (`abi/include/mfx/LICENSE`).
 Third-party files keep their own licenses.

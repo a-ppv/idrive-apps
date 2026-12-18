@@ -114,6 +114,8 @@
     "Dark": "Gelap",
     "Same Apple Maps view on both screens": "Tampilan Apple Maps sama di kedua layar",
     "(from next connection)": "(mulai koneksi baru)",
-    "Turned off: CarPlay kept disconnecting": "Dimatikan: CarPlay terus terputus"
+    "Turned off: CarPlay kept disconnecting": "Dimatikan: CarPlay terus terputus",
+    "Map layouts: {0}": "Tata letak peta: {0}",
+    "Applies at next phone connection": "Berlaku pada koneksi ponsel berikutnya"
   }
 }

@@ -114,6 +114,8 @@
     "Dark": "Escuro",
     "Same Apple Maps view on both screens": "Apple Maps igual nos dois ecrãs",
     "(from next connection)": "(a partir da próxima ligação)",
-    "Turned off: CarPlay kept disconnecting": "Desativado: o CarPlay desligava-se continuamente"
+    "Turned off: CarPlay kept disconnecting": "Desativado: o CarPlay desligava-se continuamente",
+    "Map layouts: {0}": "Esquemas do mapa: {0}",
+    "Applies at next phone connection": "Aplicam-se na próxima ligação do telemóvel"
   }
 }

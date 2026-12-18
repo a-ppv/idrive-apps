@@ -114,6 +114,8 @@
     "Dark": "Dunkel",
     "Same Apple Maps view on both screens": "Apple Maps auf beiden Displays gleich",
     "(from next connection)": "(ab nächster Verbindung)",
-    "Turned off: CarPlay kept disconnecting": "Ausgeschaltet: CarPlay trennte sich immer wieder"
+    "Turned off: CarPlay kept disconnecting": "Ausgeschaltet: CarPlay trennte sich immer wieder",
+    "Map layouts: {0}": "Kartenlayouts: {0}",
+    "Applies at next phone connection": "Gilt ab der nächsten Telefonverbindung"
   }
 }

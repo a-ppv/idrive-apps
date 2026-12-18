@@ -319,13 +319,16 @@ class FakePatch extends LineServer {
     }
 
     _status() {
-        return { ev: 'status', state: this.busy ? 'busy' : this.state, panel: this.panel,
+        const s = { ev: 'status', state: this.busy ? 'busy' : this.state, panel: this.panel,
             res: this.res, safe: this.safe, mapurl: this.mapurl, carplay: this.carplay, reason: this.reason,
             pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
             restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(),
             ...(this.carplayView !== undefined ? { carplay_view: this.carplayView } : {}) };
+        /* undefined: a tool before map layouts (no field) */
+        if (this.layoutsPending !== undefined) s.layouts_pending = this.layoutsPending;
+        return s;
     }
 
     /* The preload's report changes, as patchd sends it: a status. */
@@ -378,6 +381,12 @@ class FakePatch extends LineServer {
         if (this.profileDelayMs) setTimeout(() => this._send(socket, r), this.profileDelayMs);
         else this._send(socket, r);
         if (ownBefore !== null && ownBefore !== this._ownSettings()) setTimeout(() => this._broadcast(this._status()), this.statusDelayMs || 0);
+    }
+
+    /* A map layout waiting for the next phone connection, as patchd sends it: a status. */
+    setLayoutsPending(on) {
+        this.layoutsPending = on;
+        this._broadcast(this._status());
     }
 
     /* CarPlay's Wi-Fi band changes, as patchd sends it: a status. */

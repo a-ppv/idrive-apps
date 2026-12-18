@@ -517,6 +517,12 @@ provides what carplay's preload needs for that, at its start:
 A render beside an older preload (no session file, no notices) decodes the
 1088x480 stream exactly as without view areas.
 
+The layouts carplay declares beside the two built-ins come from patchd's
+catalogue, `/var/opt/waze-on-cluster/layouts` (mode 0644, so carplay's and
+aapd's users read it; README "Map layouts", "The catalogue"). patchd writes
+it, atomically, only when the installed apps' and tools' layouts change;
+carplay takes it at the phone's next connection.
+
 ## Edit 5 — map URL
 
 CarPlay gives the phone the cluster display with an empty initial URL, so

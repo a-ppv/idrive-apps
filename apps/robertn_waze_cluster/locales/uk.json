@@ -114,6 +114,8 @@
     "Dark": "Темні",
     "Same Apple Maps view on both screens": "Apple Maps однаково на обох екранах",
     "(from next connection)": "(з нового підключення)",
-    "Turned off: CarPlay kept disconnecting": "Вимкнено: CarPlay постійно відключався"
+    "Turned off: CarPlay kept disconnecting": "Вимкнено: CarPlay постійно відключався",
+    "Map layouts: {0}": "Макети карти: {0}",
+    "Applies at next phone connection": "Застосуються під час наступного підключення телефона"
   }
 }

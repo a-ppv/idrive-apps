@@ -80,6 +80,9 @@
  *                        disconnecting; panels_info: the same_view the running
  *                        or last connection got, null for none yet; absent
  *                        from a daemon before it)
+ *                       layouts_pending: true while a map layout an app installed
+ *                        waits for the next phone connection (absent from a
+ *                        daemon before it)
  *                       {"ev":"reboot-reply","ok":true|false,"reason"}
  *                       {"ev":"carplay-view-reply","ok":true|false,"carplay_view","reason"}
  *                       {"ev":"refused","cmd","reason"}  a command not taken
@@ -1307,6 +1310,15 @@ class WazeClusterControl extends EventEmitter {
     /* The line under it on 2.4 GHz; empty otherwise. */
     wifiHint() {
         return this.wifiBand() === '2.4' ? t('Audio may cut out. On your iPhone, turn Wi-Fi off and on.') : '';
+    }
+
+    /* ---- map layouts ---- */
+    /* The line while a map layout an app installed waits for the next phone
+     * connection (patchd's layouts_pending); empty otherwise, and with a
+     * tool that does not say. */
+    layoutsPendingText() {
+        return this.connectedPatch() && this.patchStatus && this.patchStatus.layouts_pending === true
+            ? t('Map layouts: {0}', t('Applies at next phone connection')) : '';
     }
 
     /* ---- restart ---- */

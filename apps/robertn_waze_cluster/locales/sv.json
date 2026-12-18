@@ -114,6 +114,8 @@
     "Dark": "Mörka",
     "Same Apple Maps view on both screens": "Samma Apple Maps-vy på båda skärmarna",
     "(from next connection)": "(från nästa anslutning)",
-    "Turned off: CarPlay kept disconnecting": "Avstängd: CarPlay kopplades från gång på gång"
+    "Turned off: CarPlay kept disconnecting": "Avstängd: CarPlay kopplades från gång på gång",
+    "Map layouts: {0}": "Kartlayouter: {0}",
+    "Applies at next phone connection": "Tillämpas vid nästa telefonanslutning"
   }
 }

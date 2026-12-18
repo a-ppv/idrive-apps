@@ -114,6 +114,8 @@
     "Dark": "Tmavé",
     "Same Apple Maps view on both screens": "Rovnaké Apple Maps na oboch displejoch",
     "(from next connection)": "(od ďalšieho pripojenia)",
-    "Turned off: CarPlay kept disconnecting": "Vypnuté: CarPlay sa stále odpájal"
+    "Turned off: CarPlay kept disconnecting": "Vypnuté: CarPlay sa stále odpájal",
+    "Map layouts: {0}": "Rozloženia mapy: {0}",
+    "Applies at next phone connection": "Použijú sa pri ďalšom pripojení telefónu"
   }
 }

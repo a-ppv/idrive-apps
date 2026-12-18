@@ -114,6 +114,8 @@
     "Dark": "Σκούρο",
     "Same Apple Maps view on both screens": "Ίδια προβολή Apple Maps στις δύο οθόνες",
     "(from next connection)": "(στην επόμενη σύνδεση)",
-    "Turned off: CarPlay kept disconnecting": "Απενεργοποιήθηκε: το CarPlay αποσυνδεόταν συνεχώς"
+    "Turned off: CarPlay kept disconnecting": "Απενεργοποιήθηκε: το CarPlay αποσυνδεόταν συνεχώς",
+    "Map layouts: {0}": "Διατάξεις χάρτη: {0}",
+    "Applies at next phone connection": "Εφαρμόζονται στην επόμενη σύνδεση τηλεφώνου"
   }
 }

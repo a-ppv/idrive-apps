@@ -126,6 +126,10 @@
                 <property id="2" value="0"/>
                 <property id="3" value="0"/>
             </component>
+            <component id="98" type="label" widget="LT_Label_1Row">
+                <property id="2" value="0"/>
+                <property id="3" value="0"/>
+            </component>
             <component id="91" type="label" widget="LT_Label_Header_1Row">
                 <property id="2" value="1"/>
                 <property id="3" value="0"/>

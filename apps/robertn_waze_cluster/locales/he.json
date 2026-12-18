@@ -114,6 +114,8 @@
     "Dark": "כהה",
     "Same Apple Maps view on both screens": "אותה תצוגת Apple Maps בשני המסכים",
     "(from next connection)": "(מהחיבור הבא)",
-    "Turned off: CarPlay kept disconnecting": "כובה: CarPlay התנתק שוב ושוב"
+    "Turned off: CarPlay kept disconnecting": "כובה: CarPlay התנתק שוב ושוב",
+    "Map layouts: {0}": "פריסות מפה: {0}",
+    "Applies at next phone connection": "יחולו בחיבור הטלפון הבא"
   }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Apps that host the map can declare map layouts of their own; the map is
+drawn for that shape from the next phone connection on, and the HUD keeps
+its look.
+
 The map on the cluster can follow the phone from one map layout to another
 within its stream, without restarting the picture.
 

@@ -114,6 +114,8 @@
     "Dark": "Tối",
     "Same Apple Maps view on both screens": "Apple Maps giống nhau trên hai màn hình",
     "(from next connection)": "(từ lần kết nối sau)",
-    "Turned off: CarPlay kept disconnecting": "Đã tắt: CarPlay liên tục ngắt kết nối"
+    "Turned off: CarPlay kept disconnecting": "Đã tắt: CarPlay liên tục ngắt kết nối",
+    "Map layouts: {0}": "Bố cục bản đồ: {0}",
+    "Applies at next phone connection": "Áp dụng ở lần kết nối điện thoại tiếp theo"
   }
 }

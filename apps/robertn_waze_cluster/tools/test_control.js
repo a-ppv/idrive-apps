@@ -1483,6 +1483,23 @@ test('CarPlay Wi-Fi: the band patchd knows, the line to turn the iPhone\'s Wi-Fi
     c.close();
 });
 
+test('map layouts: the line while one waits for the next phone connection; none from a tool before it or without patchd', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('original', () => c.statusText() === 'Status: Not patched');
+    assert.strictEqual(c.layoutsPendingText(), '', 'a tool without the field: no line');
+    patch.setLayoutsPending(true);
+    await until('pending', () => c.layoutsPendingText() === 'Map layouts: Applies at next phone connection');
+    patch.setLayoutsPending(false);
+    await until('applied', () => c.layoutsPendingText() === '');
+    patch.setLayoutsPending(true);
+    await until('pending again', () => c.layoutsPendingText() !== '');
+    await patch.close();
+    await until('patchd gone', () => !c.connectedPatch());
+    assert.strictEqual(c.layoutsPendingText(), '', 'patchd gone: no line');
+    c.close();
+});
+
 test('the turn card example: its end timer cleared when the page closes', async (render, patch) => {
     const c = control();
     c.open();

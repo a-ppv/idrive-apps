@@ -114,6 +114,8 @@
     "Dark": "다크",
     "Same Apple Maps view on both screens": "두 화면에 같은 Apple Maps 보기",
     "(from next connection)": "(다음 연결부터)",
-    "Turned off: CarPlay kept disconnecting": "꺼짐: CarPlay 연결이 계속 끊김"
+    "Turned off: CarPlay kept disconnecting": "꺼짐: CarPlay 연결이 계속 끊김",
+    "Map layouts: {0}": "지도 레이아웃: {0}",
+    "Applies at next phone connection": "다음 휴대폰 연결 시 적용"
   }
 }

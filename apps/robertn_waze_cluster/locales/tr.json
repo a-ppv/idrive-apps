@@ -114,6 +114,8 @@
     "Dark": "Koyu",
     "Same Apple Maps view on both screens": "İki ekranda aynı Apple Maps görünümü",
     "(from next connection)": "(sonraki bağlantıda)",
-    "Turned off: CarPlay kept disconnecting": "Kapatıldı: CarPlay sürekli bağlantıyı kesti"
+    "Turned off: CarPlay kept disconnecting": "Kapatıldı: CarPlay sürekli bağlantıyı kesti",
+    "Map layouts: {0}": "Harita düzenleri: {0}",
+    "Applies at next phone connection": "Bir sonraki telefon bağlantısında uygulanır"
   }
 }

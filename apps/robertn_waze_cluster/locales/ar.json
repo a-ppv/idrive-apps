@@ -114,6 +114,8 @@
     "Dark": "داكن",
     "Same Apple Maps view on both screens": "نفس عرض Apple Maps على الشاشتين",
     "(from next connection)": "(من الاتصال التالي)",
-    "Turned off: CarPlay kept disconnecting": "أُوقف: انقطع اتصال CarPlay مرارًا"
+    "Turned off: CarPlay kept disconnecting": "أُوقف: انقطع اتصال CarPlay مرارًا",
+    "Map layouts: {0}": "تخطيطات الخريطة: {0}",
+    "Applies at next phone connection": "تُطبَّق عند الاتصال التالي للهاتف"
   }
 }

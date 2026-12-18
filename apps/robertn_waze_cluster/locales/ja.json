@@ -114,6 +114,8 @@
     "Dark": "ダーク",
     "Same Apple Maps view on both screens": "両方の画面で同じApple Maps表示",
     "(from next connection)": "（次回接続から）",
-    "Turned off: CarPlay kept disconnecting": "オフ：CarPlayの切断が続きました"
+    "Turned off: CarPlay kept disconnecting": "オフ：CarPlayの切断が続きました",
+    "Map layouts: {0}": "地図レイアウト: {0}",
+    "Applies at next phone connection": "次回の電話接続時に適用"
   }
 }

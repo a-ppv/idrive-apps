@@ -114,6 +114,8 @@
     "Dark": "Întunecat",
     "Same Apple Maps view on both screens": "Apple Maps la fel pe ambele ecrane",
     "(from next connection)": "(de la următoarea conectare)",
-    "Turned off: CarPlay kept disconnecting": "Dezactivat: CarPlay se deconecta continuu"
+    "Turned off: CarPlay kept disconnecting": "Dezactivat: CarPlay se deconecta continuu",
+    "Map layouts: {0}": "Aspecte hartă: {0}",
+    "Applies at next phone connection": "Se aplică la următoarea conectare a telefonului"
   }
 }

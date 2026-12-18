@@ -114,6 +114,8 @@
     "Dark": "Temne",
     "Same Apple Maps view on both screens": "Enak prikaz Apple Maps na obeh zaslonih",
     "(from next connection)": "(od naslednje povezave)",
-    "Turned off: CarPlay kept disconnecting": "Izklopljeno: CarPlay se je vedno znova prekinjal"
+    "Turned off: CarPlay kept disconnecting": "Izklopljeno: CarPlay se je vedno znova prekinjal",
+    "Map layouts: {0}": "Postavitve zemljevida: {0}",
+    "Applies at next phone connection": "Uveljavijo se ob naslednji povezavi telefona"
   }
 }

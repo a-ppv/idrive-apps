@@ -116,6 +116,8 @@
     "Dark": "深色",
     "Same Apple Maps view on both screens": "兩個螢幕顯示相同 Apple Maps 檢視",
     "(from next connection)": "（下次連線起）",
-    "Turned off: CarPlay kept disconnecting": "已關閉：CarPlay 反覆中斷連線"
+    "Turned off: CarPlay kept disconnecting": "已關閉：CarPlay 反覆中斷連線",
+    "Map layouts: {0}": "地圖版面：{0}",
+    "Applies at next phone connection": "下次連接手機時套用"
   }
 }
