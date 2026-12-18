@@ -54,6 +54,29 @@ test('a plan of the stock build: the record on trial, the overlay reads patched,
     assert(/^variant:\s+PATCHED -> IC_HIGH/m.test(o) && /^selfstart:\s+SELF-START/m.test(o) && /^showui:\s+PATCHED/m.test(o) && /^fps:\s+PATCHED/m.test(o) && /^overlay:\s+ok$/m.test(o), o);
 }, true);
 
+test('with Cinemo\'s CarPlay library located (CINEMO_CP_LIB): the plan carries the cp-view and cp-layouts lines, its record v 5, which this release reads', async () => {
+    const lib = process.env.CINEMO_CP_LIB || '';
+    if (!fs.existsSync(lib)) { process.stdout.write('  (skipped: set CINEMO_CP_LIB to carplay 22.28.3\'s libNmeCarPlay.so)\n'); return; }
+    fs.copyFileSync(CARPLAY_BIN, T);
+    process.env.WOC_CINEMO_CP = lib;
+    try {
+        const rec = await plan();
+        assert.strictEqual(rec.v, 5, 'a plan with the line: record v 5');
+        assert.strictEqual(inmem.readRecord('carplay').v, 5);
+        const p = inmem.parsePlan(fs.readFileSync(P.plan, 'utf8'));
+        assert(!p.err && p.view && p.layouts && p.layouts.build === '7eaabb0fd9fdb8450394dea0a9367f46a2de9c59' && p.layouts.catalogue === '/var/opt/waze-on-cluster/layouts' &&
+            p.layouts.run === '/run/waze-on-cluster/layouts' && p.layouts.view === '/run/waze-on-cluster/view.sock', JSON.stringify(p));
+        const o = cp.execFileSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'overlay', '--target', T, '--plan', P.plan], { encoding: 'utf8' });
+        assert(/^overlay:\s+ok$/m.test(o), o);
+        const r2 = await plan(['--res', '1280x480']);
+        assert.strictEqual(r2.v, 4, 'another size: the cp-view line alone, record v 4');
+        assert(!/\ncp-layouts /.test(fs.readFileSync(P.plan, 'utf8')) && /\ncp-view /.test(fs.readFileSync(P.plan, 'utf8')));
+    } finally {
+        delete process.env.WOC_CINEMO_CP;
+    }
+    await plan();
+}, true);
+
 test('the plan of a patched file is refused; a changed file or plan is no longer described', async () => {
     const rec = inmem.readRecord('carplay');
     const buf = fs.readFileSync(T);

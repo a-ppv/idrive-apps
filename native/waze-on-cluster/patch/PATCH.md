@@ -1021,6 +1021,10 @@ edit selfstart 18176c e8effdffff e89f000000
 end 10
 ```
 
+With the map's geometry and Cinemo's CarPlay library located, one more line
+comes before `end`, `cp-layouts …`, and the record is v 5 ("CarPlay's
+cluster map layouts" below).
+
 `patchd` keeps the plan in `/var/opt/waze-on-cluster/inmem-carplay.plan`
 and its record in `inmem-carplay.json` (`inmem.js`): enabled or not, by
 whom it was turned off (`user`, `recovery`), `proven` or `trial`, the
@@ -1040,8 +1044,8 @@ for the file it turned off, and the next install plans another build
 again, on trial.
 
 **The library.** `libwocpatch.so` (C, libc and libdl only, exporting only
-the open functions its redirects take, `setsockopt`, and the two its guidance
-hooks take, below) runs as
+the open functions its redirects take, `setsockopt`, the two its guidance
+hooks take and `CinemoCreateCarPlay`, below) runs as
 a constructor of a preloaded library, after the libraries' own
 constructors and before carplay's: its static initialisers (Edit 5's site
 is one) and `main` have not run. It reads the plan and applies every edit
@@ -1291,7 +1295,8 @@ line names:
 
 `carplay_patch.js plan` adds the line when `cinemo_view_locate.js` locates
 the library on disk (the facts' order is its `FACTS`); the record of such a
-plan is v 4, which earlier releases do not arm. Without the library, or
+plan is v 4 (v 5 with a `cp-layouts` line too), which earlier releases do
+not arm. Without the library, or
 with one it does not locate, the plan is made as before and the settings
 show greyed. The library is used only when the build loaded is the one the
 line names (GNU build-id).
@@ -1369,6 +1374,122 @@ afresh.
   or `hooks off <why>`, `panels-info 0|1|-` (what the last `/info` had),
   `panels-dropped 0|1`, `end`. `patchd` takes it only while that process
   runs, so a carplay started without the library shows the settings greyed.
+
+### CarPlay's cluster map layouts
+
+The cluster map has several layouts: `woc/map`, the map this tool shows
+(Edit 4's 1088x480 with its safe area), `woc/panel`, the whole 1920x720
+cluster, and those apps and tools register (the catalogue below). CarPlay
+carries them as view areas of one 1920x720 cluster stream: the phone learns
+them once, at its connection, and switches between them live, without a
+reconnect, when carplay calls `UpdateViewArea`. The render (`src/`) crops
+the active area out of the stream.
+
+**The plan's line.** Where the plan advertises the map's geometry (the high
+panel at 1088x480, any safe area) and Cinemo's CarPlay library is located,
+carplay's plan holds one more line before `end`:
+
+```
+cp-layouts /var/opt/waze-on-cluster/layouts /run/waze-on-cluster/layouts /run/waze-on-cluster/view.sock 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59 440 1e0 8a 3d 8 170 216 48 38 40 70 28 18 20 40 48 20 10 18 50 58 60 c8 0 8 10 a8
+```
+
+The catalogue, the folder of the select request and of carplay's state,
+the render's view notice socket, the library's GNU build-id, the plan's
+geometry (pixel size, physical size, safe area) and the library's structs
+(hex). `carplay_patch.js plan` reads `/usr/lib/cinemo/libNmeCarPlay.so`
+(`WOC_CINEMO_CP`), and `cinemo_layouts_locate.js` reads each value from the
+code that copies the structs, no list of builds deciding it:
+
+| | in carplay 22.28.3's library |
+|---|---|
+| `SetInitialInfoResponse` (slot 22, `0x18fb0`) | its log text `[0x%p]->SetInitialInfoResponse()`; after `add rdi,0x48` it calls its implementation `0xaa630`, which copies the info with `0xaf9b0` and returns `0xd` while a session initialises |
+| the info | displays at `+0x38`, their count at `+0x40`, `0x70` bytes each (`add rbp,[r15+0x38]` `0xb035d`, `cmp [r15+0x40],rax` `0xb0b5b`) |
+| a display | uuid `+0x28`; features, maxFPS, pixel size (`+0x18`), physical size (`+0x20`), six dwords from `+0x10`, each size its height, then its width (carplay's 1088x480 cluster reads 480, 1088 there, which the library's log prints as `(1088, 480)`); areas `+0x40`, count `+0x48` (`shl rax,5 ; add rax,[rbp+0x40]` `0xb0464`); initial area `+0x50`; adjacent areas `+0x58`, count `+0x60` (`lea rdx,[rdx+r13*4]` `0xb051e`) |
+| an area | `0x20` bytes: w, h, x, y, its safe area pointer `+0x10` (w, h, x, y, drawUIOutsideSafeArea), the transition byte `+0x18` |
+| `SetCallbacks` (slot 21, `0x18940`) | its implementation `0xa5b70` copies `0xc8` bytes and the context; it logs fnInitialize `+0x0`, fnFinalize `+0x8`, fnSessionStarted `+0x10`, fnVideoSetViewArea `+0xa8` |
+| `UpdateViewArea` (slot 31, `0x1c180`) | `(uuid, durationMs, index, adjacent, count)`; `0` done, `0xd` no session (`0xa8950`) |
+
+The library of carplay 23.12.3 (`92b581bb…`) has the same structs; carplay
+23.12.3 itself has no plan. Each check has a name, and
+`cinemo_layouts_locate_test.js` shows a changed library each one refuses.
+Without the line (another size, the mid panel, the library missing or not
+located: why in the plan's summary, `layouts`) the plan is the one before and
+the cluster keeps its one area. A plan with the line is record v 5 (with or
+without a `cp-view` line), which releases before 0.18.0 do not read: their
+library would refuse the line, and with it the whole plan. The library is not one of the record's inputs:
+a firmware update that replaced it but not carplay leaves a line naming the
+old build, which the hook then leaves alone.
+
+**The hook** (`preload/wocpatch.c`, "CarPlay's cluster map layouts"). The
+library hooks carplay's `ICinemoCarPlay` with the keyframe request: one copy
+of its vtable, the slots found by their log texts, in which the cluster
+view sets its `SetNightMode` slot; none of the line's facts
+is used unless the library loaded is the build the line names.
+
+- `SetInitialInfoResponse`: carplay hands Cinemo its displays at its start
+  and when it reconfigures, and keeps that info; the phone reads Cinemo's
+  copy at each connection (`GET /info`). When the layouts are on, the
+  session callbacks below are hooked, and the render's view notice socket
+  takes a datagram (`probe <ms>`; an older render has none, and gets
+  today's one area), the hook finds the cluster display: the one display
+  with exactly the plan's geometry (one area of its pixel size at (0,0)
+  with the plan's safe area, no adjacent areas), the uuid carplay last
+  started the cluster stream with where it has. Cinemo gets a copy of the
+  displays whose cluster entry has the layouts' areas, area 0 initial,
+  every other area adjacent, the pixel size 1920x720 and a physical size
+  at the same pitch (244x92 mm). The info's displays pointer points at the
+  copy for the call, as Cinemo copies everything during it, and is put
+  back. When Cinemo returns an error, carplay's info goes to it again as
+  it is, and carplay gets that result; the areas stay off for the rest of
+  carplay's run. Each call writes `/run/waze-on-cluster/layouts/
+  carplay.session`.
+- `SetCallbacks`: Cinemo gets a copy of carplay's callbacks whose
+  fnInitialize, fnFinalize and fnSessionStarted also write one byte to a
+  pipe carplay's main loop reads, and whose fnVideoSetViewArea (BMW leaves
+  it NULL) sends the render `view <w> <h> <x> <y> <monotonic ms>` for the
+  cluster's uuid. Nothing else runs on Cinemo's threads.
+- From glib's main context, on carplay's main thread: each `select <seq>
+  <index>` written to `layouts/request` calls `UpdateViewArea(<cluster
+  uuid>, 0, index, <every other index>)` and writes `active <seq> <index>
+  <result>` to `layouts/carplay.active` (`-1`: no such area declared). `0xd`
+  is tried once more when the next session starts. With no session, the
+  areas go to Cinemo again (carplay's last info) when what is wanted
+  changes: the catalogue, the render's socket, a refusal.
+- A refusal: a session that ends within 30 s with no cluster view notice,
+  twice within 2 minutes. Refused with the catalogue's layouts, the next
+  sessions get the built-ins until the catalogue changes; refused with the
+  built-ins, carplay's one area for the rest of its run. Nothing is retried
+  in a loop.
+
+**The catalogue** (`/var/opt/waze-on-cluster/layouts`, patchd's):
+`woclayouts 1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h>
+<safe w> <safe h> <safe x> <safe y>`, `end`. A file missing or not whole:
+the built-ins alone. Areas are ordered by the id of each one's first
+layout; layouts of one geometry share an area, `woc/map`'s and
+`woc/panel`'s included; at most 2000 areas (iOS connects with 2000 at the
+first try), the rest left out and said.
+
+**The session file**: `woclayoutsession 1`, `gen <the catalogue's, or
+builtin>`, lines `area <index> <w> <h> <x> <y> <safe w> <safe h> <safe x>
+<safe y> <id>[,<id>...]`, `end`; or `off <why>` in place of the areas.
+carplay writes it (and `carplay.active`) by rename in the render's
+`layouts` folder, which must be writable by carplay's user (`cia_13002`,
+group `video` with the render's `hmi_5000`).
+
+**The size of `/info`.** Cinemo's reply to `GET /info` has no size limit:
+`AirPlayCopyServerInfo` (`0x7f670`) builds the dictionary, `0x7e5f0`
+serialises it as a binary plist into a buffer of its own size (`0x44740`,
+`malloc`) and `HTTPMessageSetBody` (`0x54b00`) keeps that buffer and its
+length (`Content-Length` printed with `%zu`). The 2000 areas the phone
+connects with stay the limit.
+
+Each line on stderr (carplay's journal) starts `wocpatch: layouts:`: `on:`
+with the three slots, the areas declared and for which cluster uuid, each
+`UpdateViewArea` (its first three, a change of result, then every 20th),
+refusals, and why the layouts are off. The hook has not run with a phone
+yet: `make test-preload` runs it against stand-ins of carplay, Cinemo's
+CarPlay library (22.28.3's structs) and glib's main loop, and mgu-emulator
+runs it in the car's carplay with no phone.
 
 ### Android Auto in memory
 

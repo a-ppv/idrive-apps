@@ -3,8 +3,10 @@
 ## Unreleased
 
 The map on the cluster can follow the phone from one map layout to another
-within its stream, without restarting the picture; with the current CarPlay
-patch it stays as it is.
+within its stream, without restarting the picture.
+
+CarPlay can give the phone several cluster map layouts and switch between
+them without reconnecting.
 
 ## 0.17.1
 

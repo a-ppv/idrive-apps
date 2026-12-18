@@ -120,13 +120,20 @@ var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
 var report = require('./patch_report.js');
 var viewLocate = require('./cinemo_view_locate.js');
+var layoutsLocate = require('./cinemo_layouts_locate.js');
 
-/* Cinemo's CarPlay library, which the plan's cp-view line is located in
- * (PATCH.md "The cluster's map colours and view"), and the files that line
- * names: the settings patchd writes and the state the library writes. */
+/* Cinemo's CarPlay library, which the plan's cp-view and cp-layouts lines
+ * are located in (PATCH.md "The cluster's map colours and view" and
+ * "CarPlay's cluster map layouts"), and the files those lines name: the
+ * view settings patchd writes and the state the library writes; the
+ * layouts' catalogue patchd writes, the folder of the select request and
+ * of the state carplay writes, and the render's view notice socket. */
 var CINEMO_CP = process.env.WOC_CINEMO_CP || '/usr/lib/cinemo/libNmeCarPlay.so';
 var VIEW_CONF = '/run/woc-preload/carplay-view';
 var VIEW_STATE = '/run/woc-preload/carplay-view.state';
+var LAYOUTS_CATALOGUE = '/var/opt/waze-on-cluster/layouts';
+var LAYOUTS_RUN = '/run/waze-on-cluster/layouts';
+var VIEW_SOCKET = '/run/waze-on-cluster/view.sock';
 
 function latin1(s) { return Buffer.from(s, 'latin1').toString('hex'); }
 
@@ -918,6 +925,8 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (p.err) die('refusing: ' + p.err);
     var view = viewLine();
     if (view.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + view.line + '\nend $1\n');
+    var lay = layoutsLine(wantRes);
+    if (lay.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + lay.line + '\nend $1\n');
     var o = overlay(buf, p.text);
     if (o.err || !o.buf.equals(e.out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
     var tmp = outFile + '.tmp';
@@ -926,7 +935,8 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     fs.renameSync(tmp, outFile);
     process.stdout.write(JSON.stringify({ build: c.loc.buildId, version: c.loc.version ? 'carplay ' + c.loc.version : label(c), sha256: sha256(buf), size: buf.length, edits: p.edits,
         coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : coding.NUMBER[cd.kombi], writes: { mapurl: e.writes.mapurl, showui: e.writes.showui, fps: e.writes.fps, res: e.writes.res ? resKey(e.writes.res) : null },
-        planSha256: sha256(Buffer.from(p.text)), view: view.line ? 'located' : view.why, record: view.line ? 4 : undefined }) + '\n');
+        planSha256: sha256(Buffer.from(p.text)), view: view.line ? 'located' : view.why, layouts: lay.line ? 'located' : lay.why,
+        record: lay.line ? 5 : view.line ? 4 : undefined }) + '\n');
 }
 
 /* The plan's cp-view line: what the cluster view hooks rely on in Cinemo's
@@ -943,6 +953,29 @@ function viewLine() {
     if (!r.ok) return { why: r.reason };
     if (!/^[0-9a-f]{2,128}$/.test(r.buildId || '')) return { why: CINEMO_CP + ': no build-id' };
     return { line: ['cp-view', VIEW_CONF, VIEW_STATE, r.buildId].concat(viewLocate.FACTS.map(function (k) { return r.facts[k].toString(16); })).join(' ') };
+}
+
+/* The plan's cp-layouts line: the cluster's map layouts' files, and what
+ * libwocpatch.so relies on in Cinemo's CarPlay library, located in the
+ * library on disk (cinemo_layouts_locate.js), with the geometry the plan
+ * advertises, which the preload finds the cluster display by:
+ *   cp-layouts <catalogue> <run folder> <view socket> <build-id> <w> <h>
+ *              <mm w> <mm h> <safe w> <safe h> <safe x> <safe y> <fact>...
+ * (numbers hex, the facts in FACTS' order). { line } or { why } when the
+ * plan advertises another size than the map's 1088x480 (a --res, the mid
+ * panel or stock geometry) or the library is missing or not located: the
+ * plan is then made without it, and the cluster keeps the one layout. */
+function layoutsLine(g) {
+    if (!g || g.w !== RES_DEFAULT.w || g.h !== RES_DEFAULT.h || g.mmw !== RES_DEFAULT.mmw || g.mmh !== RES_DEFAULT.mmh)
+        return { why: 'the plan advertises ' + (g ? g.w + 'x' + g.h : 'the build\'s own geometry') + ', not the map\'s ' + RES_DEFAULT.w + 'x' + RES_DEFAULT.h };
+    var lib;
+    try { lib = fs.readFileSync(CINEMO_CP); } catch (e) { return { why: CINEMO_CP + ': ' + e.code }; }
+    var r;
+    try { r = layoutsLocate.lib(lib); } catch (e) { return { why: 'locating ' + CINEMO_CP + ': ' + e.message }; }
+    if (!r.ok) return { why: r.reason };
+    if (!/^[0-9a-f]{2,128}$/.test(r.buildId || '')) return { why: CINEMO_CP + ': no build-id' };
+    var nums = [g.w, g.h, g.mmw, g.mmh, g.safew, g.safeh, g.safex, g.safey].concat(layoutsLocate.FACTS.map(function (k) { return r.facts[k]; }));
+    return { line: ['cp-layouts', LAYOUTS_CATALOGUE, LAYOUTS_RUN, VIEW_SOCKET, r.buildId].concat(nums.map(function (n) { return n.toString(16); })).join(' ') };
 }
 
 /* `overlay`: the edit lines of `status` for the file with the plan laid

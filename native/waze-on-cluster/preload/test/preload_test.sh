@@ -408,6 +408,109 @@ out=$(WOC_PATCH_PLAN=$W/pvk WOC_PATCH_RESULT=$W/result WOC_KEYFRAME_DIR=$KD LD_P
 out=$(vrun "$W/pg" hooked info)
 [ "$out" = "night stock
 info cluster nightMode 1 keys 1" ] && [ ! -s "$W/view.state" ] && ok "view: a plan without a cp-view line: nothing hooked" || bad "view no line: '$out'"
+# CarPlay's cluster map layouts: the plan's cp-layouts line against the
+# Cinemo stand-in (lay_cinemo.c, carplay 22.28.3's structs), the glib
+# stand-in's main loop (kf_loop.c) and layouts.c playing carplay and the
+# render's view socket.
+LAY=$D/layouts LW=$W/lay
+LAYID=$(readelf -n "$D/liblaycinemo.so" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')
+GEOM="440 1e0 8a 3d 8 170 216 48"
+FACTS="38 40 70 28 18 20 40 48 20 10 18 50 58 60 c8 0 8 10 a8"
+lplan() {   # lplan <file> [<library build-id>]: a plan for layouts.c with the line
+    { echo "wocplan 1"; echo "build-id $(readelf -n "$LAY" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')"
+      echo "edit header 0 7f454c46 7f454c46"
+      echo "cp-layouts $LW/cat/layouts $LW/run $LW/view.sock ${2:-$LAYID} $GEOM $FACTS"; echo "end 1"; } > "$1"
+}
+lrun() {    # lrun <plan> <layouts.c's args after its folder>
+    p=$1; shift
+    rm -rf "$LW"; mkdir -p "$LW/run" "$LW/cat" "$W/kf"
+    : > "$W/result"
+    WOC_PATCH_PLAN=$p WOC_PATCH_RESULT=$W/result WOC_KEYFRAME_DIR=$W/kf LD_PRELOAD=$LIB "$LAY" "$LW" "$@" 2> "$W/err"
+}
+lplan "$W/pl"
+MAPA="[1088x480+0+0 safe 8x368+534+72]" PANA="[1920x720+0+0 safe 1920x720+0+0]"
+CAT='woclayouts 1\ngen 0123456789abcdef\nlayout zed.app/wide 1632 720 1000 560 316 80\nlayout acme/tall 960 720 400 600 280 60\nlayout acme/same 1632 720 1000 560 316 80\nlayout acme/map 1088 480 8 368 534 72\nend\n'
+CAT2='woclayouts 1\ngen fedcba9876543210\nlayout acme/tall 960 720 400 600 280 60\nend\n'
+
+out=$(lrun "$W/pl" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 2 px 1920x720 mm 244x92 init 0 adj 1 $MAPA $PANA uva 0 index 0 others 0 uuid -"*) ok "layouts: the built-ins declared as specified: woc/map as Edit 4 has it, woc/panel whole, 1920x720 at the same pitch, every other area adjacent";;
+    *) bad "layouts built-ins: '$out' $(cat "$W/err")";; esac
+grep -q '^area 0 1088 480 0 0 8 368 534 72 woc/map$' "$LW/run/carplay.session" && grep -q '^area 1 1920 720 0 0 1920 720 0 0 woc/panel$' "$LW/run/carplay.session" \
+    && grep -q '^gen builtin$' "$LW/run/carplay.session" && ok "layouts: carplay.session lists the built-ins" || bad "layouts session: $(cat "$LW/run/carplay.session" "$W/err")"
+grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, UpdateViewArea slot 31' "$W/err" && grep -q 'layouts: 2 areas declared for the cluster dd44b566' "$W/err" \
+    && ok "layouts: stderr names the slots and the areas" || bad "layouts stderr: $(cat "$W/err")"
+
+out=$(lrun "$W/pl" 300 "0:cat=$CAT"; echo; cat "$LW/run/carplay.session")
+case "$out" in *"sir 2 areas 4 px 1920x720"*"$MAPA $PANA [1632x720+0+0 safe 1000x560+316+80] [960x720+0+0 safe 400x600+280+60]"*) \
+    echo "$out" | grep -q '^area 2 1632 720 0 0 1000 560 316 80 acme/same,zed.app/wide$' && echo "$out" | grep -q '^area 0 1088 480 0 0 8 368 534 72 woc/map,acme/map$' \
+    && echo "$out" | grep -q '^gen 0123456789abcdef$' && ok "layouts: a catalogue written with no session declared at once: by the id of each area's first layout, one area per geometry" \
+    || bad "layouts catalogue session: '$out'";;
+    *) bad "layouts catalogue: '$out' $(cat "$W/err")";; esac
+
+out=$(lrun "$W/pl" 300 "0:nobind")
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480 mm 138x61 init 0 adj 0 $MAPA uva 0"*) grep -q '^off .*takes no view notice' "$LW/run/carplay.session" \
+    && ok "layouts: the gate closed (an older render): carplay's info untouched, the session file says off" || bad "layouts gate session: $(cat "$LW/run/carplay.session")";;
+    *) bad "layouts gate: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 2700 "0:nobind" "100:bind")
+case "$out" in *"sir 2 areas 2 px 1920x720"*) ok "layouts: the render's socket appearing with no session: the areas declared then";;
+    *) bad "layouts late render: '$out' $(cat "$W/err")";; esac
+
+out=$(export WOC_TEST_LAY=refuse; lrun "$W/pl" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480 mm 138x61"*) grep -q 'Cinemo refused 2 areas (0x5)' "$W/err" && grep -q '^off Cinemo refused' "$LW/run/carplay.session" \
+    && ok "layouts: Cinemo refusing the areas: carplay's info given again, its result returned, said" || bad "layouts refuse stderr: $(cat "$W/err" "$LW/run/carplay.session")";;
+    *) bad "layouts refuse: '$out' $(cat "$W/err")";; esac
+
+out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:req=select 7 1" "400:ev=f"; echo; cat "$LW/run/carplay.active")
+case "$out" in *"cb 1 1 1"*"uva 1 index 1 others 1 uuid dd44b566-fa53-4893-b573-b6344b262958"*"active 7 1 0") ok "layouts: select calls UpdateViewArea with the cluster's uuid, the index and every other one; carplay's callbacks still called";;
+    *) bad "layouts select: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 600 "0:cat=$CAT" "100:ev=i" "150:ev=s" "200:req=select 8 3"; echo; cat "$LW/run/carplay.active")
+case "$out" in *"uva 1 index 3 others 3 uuid dd44"*"active 8 3 0") ok "layouts: a high index of a larger set: every other index adjacent";;
+    *) bad "layouts select high: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 600 "100:req=select 9 1" "200:ev=i" "300:ev=s"; echo; cat "$LW/run/carplay.active")
+case "$out" in *"uva 2 index 1 others 1"*"active 9 1 0") grep -q 'select 9: UpdateViewArea.* returned 0xd' "$W/err" \
+    && ok "layouts: 0xd (no session) tried again when the session starts" || bad "layouts 0xd stderr: $(cat "$W/err")";;
+    *) bad "layouts 0xd: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 300 "100:req=select 3 5"; echo; cat "$LW/run/carplay.active")
+case "$out" in *"uva 0 "*"active 3 5 -1") ok "layouts: an index not declared: nothing called, -1";; *) bad "layouts bad index: '$out' $(cat "$W/err")";; esac
+
+out=$(lrun "$W/pl" 500 "100:ev=i" "200:ev=s" "300:ev=v" "350:ev=o")
+case "$out" in *"view view 1920 720 0 0") ok "layouts: fnVideoSetViewArea sends the cluster's rect to the view socket, another display's nothing";;
+    *) bad "layouts view: '$out' $(cat "$W/err")";; esac
+
+out=$(lrun "$W/pl" 900 "0:cat=$CAT" "100:ev=i" "150:ev=f" "300:ev=i" "350:ev=f" "500:ev=i" "550:ev=f" "700:ev=i" "750:ev=f")
+case "$out" in *"sir 4 areas 1 px 1088x480"*) grep -q 'refused the catalogue 0123456789abcdef: the built-in layouts' "$W/err" && grep -q 'refused the built-in layouts: carplay.s one area' "$W/err" \
+    && ok "layouts: sessions ending with no cluster picture: the built-ins, then carplay's one area" || bad "layouts refusal stderr: $(cat "$W/err")";;
+    *) bad "layouts refusal: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 700 "0:cat=$CAT" "100:ev=i" "150:ev=f" "300:ev=i" "350:ev=f" "500:cat=$CAT2")
+case "$out" in *"sir 4 areas 3 px 1920x720"*"[960x720+0+0 safe 400x600+280+60]"*) ok "layouts: a refused catalogue left out until it changes";;
+    *) bad "layouts refused then changed: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:ev=v" "300:ev=f" "400:ev=i" "450:ev=s" "460:ev=v" "500:ev=f")
+case "$out" in *"sir 1 areas 2"*) ! grep -q 'no cluster picture' "$W/err" && ok "layouts: sessions with a cluster picture: no refusal, nothing declared again" || bad "layouts good sessions: $(cat "$W/err")";;
+    *) bad "layouts good sessions: '$out' $(cat "$W/err")";; esac
+out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:cat=$CAT" "400:ev=f")
+case "$out" in *"sir 2 areas 4"*) ok "layouts: a catalogue written during a session declared when it ends";; *) bad "layouts during session: '$out' $(cat "$W/err")";; esac
+
+lplan "$W/plx" 0000000000000000000000000000000000000000
+out=$(lrun "$W/plx" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480"*) grep -q 'layouts: off: libNmeCarPlay is not the build the plan was made for' "$W/err" \
+    && ok "layouts: another library build: off, said, carplay's info untouched" || bad "layouts build: $(cat "$W/err")";;
+    *) bad "layouts other build: '$out' $(cat "$W/err")";; esac
+out=$(export WOC_TEST_LAY=other; lrun "$W/pl" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480"*) grep -q 'layouts: off: carplay.s ICinemoCarPlay does not check' "$W/err" \
+    && ok "layouts: another class: off, said" || bad "layouts class: $(cat "$W/err")";;
+    *) bad "layouts other class: '$out' $(cat "$W/err")";; esac
+{ head -3 "$W/pl"; sed -n 4p "$W/pl" | sed 's/ 8a 3d / 8b 3d /'; echo "end 1"; } > "$W/plg"
+out=$(lrun "$W/plg" 300)
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480"*) grep -q 'of carplay.s 2 displays have the plan.s geometry' "$W/err" \
+    && ok "layouts: no display with the plan's geometry: carplay's info untouched, said" || bad "layouts geometry: $(cat "$W/err")";;
+    *) bad "layouts geometry: '$out' $(cat "$W/err")";; esac
+{ head -3 "$W/pl"; sed -n 4p "$W/pl" | sed 's/ 70 28 / 71 28 /'; echo "end 1"; } > "$W/plb"
+out=$(lrun "$W/plb" 300)
+[ "$(echo "$out" | head -1 | cut -c1-30)" = "ret 0 cb 0 0 0 sir 1 areas 1 p" ] && grep -q 'bad cp-layouts line' "$W/err" \
+    && ok "layouts: a line out of range refuses the plan" || bad "layouts bad line: '$out' $(cat "$W/err")"
+out=$(lrun "$W/pl" 300 "0:cat=woclayouts 1\ngen 0123456789abcdef\nlayout acme/x 63 720 8 16 0 0\nend\n")
+case "$out" in *"sir 1 areas 2"*) grep -q 'not a layout: the built-in layouts alone' "$W/err" && ok "layouts: a catalogue that does not check: the built-ins alone" || bad "layouts bad cat: $(cat "$W/err")";;
+    *) bad "layouts bad catalogue: '$out' $(cat "$W/err")";; esac
 
 # Only the linker's own symbols (_init, _fini, the section bounds), the
 # open functions the redirects take, setsockopt, the two the guidance hooks
