@@ -74,6 +74,11 @@
       "mode": "0644"
     },
     {
+      "path": "cinemo_layouts_locate.js",
+      "from": "patch/cinemo_layouts_locate.js",
+      "mode": "0644"
+    },
+    {
       "path": "safe_area.js",
       "from": "patch/safe_area.js",
       "mode": "0644"

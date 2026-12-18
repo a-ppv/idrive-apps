@@ -1432,7 +1432,7 @@ static void *(*kf_g_chan)(int);
 static unsigned (*kf_g_watch)(void *, int, kf_gio_fn, void *);
 static unsigned (*kf_g_timeout)(unsigned, kf_gsrc_fn, void *);
 static int kf_force = -1, kf_show = -1;   /* the slots, set by kf_obj_ok */
-/* the layouts' (below), which kf_obj_ok and woc_create_cp share */
+/* the layouts' (below), which kf_obj_ok and cp_hook share */
 static int lay_on;                /* set once by the constructor */
 static void __attribute__((format(printf, 1, 2))) lay_off_once(const char *fmt, ...);
 static int lay_take(void);
